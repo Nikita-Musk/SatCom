@@ -2,6 +2,12 @@ import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { Analysis } from './Analysis'
 import App from './App'
+import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs } from './BudgetInputs'
+import { BudgetPage } from './BudgetPage'
+import { BudgetReportView } from './BudgetReportView'
+import { defaultBudgetForm } from './budgetForm'
+import type { BudgetResponse } from './budgetTypes'
+import budgetResponse from './fixtures/budget-response.json'
 import { Chart } from './Chart'
 import { Scenarios } from './Scenarios'
 import response from './fixtures/response.json'
@@ -103,7 +109,7 @@ describe('rendering', () => {
 
   it('shows the three sections in the navigation', () => {
     const html = renderToString(<App />)
-    for (const name of ['Расчёт', 'Анализ', 'Сценарии']) expect(html).toContain(name)
+    for (const name of ['Бюджет линии', 'Быстрый расчёт', 'Анализ', 'Сценарии']) expect(html).toContain(name)
   })
 
   it('renders a chart with lines, ticks, a reference line and a legend', () => {
@@ -149,5 +155,68 @@ describe('rendering', () => {
     const open = renderToString(<Scenarios buildRequest={request} onLoad={noop} active={active} />)
     expect(open).toContain('Обновить «')
     expect(open).toContain('Москва')
+  })
+
+  it('opens on the budget page with the Uplink and Downlink tabs', () => {
+    const html = renderToString(<App />)
+    expect(html).toContain('Рассчитать бюджет')
+    expect(html).toContain('Uplink')
+    expect(html).toContain('Downlink')
+    expect(html).toContain('Станция uplink')
+  })
+
+  it('renders the budget inputs without the removed weather fields', () => {
+    const props = { form: defaultBudgetForm, update: noop }
+    const uplink = renderToString(<BudgetUplinkInputs {...props} />)
+    for (const text of ['Широта', 'Coupling loss', 'Antenna mispoint loss', 'Csat/ACIo', 'HPA C/IMo', 'Подобрать минимальную мощность']) {
+      expect(uplink).toContain(text)
+    }
+    const downlink = renderToString(<BudgetDownlinkInputs {...props} />)
+    for (const text of ['Шум антенны', 'Шум-фактор LNB', 'Csat/ASIo']) expect(downlink).toContain(text)
+    expect(downlink).not.toContain('Климатическая зона')
+    const general = renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)
+    for (const text of ['SFD reference', 'Output back-off total', 'Carrier spacing factor', 'Общая доступность', 'ITU-R P.837-7']) {
+      expect(general).toContain(text)
+    }
+  })
+
+  it('asks for the power value only when the mode is not "sized"', () => {
+    const sized = renderToString(<BudgetUplinkInputs form={defaultBudgetForm} update={noop} />)
+    expect(sized).not.toContain('EIRP несущей в ясную погоду')
+    const eirp = renderToString(<BudgetUplinkInputs form={{ ...defaultBudgetForm, power_mode: 'eirp' }} update={noop} />)
+    expect(eirp).toContain('EIRP несущей в ясную погоду')
+    const hpa = renderToString(<BudgetUplinkInputs form={{ ...defaultBudgetForm, power_mode: 'hpa_power' }} update={noop} />)
+    expect(hpa).toContain('Мощность HPA')
+  })
+
+  it('renders the whole SatMaster-style report from a real response', () => {
+    const html = renderToString(<BudgetReportView response={budgetResponse as BudgetResponse} />).replaceAll('<!-- -->', '')
+    for (const title of ['Calculations at Saturation', 'General Calculations', 'Uplink Calculation', 'Downlink Calculation', 'Totals per Carrier', 'EIRP Density Calculations', 'Earth Station Power Requirements', 'Space Segment Utilization']) {
+      expect(html).toContain(title)
+    }
+    for (const label of ['Excess margin', 'Noise increase due to precipitation', 'Downlink degradation (DND)', 'Percentage transponder power used', 'Required HPA power']) {
+      expect(html).toContain(label)
+    }
+    for (const column of ['Clear', 'Rain Up', 'Rain Dn']) expect(html).toContain(column)
+    expect(html).toContain('Связь обеспечивается')
+  })
+
+  it('says so when the link does not work', () => {
+    const failing = { ...(budgetResponse as BudgetResponse), link_works: false }
+    expect(renderToString(<BudgetReportView response={failing} />)).toContain('не обеспечивается')
+  })
+
+  it('describes how the power was found', () => {
+    const base = budgetResponse as BudgetResponse
+    expect(renderToString(<BudgetReportView response={base} />)).toContain('подобраны автоматически')
+    expect(renderToString(<BudgetReportView response={{ ...base, mode: 'eirp' }} />)).toContain('EIRP задан')
+  })
+
+  it('shows the budget page with an existing response', () => {
+    const html = renderToString(
+      <BudgetPage form={defaultBudgetForm} onFormChange={noop} response={budgetResponse as BudgetResponse} onResponse={noop} />,
+    )
+    expect(html).toContain('Скачать CSV')
+    expect(html).toContain('Печать / PDF')
   })
 })

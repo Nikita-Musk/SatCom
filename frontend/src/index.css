@@ -189,3 +189,14 @@ summary { cursor: pointer; color: var(--muted); }
   .card { break-inside: avoid; border-color: #bbb; }
   main { max-width: none; padding: 0; }
 }
+
+.report-section { margin-bottom: 16px; }
+.report-table td, .report-table th { padding: 4px 10px 4px 0; }
+.report-table th.num { text-align: right; padding-right: 0; }
+.report-table td.num { min-width: 7em; }
+.report-table .cell-ok { color: var(--ok); font-weight: 700; }
+.report-table .cell-bad { color: var(--bad); font-weight: 700; }
+@media print {
+  .report-section { break-inside: avoid; }
+  .verdict { border: 1px solid #999; }
+}

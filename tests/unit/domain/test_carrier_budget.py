@@ -493,3 +493,34 @@ class TestGeometryChecks:
         r = b.evaluate(EIRP_UP, 0.2)
         assert r.uplink_general.elevation_deg < r.downlink_general.elevation_deg
         assert r.uplink_general.distance_km > r.downlink_general.distance_km
+
+
+class TestHpaPowerAndSplit:
+    def test_hpa_power_roundtrip(self):
+        b = make_budget(hpa_output_backoff_db=1.5, carriers_per_hpa=2, power_control=1.0)
+        for eirp in (60.0, 66.0, 72.5):
+            hpa_w = b.evaluate(eirp, 0.2).station_power.hpa_power_w
+            assert b.eirp_for_hpa_power_w(hpa_w) == pytest.approx(eirp, abs=1e-9)
+
+    def test_hpa_power_must_be_positive(self):
+        with pytest.raises(ValueError):
+            make_budget().eirp_for_hpa_power_w(0.0)
+
+    def test_balanced_split_equalises_the_two_rain_margins(self):
+        b = make_budget(availability=AvailabilityTarget(99.5))
+        p_up = b.balanced_split(EIRP_UP)
+        r = b.evaluate(EIRP_UP, p_up)
+        assert r.case("Rain Up").end_to_end.excess_margin_db == pytest.approx(
+            r.case("Rain Dn").end_to_end.excess_margin_db, abs=1e-4
+        )
+
+    def test_balanced_split_gives_the_best_worst_case(self):
+        b = make_budget(availability=AvailabilityTarget(99.5))
+        p_up = b.balanced_split(EIRP_UP)
+        best = b.evaluate(EIRP_UP, p_up).worst_excess_margin_db
+        for other in (p_up * 0.5, p_up * 1.5):
+            assert b.evaluate(EIRP_UP, other).worst_excess_margin_db <= best + 1e-6
+
+    def test_a_given_uplink_availability_wins(self):
+        b = make_budget(availability=AvailabilityTarget(99.5, 99.9))
+        assert b.balanced_split(EIRP_UP) == pytest.approx(0.1)

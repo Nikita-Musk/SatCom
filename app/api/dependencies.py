@@ -4,9 +4,11 @@ from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from app.application.analysis import LinkAnalysis
+from app.application.calculate_carrier_budget import CalculateCarrierBudget
 from app.application.calculate_link_budget import CalculateLinkBudget
 from app.domain.modem import ModemRepository
 from app.domain.scenario import ScenarioRepository
+from app.domain.carrier_budget import BudgetPropagation
 from app.domain.propagation import ItuPropagationModel
 from app.domain.waveform import Dvbs2Catalog, ModCodCatalog
 from app.infrastructure.db.repository import SqlAlchemyModemRepository, SqlAlchemyScenarioRepository
@@ -36,3 +38,13 @@ def get_use_case(
 
 def get_analysis(use_case: CalculateLinkBudget = Depends(get_use_case)) -> LinkAnalysis:
     return LinkAnalysis(use_case)
+
+
+def _itu_model(rainfall_map_version: int) -> BudgetPropagation:
+    return ItuPropagationModel(rainfall_map_version)
+
+
+def get_carrier_budget_use_case(
+    modems: ModemRepository = Depends(get_modem_repository),
+) -> CalculateCarrierBudget:
+    return CalculateCarrierBudget(_itu_model, get_catalog(), modems)

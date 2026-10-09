@@ -1,0 +1,236 @@
+import type { BudgetCase, BudgetResponse, UplinkCase } from './budgetTypes'
+import { toCsv } from './exportCsv'
+
+export type Cell = number | string | null
+
+export interface ReportRow {
+  label: string
+  values: Cell[]
+  unit: string
+  /** Подсветка строки: запас считается хорошим, если он не меньше нуля. */
+  margin?: boolean
+  digits?: number
+}
+
+export interface ReportSection {
+  title: string
+  columns: string[]
+  rows: ReportRow[]
+}
+
+const CASES = ['Clear', 'Rain Up', 'Rain Dn'] as const
+
+/** Три колонки: Clear / Rain Up / Rain Dn. */
+function perCase(response: BudgetResponse, pick: (c: BudgetCase) => Cell): Cell[] {
+  return CASES.map((name) => {
+    const found = response.cases.find((c) => c.name === name)
+    return found ? pick(found) : null
+  })
+}
+
+const row = (label: string, unit: string, values: Cell[], extra: Partial<ReportRow> = {}): ReportRow => ({
+  label,
+  unit,
+  values,
+  ...extra,
+})
+
+function uplinkRows(r: BudgetResponse): ReportRow[] {
+  const u = (pick: (c: UplinkCase) => Cell) => perCase(r, (c) => pick(c.uplink))
+  return [
+    row('Transmit EIRP', 'дБВт', u((c) => c.eirp_dbw)),
+    row('Uplink power control used', 'дБ', u((c) => c.power_control_used_db)),
+    row('Transponder input back-off (total)', 'дБ', u((c) => c.ibo_total_db)),
+    row('Input back-off per carrier', 'дБ', u((c) => c.ibo_per_carrier_db)),
+    row('Antenna mispoint', 'дБ', u((c) => c.mispoint_db)),
+    row('Free space loss', 'дБ', u((c) => c.fspl_db)),
+    row('Atmospheric absorption', 'дБ', u((c) => c.attenuation.gaseous_db)),
+    row('Tropospheric scintillation', 'дБ', u((c) => c.attenuation.scintillation_db)),
+    row('Cloud attenuation', 'дБ', u((c) => c.attenuation.cloud_db)),
+    row('Rain attenuation', 'дБ', u((c) => c.attenuation.rain_db)),
+    row('Total attenuation (gas-rain-cloud-scintillation)', 'дБ', u((c) => c.attenuation.total_db)),
+    row('Other path losses', 'дБ', u((c) => c.other_losses_db)),
+    row('C/No (thermal)', 'дБ·Гц', u((c) => c.c_over_no_dbhz)),
+    row('C/N (thermal)', 'дБ', u((c) => c.c_over_n_db)),
+    row('C/ACI', 'дБ', u((c) => c.interference.adjacent_channel_db)),
+    row('C/ASI', 'дБ', u((c) => c.interference.adjacent_satellite_db)),
+    row('C/CCI', 'дБ', u((c) => c.interference.co_channel_db)),
+    row('C/IM', 'дБ', u((c) => c.interference.intermodulation_db)),
+    row('C/(N+I) [ = Es/(No+Io) ]', 'дБ', u((c) => c.c_over_ni_db)),
+    row('Eb/(No+Io)', 'дБ', u((c) => c.eb_over_nio_db)),
+  ]
+}
+
+function downlinkRows(r: BudgetResponse): ReportRow[] {
+  const d = (pick: (c: BudgetCase['downlink']) => Cell) => perCase(r, (c) => pick(c.downlink))
+  return [
+    row('Satellite EIRP total', 'дБВт', d((c) => c.eirp_saturation_dbw)),
+    row('Transponder output back-off (total)', 'дБ', d((c) => c.obo_total_db)),
+    row('Output back-off per carrier', 'дБ', d((c) => c.obo_per_carrier_db)),
+    row('Satellite EIRP per carrier', 'дБВт', d((c) => c.eirp_per_carrier_dbw)),
+    row('Antenna mispoint', 'дБ', d((c) => c.mispoint_db)),
+    row('Free space loss', 'дБ', d((c) => c.fspl_db)),
+    row('Atmospheric absorption', 'дБ', d((c) => c.attenuation.gaseous_db)),
+    row('Tropospheric scintillation', 'дБ', d((c) => c.attenuation.scintillation_db)),
+    row('Cloud attenuation', 'дБ', d((c) => c.attenuation.cloud_db)),
+    row('Rain attenuation', 'дБ', d((c) => c.attenuation.rain_db)),
+    row('Total attenuation (gas-rain-cloud-scintillation)', 'дБ', d((c) => c.attenuation.total_db)),
+    row('Other path losses', 'дБ', d((c) => c.other_losses_db)),
+    row('Noise increase due to precipitation', 'дБ', d((c) => c.noise_increase_db)),
+    row('Downlink degradation (DND)', 'дБ', d((c) => c.degradation_db)),
+    row('Total system noise', 'К', d((c) => c.system_noise_k)),
+    row('Figure of merit (G/T)', 'дБ/К', d((c) => c.g_over_t_db_k)),
+    row('C/No (thermal)', 'дБ·Гц', d((c) => c.c_over_no_dbhz)),
+    row('C/N (thermal)', 'дБ', d((c) => c.c_over_n_db)),
+    row('C/ACI', 'дБ', d((c) => c.interference.adjacent_channel_db)),
+    row('C/ASI', 'дБ', d((c) => c.interference.adjacent_satellite_db)),
+    row('C/CCI', 'дБ', d((c) => c.interference.co_channel_db)),
+    row('C/IM', 'дБ', d((c) => c.interference.intermodulation_db)),
+    row('C/(N+I) [ = Es/(No+Io) ]', 'дБ', d((c) => c.c_over_ni_db)),
+    row('Eb/(No+Io)', 'дБ', d((c) => c.eb_over_nio_db)),
+  ]
+}
+
+function totalRows(r: BudgetResponse): ReportRow[] {
+  const t = (pick: (c: BudgetCase['end_to_end']) => Cell) => perCase(r, (c) => pick(c.end_to_end))
+  return [
+    row('C/No (thermal)', 'дБ·Гц', t((c) => c.c_over_no_dbhz)),
+    row('C/N (thermal)', 'дБ', t((c) => c.c_over_n_db)),
+    row('C/ACI', 'дБ', t((c) => c.interference.adjacent_channel_db)),
+    row('C/ASI', 'дБ', t((c) => c.interference.adjacent_satellite_db)),
+    row('C/CCI', 'дБ', t((c) => c.interference.co_channel_db)),
+    row('C/IM', 'дБ', t((c) => c.interference.intermodulation_db)),
+    row('C/I (total)', 'дБ', t((c) => c.c_over_i_db)),
+    row('C/(No+Io)', 'дБ·Гц', t((c) => c.c_over_n0io_dbhz)),
+    row('C/(N+I) [ = Es/(No+Io) ]', 'дБ', t((c) => c.c_over_ni_db)),
+    row('Eb/(No+Io)', 'дБ', t((c) => c.eb_over_nio_db)),
+    row('Implementation loss', 'дБ', t((c) => c.implementation_loss_db)),
+    row('System margin', 'дБ', t((c) => c.system_margin_db)),
+    row('Net Es/(No+Io)', 'дБ', t((c) => c.net_es_over_nio_db)),
+    row('Required Es/(No+Io)', 'дБ', t((c) => c.required_es_over_nio_db)),
+    row('Excess margin', 'дБ', t((c) => c.excess_margin_db), { margin: true }),
+  ]
+}
+
+/** Все таблицы отчёта в порядке SatMaster Pro. */
+export function buildReport(r: BudgetResponse): ReportSection[] {
+  const sat = r.saturation
+  const up = r.uplink_general
+  const down = r.downlink_general
+  const both = (pick: (g: BudgetResponse['uplink_general']) => Cell) => [pick(up), pick(down)]
+  const sp = r.station_power
+  const ss = r.space_segment
+  const d = r.derived
+
+  return [
+    {
+      title: 'Вычисленные исходные данные',
+      columns: ['Значение'],
+      rows: [
+        row('Effective SFD', 'дБВт/м²', [d.effective_sfd_dbw_m2]),
+        row(d.ibo_total_from_curve ? 'Input back-off total (по приближённой кривой TWTA)' : 'Input back-off total', 'дБ', [d.ibo_total_db]),
+        row('Спектральная эффективность ModCod', 'бит/симв', [d.spectral_efficiency], { digits: 6 }),
+        row('FEC code rate (эффективный)', '', [d.fec_rate_effective], { digits: 4 }),
+        row('Required Es/No', 'дБ', [d.required_es_n0_db]),
+        row('Availability uplink', '%', [d.uplink_availability_pct], { digits: 4 }),
+        row('Availability downlink', '%', [d.downlink_availability_pct], { digits: 4 }),
+      ],
+    },
+    {
+      title: 'Calculations at Saturation',
+      columns: ['Значение'],
+      rows: [
+        row('Gain 1 m²', 'дБ/м²', [sat.gain_1m2_db]),
+        row('Uplink C/No', 'дБ·Гц', [sat.uplink_c_over_no_dbhz]),
+        row('Downlink C/No', 'дБ·Гц', [sat.downlink_c_over_no_dbhz]),
+        row('Total C/No', 'дБ·Гц', [sat.total_c_over_no_dbhz]),
+        row('Uplink EIRP for saturation', 'дБВт', [sat.uplink_eirp_for_saturation_dbw]),
+      ],
+    },
+    {
+      title: 'General Calculations',
+      columns: ['Up', 'Down'],
+      rows: [
+        row('Elevation', '°', both((g) => g.elevation_deg)),
+        row('True azimuth', '°', both((g) => g.azimuth_deg)),
+        row('Path distance to satellite', 'км', both((g) => g.distance_km)),
+        row('Propagation time delay', 'с', both((g) => g.delay_s), { digits: 6 }),
+        row('Antenna efficiency', '%', both((g) => g.antenna_efficiency_pct)),
+        row('Antenna gain', 'дБи', both((g) => g.antenna_gain_dbi)),
+        row('Availability (average year)', '%', both((g) => g.availability_pct), { digits: 4 }),
+        row('Link downtime (average year)', 'ч', both((g) => g.downtime_hours), { digits: 3 }),
+        row('Availability (worst month)', '%', both((g) => g.worst_month_availability_pct), { digits: 4 }),
+        row('Link downtime (worst month)', 'ч', both((g) => g.worst_month_downtime_hours), { digits: 3 }),
+      ],
+    },
+    { title: 'Uplink Calculation', columns: [...CASES], rows: uplinkRows(r) },
+    { title: 'Downlink Calculation', columns: [...CASES], rows: downlinkRows(r) },
+    { title: 'Totals per Carrier (End-to-End)', columns: [...CASES], rows: totalRows(r) },
+    {
+      title: 'EIRP Density Calculations',
+      columns: [...CASES],
+      rows: [
+        row('Flange transmit (up)', 'дБВт/Гц', perCase(r, (c) => c.eirp_density.flange_transmit_dbw_hz)),
+        row('Satellite (down)', 'дБВт/Гц', perCase(r, (c) => c.eirp_density.satellite_dbw_hz)),
+        row('Flange receive (down)', 'дБВт/Гц', perCase(r, (c) => c.eirp_density.flange_receive_dbw_hz)),
+      ],
+    },
+    {
+      title: 'Earth Station Power Requirements',
+      columns: ['Значение'],
+      rows: [
+        row('EIRP per carrier', 'дБВт', [sp.eirp_per_carrier_dbw]),
+        row('Available uplink power control', 'дБ', [sp.power_control_db]),
+        row('Total EIRP required', 'дБВт', [sp.total_eirp_dbw]),
+        row('Antenna gain', 'дБи', [sp.antenna_gain_dbi]),
+        row('Antenna feed flange power per carrier', 'дБВт', [sp.flange_power_dbw]),
+        row('HPA output back-off', 'дБ', [sp.hpa_output_backoff_db]),
+        row('Waveguide loss', 'дБ', [sp.waveguide_loss_db]),
+        row('Number of HPA carriers', '', [sp.carriers_per_hpa], { digits: 0 }),
+        row('Total HPA power required', 'дБВт', [sp.hpa_power_dbw], { digits: 4 }),
+        row('Required HPA power', 'Вт', [sp.hpa_power_w], { digits: 4 }),
+      ],
+    },
+    {
+      title: 'Space Segment Utilization',
+      columns: ['Значение'],
+      rows: [
+        row('Overall availability', '%', [ss.overall_availability_pct], { digits: 4 }),
+        row('Information rate', 'Мбит/с', [ss.information_rate_mbps], { digits: 4 }),
+        row('Information rate (inc overhead)', 'Мбит/с', [ss.information_rate_with_overhead_mbps], { digits: 4 }),
+        row('Transmit rate', 'Мбит/с', [ss.transmit_rate_mbps], { digits: 4 }),
+        row('Symbol rate', 'Мбод', [ss.symbol_rate_msps], { digits: 4 }),
+        row('Noise Bandwidth', 'дБ·Гц', [ss.noise_bandwidth_dbhz]),
+        row('Occupied bandwidth', 'МГц', [ss.occupied_bandwidth_mhz], { digits: 4 }),
+        row('Minimum allocated bandwidth required', 'МГц', [ss.minimum_allocated_bandwidth_mhz], { digits: 4 }),
+        row('Allocated transponder bandwidth', 'МГц', [ss.allocated_bandwidth_mhz], { digits: 4 }),
+        row('Link efficiency', 'бит/с/Гц', [ss.link_efficiency_bps_hz], { digits: 3 }),
+        row('Percentage transponder bandwidth used', '%', [ss.bandwidth_used_pct]),
+        row('Used transponder power', 'дБВт', [ss.used_power_dbw]),
+        row('Percentage transponder power used', '%', [ss.power_used_pct]),
+        row('Max carriers / transponder', '', [ss.max_carriers]),
+        row('Limited by', '', [ss.limited_by]),
+        row('Power equivalent bandwidth usage', 'МГц', [ss.power_equivalent_bandwidth_mhz], { digits: 4 }),
+      ],
+    },
+  ]
+}
+
+const formatCell = (value: Cell, digits: number): string =>
+  value === null ? '—' : typeof value === 'number' ? value.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : value
+
+export const formatReportCell = (row: ReportRow, value: Cell): string => formatCell(value, row.digits ?? 2)
+
+const CSV_VALUE_COLUMNS = 3
+const padValues = (values: Cell[]): Cell[] => [...values, ...Array<Cell>(CSV_VALUE_COLUMNS - values.length).fill('')]
+
+/** Весь отчёт одним CSV (для Excel): раздел, параметр, до трёх значений, единица. */
+export function budgetToCsv(r: BudgetResponse): string {
+  const rows: Cell[][] = []
+  for (const section of buildReport(r)) {
+    rows.push([section.title, '', ...padValues([]), ''])
+    rows.push(['', 'Параметр', ...padValues(section.columns), 'Единица'])
+    for (const line of section.rows) rows.push(['', line.label, ...padValues(line.values), line.unit])
+  }
+  return toCsv(['Раздел', 'Параметр', 'Значение 1', 'Значение 2', 'Значение 3', 'Единица'], rows)
+}

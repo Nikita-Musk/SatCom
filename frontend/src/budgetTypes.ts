@@ -1,0 +1,213 @@
+export interface BudgetSite {
+  latitude_deg: number
+  longitude_deg: number
+  altitude_m: number
+  frequency_ghz: number
+  polarization_tilt_deg: number
+  antenna_diameter_m: number
+  antenna_efficiency: number
+  antenna_gain_dbi?: number
+  coupling_loss_db: number
+  mispoint_loss_db: number
+  other_losses_db: number
+}
+
+export interface InterferenceDensities {
+  adjacent_channel_dbhz: number
+  adjacent_satellite_dbhz: number
+  co_channel_dbhz: number
+}
+
+export interface BudgetRequest {
+  uplink: {
+    site: BudgetSite
+    interference: InterferenceDensities
+    hpa_c_over_imo_dbhz: number
+    hpa_output_backoff_db: number
+    power_control_db: number
+    carriers_per_hpa: number
+    eirp_dbw?: number
+    hpa_power_w?: number
+  }
+  downlink: {
+    site: BudgetSite
+    interference: InterferenceDensities
+    antenna_noise_temperature_k: number
+    lnb_noise_figure_db?: number
+    lnb_temperature_k?: number
+    reference_temperature_k: number
+    mean_radiating_temperature_k?: number
+  }
+  satellite: {
+    longitude_deg: number
+    transponder: {
+      type: string
+      sfd_reference_dbw_m2: number
+      g_over_t_reference_db_k: number
+      g_over_t_uplink_db_k: number
+      attenuator_pad_db: number
+      eirp_saturation_dbw: number
+      bandwidth_mhz: number
+      ibo_total_db?: number
+      obo_total_db: number
+      c_over_im_db: number
+    }
+  }
+  carrier: {
+    modem_id?: number
+    modulation: string
+    fec_rate: string
+    information_rate_mbps: number
+    overhead_pct: number
+    spreading_gain_db: number
+    roll_off: number
+    spacing_factor: number
+    allocation_step_mhz: number
+    implementation_loss_db: number
+    system_margin_db: number
+  }
+  availability: { overall_pct: number; uplink_pct?: number }
+  rainfall_map: string
+}
+
+export interface Attenuation {
+  gaseous_db: number
+  scintillation_db: number
+  cloud_db: number
+  rain_db: number
+  total_db: number
+}
+
+export interface InterferenceBreakdown {
+  adjacent_channel_db: number
+  adjacent_satellite_db: number
+  co_channel_db: number
+  intermodulation_db: number
+}
+
+export interface UplinkCase {
+  eirp_dbw: number
+  power_control_used_db: number
+  ibo_total_db: number
+  ibo_per_carrier_db: number
+  mispoint_db: number
+  fspl_db: number
+  attenuation: Attenuation
+  other_losses_db: number
+  c_over_no_dbhz: number
+  c_over_n_db: number
+  interference: InterferenceBreakdown
+  c_over_ni_db: number
+  eb_over_nio_db: number
+}
+
+export interface DownlinkCase {
+  eirp_saturation_dbw: number
+  obo_total_db: number
+  obo_per_carrier_db: number
+  eirp_per_carrier_dbw: number
+  mispoint_db: number
+  fspl_db: number
+  attenuation: Attenuation
+  other_losses_db: number
+  noise_increase_db: number
+  degradation_db: number
+  system_noise_k: number
+  g_over_t_db_k: number
+  c_over_no_dbhz: number
+  c_over_n_db: number
+  interference: InterferenceBreakdown
+  c_over_ni_db: number
+  eb_over_nio_db: number
+}
+
+export interface EndToEnd {
+  c_over_no_dbhz: number
+  c_over_n_db: number
+  interference: InterferenceBreakdown
+  c_over_i_db: number
+  c_over_n0io_dbhz: number
+  c_over_ni_db: number
+  eb_over_nio_db: number
+  implementation_loss_db: number
+  system_margin_db: number
+  net_es_over_nio_db: number
+  required_es_over_nio_db: number
+  excess_margin_db: number
+}
+
+export interface BudgetCase {
+  name: string
+  uplink: UplinkCase
+  downlink: DownlinkCase
+  end_to_end: EndToEnd
+  eirp_density: { flange_transmit_dbw_hz: number; satellite_dbw_hz: number; flange_receive_dbw_hz: number }
+}
+
+export interface LegGeneral {
+  elevation_deg: number
+  azimuth_deg: number
+  distance_km: number
+  delay_s: number
+  antenna_efficiency_pct: number
+  antenna_gain_dbi: number
+  availability_pct: number
+  downtime_hours: number
+  worst_month_availability_pct: number
+  worst_month_downtime_hours: number
+}
+
+export interface BudgetResponse {
+  mode: 'sized' | 'eirp' | 'hpa_power'
+  derived: {
+    effective_sfd_dbw_m2: number
+    ibo_total_db: number
+    ibo_total_from_curve: boolean
+    spectral_efficiency: number
+    fec_rate_effective: number
+    required_es_n0_db: number
+    uplink_availability_pct: number
+    downlink_availability_pct: number
+  }
+  saturation: {
+    gain_1m2_db: number
+    uplink_c_over_no_dbhz: number
+    downlink_c_over_no_dbhz: number
+    total_c_over_no_dbhz: number
+    uplink_eirp_for_saturation_dbw: number
+  }
+  uplink_general: LegGeneral
+  downlink_general: LegGeneral
+  cases: BudgetCase[]
+  station_power: {
+    eirp_per_carrier_dbw: number
+    power_control_db: number
+    total_eirp_dbw: number
+    antenna_gain_dbi: number
+    flange_power_dbw: number
+    hpa_output_backoff_db: number
+    waveguide_loss_db: number
+    carriers_per_hpa: number
+    hpa_power_dbw: number
+    hpa_power_w: number
+  }
+  space_segment: {
+    overall_availability_pct: number
+    information_rate_mbps: number
+    information_rate_with_overhead_mbps: number
+    transmit_rate_mbps: number
+    symbol_rate_msps: number
+    noise_bandwidth_dbhz: number
+    occupied_bandwidth_mhz: number
+    minimum_allocated_bandwidth_mhz: number
+    allocated_bandwidth_mhz: number
+    link_efficiency_bps_hz: number
+    bandwidth_used_pct: number
+    used_power_dbw: number
+    power_used_pct: number
+    max_carriers: number
+    limited_by: string
+    power_equivalent_bandwidth_mhz: number
+  }
+  link_works: boolean
+}

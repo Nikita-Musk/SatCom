@@ -269,9 +269,10 @@ class AvailabilityTarget:
     uplink_pct: float | None = None  # None → подбирается (AUTO)
 
     def __post_init__(self) -> None:
-        validate_range(self.overall_pct, 90.0, 99.999, "overall_pct")
+        # Модель ITU-R надёжна для простоя участка 0.001…5 %: общая доступность 95…99.99 %
+        validate_range(self.overall_pct, 95.0, 99.99, "overall_pct")
         if self.uplink_pct is not None:
-            validate_range(self.uplink_pct, 90.0, 99.999, "uplink_pct")
+            validate_range(self.uplink_pct, 95.0, 99.999, "uplink_pct")
             if self.uplink_pct < self.overall_pct:
                 raise ValueError("Uplink availability cannot be below the overall availability")
 
@@ -599,6 +600,13 @@ class CarrierBudget:
             space_segment=self._space_segment(clear),
         )
 
+    def split_bounds(self) -> tuple[float, float]:
+        """Range of the uplink unavailability (%) in which both legs stay inside the ITU-R model (0.001…5 %)."""
+        # Чуть внутри границы 0.001 %, чтобы погрешность округления не вывела участок за пределы модели
+        low = 0.0011
+        high = min(4.99, split_unavailability(self.availability.overall_pct, low))
+        return low, high
+
     def _split(self, uplink_unavailability_pct: float | None) -> tuple[float, float]:
         total = 100.0 - self.availability.overall_pct
         if uplink_unavailability_pct is None and self.availability.uplink_pct is not None:
@@ -868,8 +876,7 @@ class CarrierBudget:
             p_up = 100.0 - self.availability.uplink_pct
             return self._required_eirp_for_split(p_up), p_up
 
-        total = 100.0 - self.availability.overall_pct
-        lo, hi = max(0.001, total * 0.001), min(5.0, total * 0.999)
+        lo, hi = self.split_bounds()
         golden = (math.sqrt(5) - 1) / 2
         a, b = lo, hi
         c, d = b - golden * (b - a), a + golden * (b - a)
@@ -885,6 +892,43 @@ class CarrierBudget:
                 fd = self._required_eirp_for_split(d)
         best = (a + b) / 2
         return self._required_eirp_for_split(best), best
+
+    def eirp_for_hpa_power_w(self, hpa_power_w: float) -> float:
+        """Clear-sky carrier EIRP that an HPA of the given power delivers (inverse of the station power chain)."""
+        validate_positive_finite(hpa_power_w=hpa_power_w)
+        up = self.uplink
+        flange_dbw = (
+            10 * math.log10(hpa_power_w)
+            - up.hpa_output_backoff_db
+            - up.site.coupling_loss_db
+            - 10 * math.log10(up.carriers_per_hpa)
+        )
+        return flange_dbw + up.site.gain_dbi - up.power_control_db
+
+    def balanced_split(self, eirp_up_dbw: float) -> float:
+        """
+        Uplink share of the unavailability (%) that equalises the margins of the two rain situations
+        for a given EIRP — the split that gives the link its best worst-case margin.
+        """
+        if self.availability.uplink_pct is not None:
+            return 100.0 - self.availability.uplink_pct
+        low, high = self.split_bounds()
+
+        def imbalance(p_up: float) -> float:
+            r = self.evaluate(eirp_up_dbw, p_up)
+            return r.case("Rain Up").end_to_end.excess_margin_db - r.case("Rain Dn").end_to_end.excess_margin_db
+
+        if imbalance(low) >= 0:
+            return low
+        if imbalance(high) <= 0:
+            return high
+        for _ in range(60):
+            mid = (low + high) / 2
+            if imbalance(mid) < 0:
+                low = mid
+            else:
+                high = mid
+        return (low + high) / 2
 
     def sized(self) -> BudgetResult:
         """Budget at the minimal EIRP (the "MIN" HPA power of the report)."""

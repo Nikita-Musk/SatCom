@@ -1,0 +1,275 @@
+"""API schemas of the end-to-end carrier budget (the SatMaster-style report)."""
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+
+# --- request -----------------------------------------------------------------------------
+
+
+class StationSiteParams(BaseModel):
+    latitude_deg: float = Field(..., ge=-90, le=90)
+    longitude_deg: float = Field(..., ge=-180, le=180)
+    altitude_m: float = Field(0.0, ge=0, description="Height above sea level, m")
+    frequency_ghz: float = Field(..., gt=0)
+    polarization_tilt_deg: float = Field(
+        45.0, ge=0, le=90, description="Tilt against horizontal as in ITU-R P.838: 0 horizontal, 90 vertical, 45 circular"
+    )
+    antenna_diameter_m: float = Field(..., gt=0)
+    antenna_efficiency: float = Field(0.65, gt=0, le=1)
+    antenna_gain_dbi: float | None = Field(None, description="Fixed gain instead of diameter and efficiency, dBi")
+    coupling_loss_db: float = Field(0.0, ge=0, description="Waveguide / coupling loss, dB")
+    mispoint_loss_db: float = Field(0.0, ge=0)
+    other_losses_db: float = Field(0.0, description="Other path losses; site diversity gain is negative")
+
+
+class InterferenceDensityParams(BaseModel):
+    """Csat/Io at saturation, dB·Hz."""
+
+    adjacent_channel_dbhz: float
+    adjacent_satellite_dbhz: float
+    co_channel_dbhz: float
+
+
+class UplinkParams(BaseModel):
+    site: StationSiteParams
+    interference: InterferenceDensityParams
+    hpa_c_over_imo_dbhz: float = Field(..., description="Intermodulation density of the station HPA, dB·Hz")
+    hpa_output_backoff_db: float = Field(0.0, ge=0)
+    power_control_db: float = Field(0.0, ge=0, description="Power the station can add to fight an uplink fade, dB")
+    carriers_per_hpa: int = Field(1, ge=1)
+    eirp_dbw: float | None = Field(None, description="Carrier EIRP in clear sky; omit to size it (minimal power)")
+    hpa_power_w: float | None = Field(None, gt=0, description="HPA power instead of the EIRP, W")
+
+
+class DownlinkParams(BaseModel):
+    site: StationSiteParams
+    interference: InterferenceDensityParams
+    antenna_noise_temperature_k: float = Field(..., gt=0, description="Antenna noise in clear sky, K")
+    lnb_noise_figure_db: float | None = Field(None, ge=0)
+    lnb_temperature_k: float | None = Field(None, ge=0)
+    reference_temperature_k: float = Field(290.0, gt=0, description="T0 for the feed and LNB noise")
+    mean_radiating_temperature_k: float | None = Field(
+        None, gt=0, description="Mean radiating temperature of rain; the ITU-R P.1510 surface temperature if omitted"
+    )
+
+    @model_validator(mode="after")
+    def _one_lnb_description(self) -> "DownlinkParams":
+        if (self.lnb_noise_figure_db is None) == (self.lnb_temperature_k is None):
+            raise ValueError("Give either lnb_noise_figure_db or lnb_temperature_k")
+        return self
+
+
+class TransponderParams(BaseModel):
+    type: str = Field("TWTA", max_length=20)
+    sfd_reference_dbw_m2: float
+    g_over_t_reference_db_k: float = 0.0
+    g_over_t_uplink_db_k: float = Field(..., description="Satellite G/T towards the uplink station, dB/K")
+    attenuator_pad_db: float = Field(0.0, ge=0)
+    eirp_saturation_dbw: float = Field(..., description="Saturation EIRP towards the downlink station, dBW")
+    bandwidth_mhz: float = Field(..., gt=0)
+    ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived from the OBO if omitted")
+    obo_total_db: float = Field(..., ge=0)
+    c_over_im_db: float = Field(..., description="Transponder C/IM at the operating point, dB")
+
+
+class SatelliteBudgetParams(BaseModel):
+    longitude_deg: float = Field(..., ge=-180, le=180)
+    transponder: TransponderParams
+
+
+class CarrierParams(BaseModel):
+    modem_id: int | None = None
+    modulation: str
+    fec_rate: str
+    information_rate_mbps: float = Field(..., gt=0)
+    overhead_pct: float = Field(0.0, ge=0)
+    spreading_gain_db: float = Field(0.0, ge=0)
+    roll_off: float = Field(0.20, ge=0, le=1)
+    spacing_factor: float = Field(1.3, gt=0)
+    allocation_step_mhz: float = Field(0.01, gt=0)
+    implementation_loss_db: float = Field(0.0, ge=0)
+    system_margin_db: float = Field(0.0, ge=0)
+
+
+class AvailabilityParams(BaseModel):
+    overall_pct: float = Field(..., ge=95, le=99.99, description="Overall availability of the link in an average year")
+    uplink_pct: float | None = Field(None, ge=95, le=99.999, description="Uplink share; found automatically if omitted")
+
+
+class BudgetRequest(BaseModel):
+    uplink: UplinkParams
+    downlink: DownlinkParams
+    satellite: SatelliteBudgetParams
+    carrier: CarrierParams
+    availability: AvailabilityParams
+    rainfall_map: Literal["ITU-R P.837-7", "ITU-R P.837-6"] = Field(
+        "ITU-R P.837-7", description="Version of the rain rate map; P.837-6 reproduces SatMaster Pro"
+    )
+
+    @model_validator(mode="after")
+    def _one_power_input(self) -> "BudgetRequest":
+        if self.uplink.eirp_dbw is not None and self.uplink.hpa_power_w is not None:
+            raise ValueError("Give either the uplink EIRP or the HPA power, not both")
+        return self
+
+
+# --- response ----------------------------------------------------------------------------
+
+
+class AttenuationResult(BaseModel):
+    gaseous_db: float
+    scintillation_db: float
+    cloud_db: float
+    rain_db: float
+    total_db: float
+
+
+class InterferenceResult(BaseModel):
+    adjacent_channel_db: float
+    adjacent_satellite_db: float
+    co_channel_db: float
+    intermodulation_db: float
+
+
+class UplinkCaseResult(BaseModel):
+    eirp_dbw: float
+    power_control_used_db: float
+    ibo_total_db: float
+    ibo_per_carrier_db: float
+    mispoint_db: float
+    fspl_db: float
+    attenuation: AttenuationResult
+    other_losses_db: float
+    c_over_no_dbhz: float
+    c_over_n_db: float
+    interference: InterferenceResult
+    c_over_ni_db: float
+    eb_over_nio_db: float
+
+
+class DownlinkCaseResult(BaseModel):
+    eirp_saturation_dbw: float
+    obo_total_db: float
+    obo_per_carrier_db: float
+    eirp_per_carrier_dbw: float
+    mispoint_db: float
+    fspl_db: float
+    attenuation: AttenuationResult
+    other_losses_db: float
+    noise_increase_db: float
+    degradation_db: float
+    system_noise_k: float
+    g_over_t_db_k: float
+    c_over_no_dbhz: float
+    c_over_n_db: float
+    interference: InterferenceResult
+    c_over_ni_db: float
+    eb_over_nio_db: float
+
+
+class EndToEndResult(BaseModel):
+    c_over_no_dbhz: float
+    c_over_n_db: float
+    interference: InterferenceResult
+    c_over_i_db: float
+    c_over_n0io_dbhz: float
+    c_over_ni_db: float
+    eb_over_nio_db: float
+    implementation_loss_db: float
+    system_margin_db: float
+    net_es_over_nio_db: float
+    required_es_over_nio_db: float
+    excess_margin_db: float
+
+
+class EirpDensityResult(BaseModel):
+    flange_transmit_dbw_hz: float
+    satellite_dbw_hz: float
+    flange_receive_dbw_hz: float
+
+
+class CaseResultDto(BaseModel):
+    name: str
+    uplink: UplinkCaseResult
+    downlink: DownlinkCaseResult
+    end_to_end: EndToEndResult
+    eirp_density: EirpDensityResult
+
+
+class SaturationDto(BaseModel):
+    gain_1m2_db: float
+    uplink_c_over_no_dbhz: float
+    downlink_c_over_no_dbhz: float
+    total_c_over_no_dbhz: float
+    uplink_eirp_for_saturation_dbw: float
+
+
+class LegGeneralDto(BaseModel):
+    elevation_deg: float
+    azimuth_deg: float
+    distance_km: float
+    delay_s: float
+    antenna_efficiency_pct: float
+    antenna_gain_dbi: float
+    availability_pct: float
+    downtime_hours: float
+    worst_month_availability_pct: float
+    worst_month_downtime_hours: float
+
+
+class StationPowerDto(BaseModel):
+    eirp_per_carrier_dbw: float
+    power_control_db: float
+    total_eirp_dbw: float
+    antenna_gain_dbi: float
+    flange_power_dbw: float
+    hpa_output_backoff_db: float
+    waveguide_loss_db: float
+    carriers_per_hpa: int
+    hpa_power_dbw: float
+    hpa_power_w: float
+
+
+class SpaceSegmentDto(BaseModel):
+    overall_availability_pct: float
+    information_rate_mbps: float
+    information_rate_with_overhead_mbps: float
+    transmit_rate_mbps: float
+    symbol_rate_msps: float
+    noise_bandwidth_dbhz: float
+    occupied_bandwidth_mhz: float
+    minimum_allocated_bandwidth_mhz: float
+    allocated_bandwidth_mhz: float
+    link_efficiency_bps_hz: float
+    bandwidth_used_pct: float
+    used_power_dbw: float
+    power_used_pct: float
+    max_carriers: float
+    limited_by: str
+    power_equivalent_bandwidth_mhz: float
+
+
+class DerivedInputsDto(BaseModel):
+    """Values the program derives from the inputs (the AUTO fields of the report)."""
+
+    effective_sfd_dbw_m2: float
+    ibo_total_db: float
+    ibo_total_from_curve: bool
+    spectral_efficiency: float
+    fec_rate_effective: float
+    required_es_n0_db: float
+    uplink_availability_pct: float
+    downlink_availability_pct: float
+
+
+class BudgetResponse(BaseModel):
+    mode: Literal["sized", "eirp", "hpa_power"]
+    derived: DerivedInputsDto
+    saturation: SaturationDto
+    uplink_general: LegGeneralDto
+    downlink_general: LegGeneralDto
+    cases: list[CaseResultDto]
+    station_power: StationPowerDto
+    space_segment: SpaceSegmentDto
+    link_works: bool = Field(description="Excess margin is non-negative in both rain situations")

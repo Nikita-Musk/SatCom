@@ -1,0 +1,104 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { calculateBudget, fetchModCods, fetchModems } from './api'
+import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs } from './BudgetInputs'
+import { BudgetReportView } from './BudgetReportView'
+import { budgetToCsv } from './budgetReport'
+import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
+import type { BudgetResponse } from './budgetTypes'
+import { downloadCsv } from './exportCsv'
+import { Tabs } from './Tabs'
+import type { ModCodInfo, ModemInfo } from './types'
+
+const TABS = ['Uplink', 'Downlink'] as const
+type Tab = (typeof TABS)[number]
+
+interface BudgetPageProps {
+  form: BudgetForm
+  onFormChange: (form: BudgetForm) => void
+  response: BudgetResponse | null
+  onResponse: (response: BudgetResponse | null) => void
+}
+
+/** Бюджет линии в формате SatMaster: ввод (общие данные + вкладки Uplink / Downlink) и полный отчёт. */
+export function BudgetPage({ form, onFormChange, response, onResponse }: BudgetPageProps) {
+  const [tab, setTab] = useState<Tab>('Uplink')
+  const [modems, setModems] = useState<ModemInfo[]>([])
+  const [modcods, setModcods] = useState<ModCodInfo[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const update = (change: Partial<BudgetForm>) => onFormChange({ ...form, ...change })
+
+  useEffect(() => {
+    let cancelled = false
+    fetchModems()
+      .then((list) => !cancelled && setModems(list))
+      .catch((e: Error) => !cancelled && setError(e.message))
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // ModCod зависят от выбранного модема (пустой выбор — стандарт DVB-S2)
+  useEffect(() => {
+    let cancelled = false
+    const modemId = form.modem_id === '' ? undefined : Number(form.modem_id)
+    fetchModCods(modemId)
+      .then((list) => {
+        if (cancelled) return
+        setModcods(list)
+        if (!list.some((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate) && list.length > 0) {
+          const fallback = list.find((m) => m.modulation === form.modulation) ?? list[0]
+          onFormChange({ ...form, modulation: fallback.modulation, fec_rate: fallback.fec_rate })
+        }
+      })
+      .catch((e: Error) => !cancelled && setError(e.message))
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- перезагружаем ModCod только при смене модема
+  }, [form.modem_id])
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    setError(null)
+    setLoading(true)
+    try {
+      onResponse(await calculateBudget(toBudgetRequest(form)))
+    } catch (e) {
+      onResponse(null)
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div>
+      <form onSubmit={onSubmit} className="no-print">
+        <BudgetGeneralInputs form={form} update={update} modems={modems} modcods={modcods} />
+        <Tabs tabs={TABS} active={tab} onChange={setTab} />
+        {tab === 'Uplink' ? <BudgetUplinkInputs form={form} update={update} /> : <BudgetDownlinkInputs form={form} update={update} />}
+        <div className="actions">
+          <button type="submit" disabled={loading}>{loading ? 'Считаю…' : 'Рассчитать бюджет'}</button>
+          <button type="button" className="secondary" onClick={() => { onFormChange(defaultBudgetForm); onResponse(null) }}>
+            Сбросить
+          </button>
+        </div>
+      </form>
+
+      {error && <pre className="error no-print">{error}</pre>}
+      {response && (
+        <>
+          <div className="actions no-print">
+            <button type="button" className="secondary" onClick={() => downloadCsv('satcom-budget.csv', budgetToCsv(response))}>
+              Скачать CSV
+            </button>
+            <button type="button" className="secondary" onClick={() => window.print()}>Печать / PDF</button>
+          </div>
+          <BudgetReportView response={response} />
+        </>
+      )}
+    </div>
+  )
+}

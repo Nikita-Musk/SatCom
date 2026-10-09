@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { calculateLinkBudget, fetchModCods, fetchModems } from './api'
 import { Analysis } from './Analysis'
+import { BudgetPage } from './BudgetPage'
+import { defaultBudgetForm, type BudgetForm } from './budgetForm'
+import type { BudgetResponse } from './budgetTypes'
 import { downloadCsv, resultToCsv } from './exportCsv'
 import { defaultForm, fromRequest, toRequest, type FormState } from './form'
 import { DownlinkInputs, GeneralInputs, InterferenceEditor, UplinkInputs, type SetField } from './Inputs'
@@ -12,7 +15,7 @@ import type { LinkBudgetRequest, LinkBudgetResponse, ModCodInfo, ModemInfo, Scen
 const TABS = ['Uplink', 'Downlink'] as const
 type Tab = (typeof TABS)[number]
 
-const SECTIONS = ['Расчёт', 'Анализ', 'Сценарии'] as const
+const SECTIONS = ['Бюджет линии', 'Быстрый расчёт', 'Анализ', 'Сценарии'] as const
 type Section = (typeof SECTIONS)[number]
 
 export default function App() {
@@ -23,7 +26,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [tab, setTab] = useState<Tab>('Uplink')
-  const [section, setSection] = useState<Section>('Расчёт')
+  const [section, setSection] = useState<Section>('Бюджет линии')
+  const [budgetForm, setBudgetForm] = useState<BudgetForm>(defaultBudgetForm)
+  const [budgetResponse, setBudgetResponse] = useState<BudgetResponse | null>(null)
   const [activeScenario, setActiveScenario] = useState<ScenarioSummary | null>(null)
 
   const set: SetField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
@@ -59,7 +64,7 @@ export default function App() {
     setActiveScenario(scenario)
     setResult(null)
     setError(null)
-    setSection('Расчёт')
+    setSection('Быстрый расчёт')
   }
 
   async function onSubmit(event: FormEvent) {
@@ -90,7 +95,11 @@ export default function App() {
       </nav>
       {activeScenario && <p className="hint">Сценарий: «{activeScenario.name}»</p>}
 
-      {section === 'Расчёт' && (
+      {section === 'Бюджет линии' && (
+        <BudgetPage form={budgetForm} onFormChange={setBudgetForm} response={budgetResponse} onResponse={setBudgetResponse} />
+      )}
+
+      {section === 'Быстрый расчёт' && (
         <>
           <form onSubmit={onSubmit}>
             <GeneralInputs form={form} set={set} modems={modems} modcods={modcods} />

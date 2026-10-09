@@ -1,3 +1,4 @@
+import type { BudgetRequest, BudgetResponse } from './budgetTypes'
 import type {
   LinkBudgetRequest,
   LinkBudgetResponse,
@@ -79,3 +80,8 @@ export const runSolve = (request: LinkBudgetRequest, parameter: string, targetMa
     method: 'POST',
     body: { request, parameter, target_margin_db: targetMarginDb, low, high },
   })
+
+// --- бюджет линии (формат SatMaster) -----------------------------------------------------
+
+export const calculateBudget = (request: BudgetRequest) =>
+  call<BudgetResponse>('/api/v1/budget', { method: 'POST', body: request })

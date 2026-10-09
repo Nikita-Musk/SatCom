@@ -1,0 +1,337 @@
+from collections.abc import Callable
+from typing import Literal
+
+from app.domain.antenna import Antenna
+from app.domain.carrier_budget import (
+    Attenuation,
+    AvailabilityTarget,
+    BudgetPropagation,
+    BudgetResult,
+    CarrierBudget,
+    CarrierSpec,
+    DownlinkCase,
+    DownlinkSpec,
+    EndToEndCase,
+    InterferenceBreakdown,
+    InterferenceDensities,
+    LegGeneral,
+    SpaceSegment,
+    StationPower,
+    StationSite,
+    TransponderSpec,
+    UplinkCase,
+    UplinkSpec,
+)
+from app.domain.earth_station import GroundLocation
+from app.domain.modem import Modem, ModemRepository
+from app.domain.units import Distance, Frequency
+from app.domain.waveform import ModCodCatalog
+from app.schemas.budget import (
+    AttenuationResult,
+    BudgetRequest,
+    BudgetResponse,
+    CaseResultDto,
+    DerivedInputsDto,
+    DownlinkCaseResult,
+    EirpDensityResult,
+    EndToEndResult,
+    InterferenceDensityParams,
+    InterferenceResult,
+    LegGeneralDto,
+    SaturationDto,
+    SpaceSegmentDto,
+    StationPowerDto,
+    StationSiteParams,
+    UplinkCaseResult,
+)
+
+PropagationFactory = Callable[[int], BudgetPropagation]
+Mode = Literal["sized", "eirp", "hpa_power"]
+
+
+def _r(value: float, digits: int = 2) -> float:
+    return round(value, digits)
+
+
+def _attenuation(a: Attenuation) -> AttenuationResult:
+    return AttenuationResult(
+        gaseous_db=_r(a.gaseous_db),
+        scintillation_db=_r(a.scintillation_db),
+        cloud_db=_r(a.cloud_db),
+        rain_db=_r(a.rain_db),
+        total_db=_r(a.total_db),
+    )
+
+
+def _interference(i: InterferenceBreakdown) -> InterferenceResult:
+    return InterferenceResult(
+        adjacent_channel_db=_r(i.adjacent_channel_db),
+        adjacent_satellite_db=_r(i.adjacent_satellite_db),
+        co_channel_db=_r(i.co_channel_db),
+        intermodulation_db=_r(i.intermodulation_db),
+    )
+
+
+class CalculateCarrierBudget:
+    """
+    Use case: the end-to-end budget of one carrier through a transponder.
+
+    The uplink power is sized (minimal), or taken from a given EIRP or HPA power. The ITU-R model
+    (and with it the version of the rain map) is created per request by the injected factory.
+    """
+
+    def __init__(
+        self,
+        propagation_factory: PropagationFactory,
+        default_catalog: ModCodCatalog,
+        modems: ModemRepository | None = None,
+    ) -> None:
+        self._propagation_factory = propagation_factory
+        self._default_catalog = default_catalog
+        self._modems = modems
+
+    def execute(self, request: BudgetRequest) -> BudgetResponse:
+        budget = self._build(request)
+        up = request.uplink
+        if up.eirp_dbw is None and up.hpa_power_w is None:
+            return self._to_response("sized", budget, budget.sized())
+        if up.eirp_dbw is not None:
+            return self._evaluated("eirp", budget, up.eirp_dbw)
+        assert up.hpa_power_w is not None
+        return self._evaluated("hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w))
+
+    def _evaluated(self, mode: Mode, budget: CarrierBudget, eirp_dbw: float) -> BudgetResponse:
+        return self._to_response(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)))
+
+    # --- DTO → domain -------------------------------------------------------------------
+
+    def _catalog(self, modem_id: int | None) -> ModCodCatalog:
+        if modem_id is None:
+            return self._default_catalog
+        modem = self._modems.get(modem_id) if self._modems else None
+        if modem is None:
+            raise ValueError(f"Modem with id {modem_id} not found")
+        return modem
+
+    @staticmethod
+    def _site(p: StationSiteParams) -> StationSite:
+        return StationSite(
+            location=GroundLocation(p.latitude_deg, p.longitude_deg, Distance(p.altitude_m)),
+            frequency=Frequency.from_ghz(p.frequency_ghz),
+            antenna=Antenna(Distance(p.antenna_diameter_m), p.antenna_efficiency),
+            polarization_tilt_deg=p.polarization_tilt_deg,
+            antenna_gain_dbi=p.antenna_gain_dbi,
+            coupling_loss_db=p.coupling_loss_db,
+            mispoint_loss_db=p.mispoint_loss_db,
+            other_losses_db=p.other_losses_db,
+        )
+
+    @staticmethod
+    def _densities(p: InterferenceDensityParams) -> InterferenceDensities:
+        return InterferenceDensities(p.adjacent_channel_dbhz, p.adjacent_satellite_dbhz, p.co_channel_dbhz)
+
+    def _build(self, request: BudgetRequest) -> CarrierBudget:
+        up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
+        catalog = self._catalog(c.modem_id)
+        modcod = catalog.get(c.modulation, c.fec_rate)
+        carrier = CarrierSpec(
+            modcod=modcod,
+            information_rate_bps=c.information_rate_mbps * 1e6,
+            overhead_pct=c.overhead_pct,
+            roll_off=c.roll_off,
+            spacing_factor=c.spacing_factor,
+            allocation_step_hz=c.allocation_step_mhz * 1e6,
+            implementation_loss_db=c.implementation_loss_db,
+            system_margin_db=c.system_margin_db,
+            spreading_gain_db=c.spreading_gain_db,
+        )
+        if isinstance(catalog, Modem):
+            catalog.check_symbol_rate(carrier.symbol_rate_sps)
+        return CarrierBudget(
+            uplink=UplinkSpec(
+                site=self._site(up.site),
+                interference=self._densities(up.interference),
+                hpa_c_over_imo_dbhz=up.hpa_c_over_imo_dbhz,
+                hpa_output_backoff_db=up.hpa_output_backoff_db,
+                power_control_db=up.power_control_db,
+                carriers_per_hpa=up.carriers_per_hpa,
+            ),
+            downlink=DownlinkSpec(
+                site=self._site(down.site),
+                interference=self._densities(down.interference),
+                antenna_noise_temperature_k=down.antenna_noise_temperature_k,
+                lnb_noise_figure_db=down.lnb_noise_figure_db,
+                lnb_temperature_k=down.lnb_temperature_k,
+                reference_temperature_k=down.reference_temperature_k,
+                mean_radiating_temperature_k=down.mean_radiating_temperature_k,
+            ),
+            satellite_longitude_deg=request.satellite.longitude_deg,
+            transponder=TransponderSpec(
+                sfd_reference_dbw_m2=tp.sfd_reference_dbw_m2,
+                g_over_t_reference_db_k=tp.g_over_t_reference_db_k,
+                g_over_t_uplink_db_k=tp.g_over_t_uplink_db_k,
+                eirp_saturation_dbw=tp.eirp_saturation_dbw,
+                bandwidth=Frequency.from_mhz(tp.bandwidth_mhz),
+                obo_total_db=tp.obo_total_db,
+                c_over_im_db=tp.c_over_im_db,
+                ibo_total_db=tp.ibo_total_db,
+                attenuator_pad_db=tp.attenuator_pad_db,
+                kind=tp.type,
+            ),
+            carrier=carrier,
+            availability=AvailabilityTarget(request.availability.overall_pct, request.availability.uplink_pct),
+            propagation=self._propagation_factory(int(request.rainfall_map[-1])),
+        )
+
+    # --- domain → DTO -------------------------------------------------------------------
+
+    @staticmethod
+    def _uplink_case(u: UplinkCase) -> UplinkCaseResult:
+        return UplinkCaseResult(
+            eirp_dbw=_r(u.eirp_dbw),
+            power_control_used_db=_r(u.power_control_used_db),
+            ibo_total_db=_r(u.ibo_total_db),
+            ibo_per_carrier_db=_r(u.ibo_per_carrier_db),
+            mispoint_db=_r(u.mispoint_db),
+            fspl_db=_r(u.fspl_db),
+            attenuation=_attenuation(u.attenuation),
+            other_losses_db=_r(u.other_losses_db),
+            c_over_no_dbhz=_r(u.c_over_no_dbhz),
+            c_over_n_db=_r(u.c_over_n_db),
+            interference=_interference(u.interference),
+            c_over_ni_db=_r(u.c_over_ni_db),
+            eb_over_nio_db=_r(u.eb_over_nio_db),
+        )
+
+    @staticmethod
+    def _downlink_case(d: DownlinkCase) -> DownlinkCaseResult:
+        return DownlinkCaseResult(
+            eirp_saturation_dbw=_r(d.eirp_saturation_dbw),
+            obo_total_db=_r(d.obo_total_db),
+            obo_per_carrier_db=_r(d.obo_per_carrier_db),
+            eirp_per_carrier_dbw=_r(d.eirp_per_carrier_dbw),
+            mispoint_db=_r(d.mispoint_db),
+            fspl_db=_r(d.fspl_db),
+            attenuation=_attenuation(d.attenuation),
+            other_losses_db=_r(d.other_losses_db),
+            noise_increase_db=_r(d.noise_increase_db),
+            degradation_db=_r(d.degradation_db),
+            system_noise_k=_r(d.system_noise_k),
+            g_over_t_db_k=_r(d.g_over_t_db_k),
+            c_over_no_dbhz=_r(d.c_over_no_dbhz),
+            c_over_n_db=_r(d.c_over_n_db),
+            interference=_interference(d.interference),
+            c_over_ni_db=_r(d.c_over_ni_db),
+            eb_over_nio_db=_r(d.eb_over_nio_db),
+        )
+
+    @staticmethod
+    def _end_to_end(e: EndToEndCase) -> EndToEndResult:
+        return EndToEndResult(
+            c_over_no_dbhz=_r(e.c_over_no_dbhz),
+            c_over_n_db=_r(e.c_over_n_db),
+            interference=_interference(e.interference),
+            c_over_i_db=_r(e.c_over_i_db),
+            c_over_n0io_dbhz=_r(e.c_over_n0io_dbhz),
+            c_over_ni_db=_r(e.c_over_ni_db),
+            eb_over_nio_db=_r(e.eb_over_nio_db),
+            implementation_loss_db=_r(e.implementation_loss_db),
+            system_margin_db=_r(e.system_margin_db),
+            net_es_over_nio_db=_r(e.net_es_over_nio_db),
+            required_es_over_nio_db=_r(e.required_es_over_nio_db),
+            excess_margin_db=_r(e.excess_margin_db),
+        )
+
+    @staticmethod
+    def _general(g: LegGeneral) -> LegGeneralDto:
+        return LegGeneralDto(
+            elevation_deg=_r(g.elevation_deg),
+            azimuth_deg=_r(g.azimuth_deg),
+            distance_km=_r(g.distance_km),
+            delay_s=_r(g.delay_s, 6),
+            antenna_efficiency_pct=_r(g.antenna_efficiency_pct),
+            antenna_gain_dbi=_r(g.antenna_gain_dbi),
+            availability_pct=_r(g.availability_pct, 4),
+            downtime_hours=_r(g.downtime_hours, 3),
+            worst_month_availability_pct=_r(g.worst_month_availability_pct, 4),
+            worst_month_downtime_hours=_r(g.worst_month_downtime_hours, 3),
+        )
+
+    @staticmethod
+    def _station_power(p: StationPower) -> StationPowerDto:
+        return StationPowerDto(
+            eirp_per_carrier_dbw=_r(p.eirp_per_carrier_dbw),
+            power_control_db=_r(p.power_control_db),
+            total_eirp_dbw=_r(p.total_eirp_dbw),
+            antenna_gain_dbi=_r(p.antenna_gain_dbi),
+            flange_power_dbw=_r(p.flange_power_dbw),
+            hpa_output_backoff_db=_r(p.hpa_output_backoff_db),
+            waveguide_loss_db=_r(p.waveguide_loss_db),
+            carriers_per_hpa=p.carriers_per_hpa,
+            hpa_power_dbw=_r(p.hpa_power_dbw, 4),
+            hpa_power_w=_r(p.hpa_power_w, 4),
+        )
+
+    @staticmethod
+    def _space_segment(s: SpaceSegment) -> SpaceSegmentDto:
+        return SpaceSegmentDto(
+            overall_availability_pct=_r(s.overall_availability_pct, 4),
+            information_rate_mbps=_r(s.information_rate_bps / 1e6, 4),
+            information_rate_with_overhead_mbps=_r(s.information_rate_with_overhead_bps / 1e6, 4),
+            transmit_rate_mbps=_r(s.transmit_rate_bps / 1e6, 4),
+            symbol_rate_msps=_r(s.symbol_rate_sps / 1e6, 4),
+            noise_bandwidth_dbhz=_r(s.noise_bandwidth_dbhz),
+            occupied_bandwidth_mhz=_r(s.occupied_bandwidth_hz / 1e6, 4),
+            minimum_allocated_bandwidth_mhz=_r(s.minimum_allocated_bandwidth_hz / 1e6, 4),
+            allocated_bandwidth_mhz=_r(s.allocated_bandwidth_hz / 1e6, 4),
+            link_efficiency_bps_hz=_r(s.link_efficiency_bps_hz, 3),
+            bandwidth_used_pct=_r(s.bandwidth_used_pct),
+            used_power_dbw=_r(s.used_power_dbw),
+            power_used_pct=_r(s.power_used_pct),
+            max_carriers=_r(s.max_carriers),
+            limited_by=s.limited_by,
+            power_equivalent_bandwidth_mhz=_r(s.power_equivalent_bandwidth_hz / 1e6, 4),
+        )
+
+    def _to_response(self, mode: Mode, budget: CarrierBudget, result: BudgetResult) -> BudgetResponse:
+        carrier = budget.carrier
+        sat = result.saturation
+        return BudgetResponse(
+            mode=mode,
+            derived=DerivedInputsDto(
+                effective_sfd_dbw_m2=_r(budget.transponder.effective_sfd_dbw_m2),
+                ibo_total_db=_r(result.ibo_total_db),
+                ibo_total_from_curve=result.ibo_total_from_curve,
+                spectral_efficiency=_r(carrier.modcod.spectral_efficiency, 6),
+                fec_rate_effective=_r(carrier.fec_rate_effective, 4),
+                required_es_n0_db=_r(carrier.required_es_n0_db),
+                uplink_availability_pct=_r(100 - result.uplink_unavailability_pct, 4),
+                downlink_availability_pct=_r(100 - result.downlink_unavailability_pct, 4),
+            ),
+            saturation=SaturationDto(
+                gain_1m2_db=_r(sat.gain_1m2_db),
+                uplink_c_over_no_dbhz=_r(sat.uplink_c_over_no_dbhz),
+                downlink_c_over_no_dbhz=_r(sat.downlink_c_over_no_dbhz),
+                total_c_over_no_dbhz=_r(sat.total_c_over_no_dbhz),
+                uplink_eirp_for_saturation_dbw=_r(sat.uplink_eirp_for_saturation_dbw),
+            ),
+            uplink_general=self._general(result.uplink_general),
+            downlink_general=self._general(result.downlink_general),
+            cases=[
+                CaseResultDto(
+                    name=case.name,
+                    uplink=self._uplink_case(case.uplink),
+                    downlink=self._downlink_case(case.downlink),
+                    end_to_end=self._end_to_end(case.end_to_end),
+                    eirp_density=EirpDensityResult(
+                        flange_transmit_dbw_hz=_r(case.eirp_density.flange_transmit_dbw_hz),
+                        satellite_dbw_hz=_r(case.eirp_density.satellite_dbw_hz),
+                        flange_receive_dbw_hz=_r(case.eirp_density.flange_receive_dbw_hz),
+                    ),
+                )
+                for case in result.cases
+            ],
+            station_power=self._station_power(result.station_power),
+            space_segment=self._space_segment(result.space_segment),
+            link_works=result.worst_excess_margin_db >= -0.005,
+        )
