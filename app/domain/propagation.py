@@ -1,8 +1,10 @@
 import math
+import threading
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import itur
+from itur.models import itu837
 
 from app.calculations.constants import LIGHT_SPEED_KM_S, MIN_ELEVATION_DEG
 from app.calculations.fspl import calculate_fspl
@@ -104,6 +106,10 @@ class PropagationModel(Protocol):
         ...
 
 
+# itur хранит версию рекомендации в глобальном состоянии модуля — переключаем её только под замком
+_ITUR_LOCK = threading.RLock()
+
+
 class ItuPropagationModel:
     """
     Slant-path propagation per ITU-R, computed by the `itur` library:
@@ -117,6 +123,63 @@ class ItuPropagationModel:
 
     MIN_AVAILABILITY_PCT = 95.0
     MAX_AVAILABILITY_PCT = 99.999
+
+    def __init__(self, rainfall_map_version: int = 7) -> None:
+        """
+        Args:
+            rainfall_map_version: Version of ITU-R P.837 used for the rain rate R0.01 of the site.
+                7 is the current recommendation; 6 reproduces SatMaster Pro.
+        """
+        if rainfall_map_version not in (6, 7):
+            raise ValueError("rainfall_map_version must be 6 or 7")
+        self.rainfall_map_version = rainfall_map_version
+
+    def _rain_rate_001(self, site: GroundLocation) -> float | None:
+        """R0.01 from the selected P.837 map; None lets itur use its default (the current version)."""
+        if self.rainfall_map_version == 7:
+            return None
+        with _ITUR_LOCK:
+            previous = itu837.get_version()
+            itu837.change_version(self.rainfall_map_version)
+            try:
+                return float(itu837.rainfall_rate(site.latitude_deg, site.longitude_deg, 0.01).value)
+            finally:
+                itu837.change_version(previous)
+
+    def clear_sky_loss(
+        self,
+        frequency: Frequency,
+        geometry: LinkGeometry,
+        site: GroundLocation,
+        conditions: PropagationConditions,
+        antenna: Antenna,
+    ) -> PathLoss:
+        """Free-space loss and gaseous absorption at the median water vapour (no rain, clouds, scintillation)."""
+        gaseous = _db(
+            itur.atmospheric_attenuation_slant_path(
+                site.latitude_deg,
+                site.longitude_deg,
+                frequency.ghz,
+                geometry.elevation.degrees,
+                50.0,
+                antenna.diameter.meters,
+                hs=site.altitude.km,
+                eta=antenna.efficiency,
+                include_rain=False,
+                include_clouds=False,
+                include_scintillation=False,
+            )
+        )
+        return PathLoss(
+            fspl_db=calculate_fspl(frequency.ghz, geometry.slant_range.km),
+            gaseous_db=gaseous,
+            rain_db=0.0,
+            atmospheric_total_db=gaseous,
+        )
+
+    def surface_temperature_k(self, site: GroundLocation) -> float:
+        """Annual mean surface temperature (ITU-R P.1510), used as the mean radiating temperature of rain."""
+        return _db(itur.surface_mean_temperature(site.latitude_deg, site.longitude_deg))
 
     def path_loss(
         self,
@@ -143,6 +206,7 @@ class ItuPropagationModel:
             exceedance_pct,
             antenna.diameter.meters,
             hs=site.altitude.km,
+            R001=self._rain_rate_001(site),
             eta=antenna.efficiency,
             tau=conditions.polarization_tilt_deg,
             return_contributions=True,

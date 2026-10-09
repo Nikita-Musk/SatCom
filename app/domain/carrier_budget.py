@@ -1,0 +1,893 @@
+"""
+End-to-end carrier budget through a transponder — the "SatMaster-style" link budget.
+
+A carrier is sent from one earth station to the satellite and received by another. The result is
+calculated for three situations: clear sky, rain on the uplink only and rain on the downlink only.
+Formulas and their numerical verification: .claude/reference/satmaster_report_analysis.md
+"""
+import math
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+
+from app.calculations.antenna import calculate_antenna_gain
+from app.calculations.cn import combine_cn_db
+from app.calculations.constants import (
+    LIGHT_SPEED_KM_S,
+    REFERENCE_TEMPERATURE_K,
+    TWTA_IBO_OBO,
+)
+from app.calculations.fspl import calculate_fspl
+from app.calculations.transponder import (
+    HOURS_PER_MONTH,
+    HOURS_PER_YEAR,
+    effective_sfd_dbw_m2,
+    gain_1m2_db,
+    interference_c_over_i_db,
+    link_downtime_hours,
+    noise_bandwidth_dbhz,
+    split_unavailability,
+    thermal_c_over_no_dbhz,
+    uplink_eirp_for_saturation_dbw,
+    worst_month_unavailability_pct,
+)
+from app.domain.antenna import Antenna
+from app.domain.earth_station import GroundLocation
+from app.domain.propagation import LinkGeometry, PathLoss, PropagationConditions, PropagationModel
+from app.domain.satellite import Satellite
+from app.domain.units import Frequency
+from app.domain.waveform import ModCod
+from app.validation.validators import (
+    validate_finite,
+    validate_non_negative,
+    validate_positive_finite,
+    validate_range,
+)
+
+CASES = ("Clear", "Rain Up", "Rain Dn")
+
+
+class BudgetPropagation(PropagationModel, Protocol):
+    """A propagation model that can also describe the clear sky and the site temperature."""
+
+    def clear_sky_loss(
+        self,
+        frequency: Frequency,
+        geometry: LinkGeometry,
+        site: GroundLocation,
+        conditions: PropagationConditions,
+        antenna: Antenna,
+    ) -> PathLoss: ...
+
+    def surface_temperature_k(self, site: GroundLocation) -> float: ...
+
+
+# --- inputs ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class InterferenceDensities:
+    """Interference densities at saturation (Csat/Io, dB·Hz): adjacent channel, adjacent satellite, co-channel."""
+
+    adjacent_channel_dbhz: float
+    adjacent_satellite_dbhz: float
+    co_channel_dbhz: float
+
+    def __post_init__(self) -> None:
+        validate_finite(
+            adjacent_channel_dbhz=self.adjacent_channel_dbhz,
+            adjacent_satellite_dbhz=self.adjacent_satellite_dbhz,
+            co_channel_dbhz=self.co_channel_dbhz,
+        )
+
+
+@dataclass(frozen=True)
+class StationSite:
+    """One earth station seen from one leg: place, frequency, antenna and its losses."""
+
+    location: GroundLocation
+    frequency: Frequency
+    antenna: Antenna
+    polarization_tilt_deg: float = 45.0  # наклон относительно горизонтали по ITU-R P.838
+    antenna_gain_dbi: float | None = None  # задан → вместо расчёта по КПД
+    coupling_loss_db: float = 0.0
+    mispoint_loss_db: float = 0.0
+    other_losses_db: float = 0.0  # прочие потери (выигрыш от разнесения — отрицательный)
+
+    def __post_init__(self) -> None:
+        validate_non_negative(coupling_loss_db=self.coupling_loss_db, mispoint_loss_db=self.mispoint_loss_db)
+        validate_finite(other_losses_db=self.other_losses_db)
+        validate_range(self.polarization_tilt_deg, 0.0, 90.0, "polarization_tilt_deg")
+
+    @property
+    def gain_dbi(self) -> float:
+        if self.antenna_gain_dbi is not None:
+            return self.antenna_gain_dbi
+        return calculate_antenna_gain(
+            self.antenna.diameter.meters, self.frequency.ghz, self.antenna.efficiency
+        )
+
+
+@dataclass(frozen=True)
+class UplinkSpec:
+    site: StationSite
+    interference: InterferenceDensities
+    hpa_c_over_imo_dbhz: float  # C/IMo усилителя станции
+    hpa_output_backoff_db: float = 0.0
+    power_control_db: float = 0.0  # сколько дБ мощности станция может добавить в дождь
+    carriers_per_hpa: int = 1
+
+    def __post_init__(self) -> None:
+        validate_non_negative(hpa_output_backoff_db=self.hpa_output_backoff_db, power_control_db=self.power_control_db)
+        validate_finite(hpa_c_over_imo_dbhz=self.hpa_c_over_imo_dbhz)
+        if self.carriers_per_hpa < 1:
+            raise ValueError("carriers_per_hpa must be at least 1")
+
+
+@dataclass(frozen=True)
+class DownlinkSpec:
+    site: StationSite
+    interference: InterferenceDensities
+    antenna_noise_temperature_k: float
+    lnb_noise_figure_db: float | None = None
+    lnb_temperature_k: float | None = None
+    reference_temperature_k: float = REFERENCE_TEMPERATURE_K  # T0 для шума фидера и LNB
+    mean_radiating_temperature_k: float | None = None  # None → приземная температура по ITU-R P.1510
+
+    def __post_init__(self) -> None:
+        validate_positive_finite(
+            antenna_noise_temperature_k=self.antenna_noise_temperature_k,
+            reference_temperature_k=self.reference_temperature_k,
+        )
+        if self.mean_radiating_temperature_k is not None:
+            validate_positive_finite(mean_radiating_temperature_k=self.mean_radiating_temperature_k)
+        if (self.lnb_noise_figure_db is None) == (self.lnb_temperature_k is None):
+            raise ValueError("Give either the LNB noise figure or the LNB noise temperature")
+        if self.lnb_noise_figure_db is not None:
+            validate_non_negative(lnb_noise_figure_db=self.lnb_noise_figure_db)
+        if self.lnb_temperature_k is not None:
+            validate_non_negative(lnb_temperature_k=self.lnb_temperature_k)
+
+    @property
+    def lnb_temperature(self) -> float:
+        if self.lnb_temperature_k is not None:
+            return self.lnb_temperature_k
+        assert self.lnb_noise_figure_db is not None
+        return self.reference_temperature_k * (10 ** (self.lnb_noise_figure_db / 10) - 1)
+
+
+@dataclass(frozen=True)
+class TransponderSpec:
+    sfd_reference_dbw_m2: float
+    g_over_t_reference_db_k: float
+    g_over_t_uplink_db_k: float  # G/T спутника в направлении станции uplink
+    eirp_saturation_dbw: float  # EIRP насыщения в направлении станции downlink
+    bandwidth: Frequency
+    obo_total_db: float
+    c_over_im_db: float  # C/IM транспондера на рабочей точке OBO
+    ibo_total_db: float | None = None  # None → по кривой TWTA из OBO (приближённо)
+    attenuator_pad_db: float = 0.0
+    kind: str = "TWTA"
+
+    def __post_init__(self) -> None:
+        validate_finite(
+            sfd_reference_dbw_m2=self.sfd_reference_dbw_m2,
+            g_over_t_reference_db_k=self.g_over_t_reference_db_k,
+            g_over_t_uplink_db_k=self.g_over_t_uplink_db_k,
+            eirp_saturation_dbw=self.eirp_saturation_dbw,
+            c_over_im_db=self.c_over_im_db,
+        )
+        validate_non_negative(obo_total_db=self.obo_total_db, attenuator_pad_db=self.attenuator_pad_db)
+
+    @property
+    def effective_sfd_dbw_m2(self) -> float:
+        return effective_sfd_dbw_m2(
+            self.sfd_reference_dbw_m2,
+            self.g_over_t_uplink_db_k,
+            self.g_over_t_reference_db_k,
+            self.attenuator_pad_db,
+        )
+
+
+@dataclass(frozen=True)
+class CarrierSpec:
+    modcod: ModCod
+    information_rate_bps: float
+    overhead_pct: float = 0.0
+    roll_off: float = 0.20
+    spacing_factor: float = 1.3
+    allocation_step_hz: float = 10_000.0
+    implementation_loss_db: float = 0.0
+    system_margin_db: float = 0.0
+    spreading_gain_db: float = 0.0
+
+    def __post_init__(self) -> None:
+        validate_positive_finite(
+            information_rate_bps=self.information_rate_bps,
+            spacing_factor=self.spacing_factor,
+            allocation_step_hz=self.allocation_step_hz,
+        )
+        validate_non_negative(
+            overhead_pct=self.overhead_pct,
+            implementation_loss_db=self.implementation_loss_db,
+            system_margin_db=self.system_margin_db,
+            spreading_gain_db=self.spreading_gain_db,
+        )
+        validate_range(self.roll_off, 0.0, 1.0, "roll_off")
+
+    @property
+    def information_rate_with_overhead_bps(self) -> float:
+        return self.information_rate_bps * (1 + self.overhead_pct / 100)
+
+    @property
+    def symbol_rate_sps(self) -> float:
+        # transmit_rate = info/FEC_eff, symbol rate = transmit_rate/bits = info/η
+        return self.information_rate_with_overhead_bps / self.modcod.spectral_efficiency
+
+    @property
+    def transmit_rate_bps(self) -> float:
+        bits_per_symbol = round(self._bits_per_symbol())
+        return self.symbol_rate_sps * bits_per_symbol
+
+    @property
+    def fec_rate_effective(self) -> float:
+        return self.modcod.spectral_efficiency / self._bits_per_symbol()
+
+    def _bits_per_symbol(self) -> float:
+        orders = {"BPSK": 1, "QPSK": 2, "8PSK": 3, "8APSK": 3, "16APSK": 4, "32APSK": 5, "64APSK": 6}
+        bits = orders.get(self.modcod.modulation)
+        if bits is None:
+            raise ValueError(f"Unknown bits per symbol for modulation '{self.modcod.modulation}'")
+        return float(bits)
+
+    @property
+    def occupied_bandwidth_hz(self) -> float:
+        return self.symbol_rate_sps * (1 + self.roll_off)
+
+    @property
+    def minimum_allocated_bandwidth_hz(self) -> float:
+        return self.symbol_rate_sps * self.spacing_factor
+
+    @property
+    def allocated_bandwidth_hz(self) -> float:
+        steps = math.ceil(self.minimum_allocated_bandwidth_hz / self.allocation_step_hz - 1e-9)
+        return steps * self.allocation_step_hz
+
+    @property
+    def noise_bandwidth_dbhz(self) -> float:
+        return noise_bandwidth_dbhz(self.symbol_rate_sps) - self.spreading_gain_db
+
+    @property
+    def required_es_n0_db(self) -> float:
+        return self.modcod.ideal_es_n0_db
+
+
+@dataclass(frozen=True)
+class AvailabilityTarget:
+    overall_pct: float
+    uplink_pct: float | None = None  # None → подбирается (AUTO)
+
+    def __post_init__(self) -> None:
+        validate_range(self.overall_pct, 90.0, 99.999, "overall_pct")
+        if self.uplink_pct is not None:
+            validate_range(self.uplink_pct, 90.0, 99.999, "uplink_pct")
+            if self.uplink_pct < self.overall_pct:
+                raise ValueError("Uplink availability cannot be below the overall availability")
+
+
+# --- results -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Attenuation:
+    gaseous_db: float
+    scintillation_db: float
+    cloud_db: float
+    rain_db: float
+    total_db: float
+
+    @classmethod
+    def clear(cls, gaseous_db: float) -> "Attenuation":
+        return cls(gaseous_db, 0.0, 0.0, 0.0, gaseous_db)
+
+    @classmethod
+    def from_path_loss(cls, loss: PathLoss) -> "Attenuation":
+        return cls(loss.gaseous_db, loss.scintillation_db, loss.cloud_db, loss.rain_db, loss.atmospheric_total_db)
+
+    @property
+    def precipitation_db(self) -> float:
+        """Everything but the gases: rain, clouds and scintillation combined."""
+        return self.total_db - self.gaseous_db
+
+
+@dataclass(frozen=True)
+class InterferenceBreakdown:
+    adjacent_channel_db: float
+    adjacent_satellite_db: float
+    co_channel_db: float
+    intermodulation_db: float
+
+    @property
+    def total_db(self) -> float:
+        return combine_cn_db(
+            self.adjacent_channel_db, self.adjacent_satellite_db, self.co_channel_db, self.intermodulation_db
+        )
+
+
+@dataclass(frozen=True)
+class UplinkCase:
+    eirp_dbw: float
+    power_control_used_db: float
+    ibo_total_db: float
+    ibo_per_carrier_db: float
+    mispoint_db: float
+    fspl_db: float
+    attenuation: Attenuation
+    other_losses_db: float
+    c_over_no_dbhz: float
+    c_over_n_db: float
+    interference: InterferenceBreakdown
+    c_over_ni_db: float
+    eb_over_nio_db: float
+
+
+@dataclass(frozen=True)
+class DownlinkCase:
+    eirp_saturation_dbw: float
+    obo_total_db: float
+    obo_per_carrier_db: float
+    eirp_per_carrier_dbw: float
+    mispoint_db: float
+    fspl_db: float
+    attenuation: Attenuation
+    other_losses_db: float
+    noise_increase_db: float
+    degradation_db: float
+    system_noise_k: float
+    g_over_t_db_k: float
+    c_over_no_dbhz: float
+    c_over_n_db: float
+    interference: InterferenceBreakdown
+    c_over_ni_db: float
+    eb_over_nio_db: float
+
+
+@dataclass(frozen=True)
+class EndToEndCase:
+    c_over_no_dbhz: float
+    c_over_n_db: float
+    interference: InterferenceBreakdown
+    c_over_i_db: float
+    c_over_n0io_dbhz: float
+    c_over_ni_db: float
+    eb_over_nio_db: float
+    implementation_loss_db: float
+    system_margin_db: float
+    net_es_over_nio_db: float
+    required_es_over_nio_db: float
+    excess_margin_db: float
+
+
+@dataclass(frozen=True)
+class EirpDensity:
+    flange_transmit_dbw_hz: float
+    satellite_dbw_hz: float
+    flange_receive_dbw_hz: float
+
+
+@dataclass(frozen=True)
+class CaseResult:
+    name: str
+    uplink: UplinkCase
+    downlink: DownlinkCase
+    end_to_end: EndToEndCase
+    eirp_density: EirpDensity
+
+
+@dataclass(frozen=True)
+class SaturationResult:
+    gain_1m2_db: float
+    uplink_c_over_no_dbhz: float
+    downlink_c_over_no_dbhz: float
+    total_c_over_no_dbhz: float
+    uplink_eirp_for_saturation_dbw: float
+
+
+@dataclass(frozen=True)
+class LegGeneral:
+    elevation_deg: float
+    azimuth_deg: float
+    distance_km: float
+    delay_s: float
+    antenna_efficiency_pct: float
+    antenna_gain_dbi: float
+    availability_pct: float
+    downtime_hours: float
+    worst_month_availability_pct: float
+    worst_month_downtime_hours: float
+
+
+@dataclass(frozen=True)
+class StationPower:
+    eirp_per_carrier_dbw: float
+    power_control_db: float
+    total_eirp_dbw: float
+    antenna_gain_dbi: float
+    flange_power_dbw: float
+    hpa_output_backoff_db: float
+    waveguide_loss_db: float
+    carriers_per_hpa: int
+    hpa_power_dbw: float
+
+    @property
+    def hpa_power_w(self) -> float:
+        return 10 ** (self.hpa_power_dbw / 10)
+
+
+@dataclass(frozen=True)
+class SpaceSegment:
+    overall_availability_pct: float
+    information_rate_bps: float
+    information_rate_with_overhead_bps: float
+    transmit_rate_bps: float
+    symbol_rate_sps: float
+    noise_bandwidth_dbhz: float
+    occupied_bandwidth_hz: float
+    minimum_allocated_bandwidth_hz: float
+    allocated_bandwidth_hz: float
+    link_efficiency_bps_hz: float
+    bandwidth_used_pct: float
+    used_power_dbw: float
+    power_used_pct: float
+    max_carriers: float
+    limited_by: str
+    power_equivalent_bandwidth_hz: float
+
+
+@dataclass(frozen=True)
+class BudgetResult:
+    uplink_unavailability_pct: float
+    downlink_unavailability_pct: float
+    ibo_total_db: float
+    ibo_total_from_curve: bool
+    saturation: SaturationResult
+    uplink_general: LegGeneral
+    downlink_general: LegGeneral
+    cases: tuple[CaseResult, ...]
+    station_power: StationPower
+    space_segment: SpaceSegment
+
+    def case(self, name: str) -> CaseResult:
+        return next(c for c in self.cases if c.name == name)
+
+    @property
+    def worst_excess_margin_db(self) -> float:
+        """The smaller of the margins in the two rain situations."""
+        return min(self.case("Rain Up").end_to_end.excess_margin_db, self.case("Rain Dn").end_to_end.excess_margin_db)
+
+
+# --- the budget ----------------------------------------------------------------------------
+
+class CarrierBudget:
+    """
+    Link budget of one carrier through a transponder.
+
+    The uplink EIRP is either given (`evaluate`) or sized so that the required Es/No is just met
+    in both rain situations at the requested availability (`size_uplink_eirp`).
+    """
+
+    def __init__(
+        self,
+        uplink: UplinkSpec,
+        downlink: DownlinkSpec,
+        satellite_longitude_deg: float,
+        transponder: TransponderSpec,
+        carrier: CarrierSpec,
+        availability: AvailabilityTarget,
+        propagation: BudgetPropagation,
+    ) -> None:
+        self.uplink = uplink
+        self.downlink = downlink
+        self.transponder = transponder
+        self.carrier = carrier
+        self.availability = availability
+        self.propagation = propagation
+
+        satellite = Satellite(
+            longitude_deg=satellite_longitude_deg,
+            eirp_dbw=transponder.eirp_saturation_dbw,
+            g_over_t_db_k=transponder.g_over_t_uplink_db_k,
+        )
+        self.uplink_geometry = LinkGeometry.between(uplink.site.location, satellite)
+        self.downlink_geometry = LinkGeometry.between(downlink.site.location, satellite)
+        self.uplink_geometry.ensure_usable()
+        self.downlink_geometry.ensure_usable()
+
+        self._ibo_total_db, self._ibo_from_curve = self._resolve_ibo_total()
+        self._clear_up = self._clear(uplink.site, self.uplink_geometry)
+        self._clear_down = self._clear(downlink.site, self.downlink_geometry)
+        self._cache: dict[tuple[str, float], Attenuation] = {}
+
+    # --- helpers ---------------------------------------------------------------------
+
+    def _resolve_ibo_total(self) -> tuple[float, bool]:
+        if self.transponder.ibo_total_db is not None:
+            return self.transponder.ibo_total_db, False
+        # Обратная интерполяция OBO → IBO по кривой TWTA (приближённо)
+        points = sorted(TWTA_IBO_OBO.items())
+        ibos = [p[0] for p in points]
+        obos = [p[1] for p in points]
+        return float(np.interp(self.transponder.obo_total_db, obos, ibos)), True
+
+    def _clear(self, site: StationSite, geometry: LinkGeometry) -> Attenuation:
+        loss = self.propagation.clear_sky_loss(
+            site.frequency, geometry, site.location, PropagationConditions(99.0, polarization_tilt_deg=site.polarization_tilt_deg), site.antenna
+        )
+        return Attenuation.clear(loss.gaseous_db)
+
+    def _faded(self, label: str, site: StationSite, geometry: LinkGeometry, unavailability_pct: float) -> Attenuation:
+        key = (label, round(unavailability_pct, 9))
+        if key not in self._cache:
+            conditions = PropagationConditions(100.0 - unavailability_pct, polarization_tilt_deg=site.polarization_tilt_deg)
+            self._cache[key] = Attenuation.from_path_loss(
+                self.propagation.path_loss(site.frequency, geometry, site.location, conditions, site.antenna)
+            )
+        return self._cache[key]
+
+    def _fspl(self, site: StationSite, geometry: LinkGeometry) -> float:
+        return calculate_fspl(site.frequency.ghz, geometry.slant_range.km)
+
+    # --- static quantities -----------------------------------------------------------
+
+    @property
+    def uplink_eirp_for_saturation_dbw(self) -> float:
+        site = self.uplink.site
+        return uplink_eirp_for_saturation_dbw(
+            self.transponder.effective_sfd_dbw_m2,
+            self.uplink_geometry.slant_range.km,
+            self._clear_up.total_db + site.mispoint_loss_db + site.other_losses_db,
+        )
+
+    def _system_noise_k(self, precipitation_attenuation_db: float, surface_temperature_k: float) -> float:
+        site = self.downlink.site
+        loss = 10 ** (site.coupling_loss_db / 10)
+        inverse_sky = 10 ** (-precipitation_attenuation_db / 10)
+        antenna_k = (
+            self.downlink.antenna_noise_temperature_k * inverse_sky
+            + surface_temperature_k * (1 - inverse_sky)
+        )
+        return antenna_k + self.downlink.reference_temperature_k * (1 - 1 / loss) + self.downlink.lnb_temperature
+
+    # --- evaluation ------------------------------------------------------------------
+
+    def evaluate(
+        self,
+        eirp_up_dbw: float,
+        uplink_unavailability_pct: float | None = None,
+    ) -> BudgetResult:
+        """Budget for a given clear-sky uplink carrier EIRP."""
+        p_up, p_down = self._split(uplink_unavailability_pct)
+        faded_up = self._faded("up", self.uplink.site, self.uplink_geometry, p_up)
+        faded_down = self._faded("down", self.downlink.site, self.downlink_geometry, p_down)
+        clear_up, clear_down = self._clear_up, self._clear_down
+        surface_k = self.downlink.mean_radiating_temperature_k or self.propagation.surface_temperature_k(
+            self.downlink.site.location
+        )
+
+        situations = {
+            "Clear": (clear_up, clear_down),
+            "Rain Up": (faded_up, clear_down),
+            "Rain Dn": (clear_up, faded_down),
+        }
+        t_clear = self._system_noise_k(0.0, surface_k)
+        cases = tuple(
+            self._case(name, eirp_up_dbw, att_up, att_down, t_clear, surface_k)
+            for name, (att_up, att_down) in situations.items()
+        )
+        clear = cases[0]
+        return BudgetResult(
+            uplink_unavailability_pct=p_up,
+            downlink_unavailability_pct=p_down,
+            ibo_total_db=self._ibo_total_db,
+            ibo_total_from_curve=self._ibo_from_curve,
+            saturation=self._saturation(clear),
+            uplink_general=self._general(self.uplink.site, self.uplink_geometry, p_up),
+            downlink_general=self._general(self.downlink.site, self.downlink_geometry, p_down),
+            cases=cases,
+            station_power=self._station_power(eirp_up_dbw),
+            space_segment=self._space_segment(clear),
+        )
+
+    def _split(self, uplink_unavailability_pct: float | None) -> tuple[float, float]:
+        total = 100.0 - self.availability.overall_pct
+        if uplink_unavailability_pct is None and self.availability.uplink_pct is not None:
+            uplink_unavailability_pct = 100.0 - self.availability.uplink_pct
+        if uplink_unavailability_pct is None:
+            uplink_unavailability_pct = total / 2
+        return uplink_unavailability_pct, split_unavailability(self.availability.overall_pct, uplink_unavailability_pct)
+
+    def _case(
+        self,
+        name: str,
+        eirp_up_dbw: float,
+        att_up: Attenuation,
+        att_down: Attenuation,
+        t_clear: float,
+        surface_k: float,
+    ) -> CaseResult:
+        up_site, down_site = self.uplink.site, self.downlink.site
+        carrier, tp = self.carrier, self.transponder
+        nb = carrier.noise_bandwidth_dbhz
+        clear_up_att = self._clear_up.total_db
+
+        # --- uplink ---
+        fade_up = att_up.total_db - clear_up_att
+        control = min(self.uplink.power_control_db, max(0.0, fade_up))
+        eirp = eirp_up_dbw + control
+        ibo_pc = self.uplink_eirp_for_saturation_dbw - eirp + fade_up
+        ibo_pc_clear = self.uplink_eirp_for_saturation_dbw - eirp_up_dbw
+        c_no_up = thermal_c_over_no_dbhz(
+            eirp,
+            up_site.mispoint_loss_db + self._fspl(up_site, self.uplink_geometry) + att_up.total_db + up_site.other_losses_db,
+            tp.g_over_t_uplink_db_k,
+        )
+        up_interference = InterferenceBreakdown(
+            interference_c_over_i_db(self.uplink.interference.adjacent_channel_dbhz, nb, ibo_pc),
+            interference_c_over_i_db(self.uplink.interference.adjacent_satellite_dbhz, nb, ibo_pc),
+            # Совместно-канальная помеха идёт тем же путём, что и несущая, и замирает вместе с ней
+            interference_c_over_i_db(self.uplink.interference.co_channel_dbhz, nb, ibo_pc_clear),
+            self.uplink.hpa_c_over_imo_dbhz - nb,
+        )
+        c_n_up = c_no_up - nb
+        c_ni_up = combine_cn_db(c_n_up, up_interference.total_db)
+        eta_db = 10 * math.log10(carrier.modcod.spectral_efficiency)
+
+        # --- transponder ---
+        obo_pc = tp.obo_total_db + (ibo_pc - self._ibo_total_db)
+        eirp_pc = tp.eirp_saturation_dbw - obo_pc
+
+        # --- downlink ---
+        t_sys = self._system_noise_k(att_down.precipitation_db, surface_k)
+        g_over_t = down_site.gain_dbi - down_site.coupling_loss_db - 10 * math.log10(t_sys)
+        noise_increase = 10 * math.log10(t_sys / t_clear)
+        c_no_down = thermal_c_over_no_dbhz(
+            eirp_pc,
+            down_site.mispoint_loss_db + self._fspl(down_site, self.downlink_geometry) + att_down.total_db + down_site.other_losses_db,
+            g_over_t,
+        )
+        down_interference = InterferenceBreakdown(
+            interference_c_over_i_db(self.downlink.interference.adjacent_channel_dbhz, nb, obo_pc),
+            interference_c_over_i_db(self.downlink.interference.adjacent_satellite_dbhz, nb, obo_pc),
+            interference_c_over_i_db(
+                self.downlink.interference.co_channel_dbhz, nb, tp.obo_total_db + (ibo_pc_clear - self._ibo_total_db)
+            ),
+            tp.c_over_im_db,
+        )
+        c_n_down = c_no_down - nb
+        c_ni_down = combine_cn_db(c_n_down, down_interference.total_db)
+
+        # --- end to end ---
+        total_interference = InterferenceBreakdown(
+            combine_cn_db(up_interference.adjacent_channel_db, down_interference.adjacent_channel_db),
+            combine_cn_db(up_interference.adjacent_satellite_db, down_interference.adjacent_satellite_db),
+            combine_cn_db(up_interference.co_channel_db, down_interference.co_channel_db),
+            combine_cn_db(up_interference.intermodulation_db, down_interference.intermodulation_db),
+        )
+        c_no_total = combine_cn_db(c_no_up, c_no_down)
+        c_n_total = c_no_total - nb
+        c_i_total = total_interference.total_db
+        c_ni_total = combine_cn_db(c_n_total, c_i_total)
+        net = c_ni_total - carrier.implementation_loss_db - carrier.system_margin_db
+
+        # --- EIRP density ---
+        density = EirpDensity(
+            flange_transmit_dbw_hz=eirp - up_site.gain_dbi - nb,
+            satellite_dbw_hz=eirp_pc - nb,
+            flange_receive_dbw_hz=(
+                eirp_pc
+                - down_site.mispoint_loss_db
+                - self._fspl(down_site, self.downlink_geometry)
+                - self._clear_down.total_db
+                + down_site.gain_dbi
+                - nb
+                - (att_down.precipitation_db + noise_increase)
+            ),
+        )
+
+        return CaseResult(
+            name=name,
+            uplink=UplinkCase(
+                eirp_dbw=eirp,
+                power_control_used_db=control,
+                ibo_total_db=self._ibo_total_db,
+                ibo_per_carrier_db=ibo_pc,
+                mispoint_db=up_site.mispoint_loss_db,
+                fspl_db=self._fspl(up_site, self.uplink_geometry),
+                attenuation=att_up,
+                other_losses_db=up_site.other_losses_db,
+                c_over_no_dbhz=c_no_up,
+                c_over_n_db=c_n_up,
+                interference=up_interference,
+                c_over_ni_db=c_ni_up,
+                eb_over_nio_db=c_ni_up - eta_db,
+            ),
+            downlink=DownlinkCase(
+                eirp_saturation_dbw=tp.eirp_saturation_dbw,
+                obo_total_db=tp.obo_total_db,
+                obo_per_carrier_db=obo_pc,
+                eirp_per_carrier_dbw=eirp_pc,
+                mispoint_db=down_site.mispoint_loss_db,
+                fspl_db=self._fspl(down_site, self.downlink_geometry),
+                attenuation=att_down,
+                other_losses_db=down_site.other_losses_db,
+                noise_increase_db=noise_increase,
+                degradation_db=att_down.precipitation_db + noise_increase,
+                system_noise_k=t_sys,
+                g_over_t_db_k=g_over_t,
+                c_over_no_dbhz=c_no_down,
+                c_over_n_db=c_n_down,
+                interference=down_interference,
+                c_over_ni_db=c_ni_down,
+                eb_over_nio_db=c_ni_down - eta_db,
+            ),
+            end_to_end=EndToEndCase(
+                c_over_no_dbhz=c_no_total,
+                c_over_n_db=c_n_total,
+                interference=total_interference,
+                c_over_i_db=c_i_total,
+                c_over_n0io_dbhz=c_ni_total + nb,
+                c_over_ni_db=c_ni_total,
+                eb_over_nio_db=c_ni_total - eta_db,
+                implementation_loss_db=carrier.implementation_loss_db,
+                system_margin_db=carrier.system_margin_db,
+                net_es_over_nio_db=net,
+                required_es_over_nio_db=carrier.required_es_n0_db,
+                excess_margin_db=net - carrier.required_es_n0_db,
+            ),
+            eirp_density=density,
+        )
+
+    def _saturation(self, clear: CaseResult) -> SaturationResult:
+        up_site, down_site = self.uplink.site, self.downlink.site
+        e_sat_up = self.uplink_eirp_for_saturation_dbw
+        up = thermal_c_over_no_dbhz(
+            e_sat_up,
+            up_site.mispoint_loss_db
+            + self._fspl(up_site, self.uplink_geometry)
+            + self._clear_up.total_db
+            + up_site.other_losses_db,
+            self.transponder.g_over_t_uplink_db_k,
+        )
+        down = thermal_c_over_no_dbhz(
+            self.transponder.eirp_saturation_dbw,
+            down_site.mispoint_loss_db
+            + self._fspl(down_site, self.downlink_geometry)
+            + self._clear_down.total_db
+            + down_site.other_losses_db,
+            clear.downlink.g_over_t_db_k,
+        )
+        return SaturationResult(
+            gain_1m2_db=gain_1m2_db(up_site.frequency.ghz),
+            uplink_c_over_no_dbhz=up,
+            downlink_c_over_no_dbhz=down,
+            total_c_over_no_dbhz=combine_cn_db(up, down),
+            uplink_eirp_for_saturation_dbw=e_sat_up,
+        )
+
+    def _general(self, site: StationSite, geometry: LinkGeometry, unavailability_pct: float) -> LegGeneral:
+        availability = 100.0 - unavailability_pct
+        worst_month_unavailability = worst_month_unavailability_pct(unavailability_pct)
+        assert geometry.azimuth is not None
+        return LegGeneral(
+            elevation_deg=geometry.elevation.degrees,
+            azimuth_deg=geometry.azimuth.degrees,
+            distance_km=geometry.slant_range.km,
+            delay_s=geometry.slant_range.km / LIGHT_SPEED_KM_S,
+            antenna_efficiency_pct=site.antenna.efficiency * 100,
+            antenna_gain_dbi=site.gain_dbi,
+            availability_pct=availability,
+            downtime_hours=link_downtime_hours(availability, HOURS_PER_YEAR),
+            worst_month_availability_pct=100.0 - worst_month_unavailability,
+            worst_month_downtime_hours=link_downtime_hours(100.0 - worst_month_unavailability, HOURS_PER_MONTH),
+        )
+
+    def _station_power(self, eirp_up_dbw: float) -> StationPower:
+        up = self.uplink
+        total_eirp = eirp_up_dbw + up.power_control_db
+        flange = total_eirp - up.site.gain_dbi
+        hpa_dbw = flange + up.hpa_output_backoff_db + up.site.coupling_loss_db + 10 * math.log10(up.carriers_per_hpa)
+        return StationPower(
+            eirp_per_carrier_dbw=eirp_up_dbw,
+            power_control_db=up.power_control_db,
+            total_eirp_dbw=total_eirp,
+            antenna_gain_dbi=up.site.gain_dbi,
+            flange_power_dbw=flange,
+            hpa_output_backoff_db=up.hpa_output_backoff_db,
+            waveguide_loss_db=up.site.coupling_loss_db,
+            carriers_per_hpa=up.carriers_per_hpa,
+            hpa_power_dbw=hpa_dbw,
+        )
+
+    def _space_segment(self, clear: CaseResult) -> SpaceSegment:
+        carrier, tp = self.carrier, self.transponder
+        transponder_power_dbw = tp.eirp_saturation_dbw - tp.obo_total_db
+        power_fraction = 10 ** ((clear.downlink.eirp_per_carrier_dbw - transponder_power_dbw) / 10)
+        bandwidth_fraction = carrier.allocated_bandwidth_hz / tp.bandwidth.hz
+        power_equivalent_bw = power_fraction * tp.bandwidth.hz
+        limited_by = "Power" if power_fraction >= bandwidth_fraction else "Bandwidth"
+        effective_bw = max(carrier.allocated_bandwidth_hz, power_equivalent_bw)
+        return SpaceSegment(
+            overall_availability_pct=self.availability.overall_pct,
+            information_rate_bps=carrier.information_rate_bps,
+            information_rate_with_overhead_bps=carrier.information_rate_with_overhead_bps,
+            transmit_rate_bps=carrier.transmit_rate_bps,
+            symbol_rate_sps=carrier.symbol_rate_sps,
+            noise_bandwidth_dbhz=carrier.noise_bandwidth_dbhz,
+            occupied_bandwidth_hz=carrier.occupied_bandwidth_hz,
+            minimum_allocated_bandwidth_hz=carrier.minimum_allocated_bandwidth_hz,
+            allocated_bandwidth_hz=carrier.allocated_bandwidth_hz,
+            link_efficiency_bps_hz=carrier.information_rate_bps / effective_bw,
+            bandwidth_used_pct=bandwidth_fraction * 100,
+            used_power_dbw=clear.downlink.eirp_per_carrier_dbw,
+            power_used_pct=power_fraction * 100,
+            max_carriers=1.0 / max(power_fraction, bandwidth_fraction),
+            limited_by=limited_by,
+            power_equivalent_bandwidth_hz=power_equivalent_bw,
+        )
+
+    # --- sizing ------------------------------------------------------------------------
+
+    def _worst_excess(self, eirp_up_dbw: float, uplink_unavailability_pct: float) -> float:
+        return self.evaluate(eirp_up_dbw, uplink_unavailability_pct).worst_excess_margin_db
+
+    def _required_eirp_for_split(self, uplink_unavailability_pct: float) -> float:
+        """Smallest clear-sky EIRP for which both rain situations keep a non-negative margin."""
+        low, high = 20.0, 120.0
+        if self._worst_excess(high, uplink_unavailability_pct) < 0:
+            raise ValueError(
+                "The required Es/No cannot be reached at this availability even with a very powerful "
+                "uplink: the link is limited by interference, intermodulation or the downlink."
+            )
+        if self._worst_excess(low, uplink_unavailability_pct) >= 0:
+            return low
+        for _ in range(60):
+            mid = (low + high) / 2
+            if self._worst_excess(mid, uplink_unavailability_pct) >= 0:
+                high = mid
+            else:
+                low = mid
+        return high
+
+    def size_uplink_eirp(self) -> tuple[float, float]:
+        """
+        The minimal carrier EIRP and the uplink/downlink split of the unavailability that reach the
+        required Es/No in both rain situations. Returns (eirp_dbw, uplink_unavailability_pct).
+        """
+        if self.availability.uplink_pct is not None:
+            p_up = 100.0 - self.availability.uplink_pct
+            return self._required_eirp_for_split(p_up), p_up
+
+        total = 100.0 - self.availability.overall_pct
+        lo, hi = max(0.001, total * 0.001), min(5.0, total * 0.999)
+        golden = (math.sqrt(5) - 1) / 2
+        a, b = lo, hi
+        c, d = b - golden * (b - a), a + golden * (b - a)
+        fc, fd = self._required_eirp_for_split(c), self._required_eirp_for_split(d)
+        for _ in range(40):
+            if fc < fd:
+                b, d, fd = d, c, fc
+                c = b - golden * (b - a)
+                fc = self._required_eirp_for_split(c)
+            else:
+                a, c, fc = c, d, fd
+                d = a + golden * (b - a)
+                fd = self._required_eirp_for_split(d)
+        best = (a + b) / 2
+        return self._required_eirp_for_split(best), best
+
+    def sized(self) -> BudgetResult:
+        """Budget at the minimal EIRP (the "MIN" HPA power of the report)."""
+        eirp, p_up = self.size_uplink_eirp()
+        return self.evaluate(eirp, p_up)
+

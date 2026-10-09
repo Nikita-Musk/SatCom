@@ -1,8 +1,11 @@
+import math
+
 BOLTZMANN_DB = -228.6 # дБ(Вт/К/Гц) или дБ(м²·кг·с⁻²·К⁻¹)
 LIGHT_SPEED = 299792458 # м/с
 LIGHT_SPEED_KM_S = LIGHT_SPEED / 1000 # км/с
-ANTENNA_GAIN_CONSTANT = 20.4 # 20*log10(π·10⁹/c) — усиление антенны (f в ГГц)
-FSPL_CONSTANT = 92.45
+# Точные значения (а не округлённые 20.4 и 92.45): с ними усиление и FSPL совпадают с отчётами до сотых дБ
+ANTENNA_GAIN_CONSTANT = 20 * math.log10(math.pi * 1e9 / LIGHT_SPEED)  # 20.4066: усиление антенны (f в ГГц, D в м)
+FSPL_CONSTANT = 20 * math.log10(4 * math.pi * 1e12 / LIGHT_SPEED)  # 92.4478: FSPL (f в ГГц, d в км)
 # Координаты Belintersat-1
 BELINTERSAT_LON_DEG = 51.5
 GEO_ALTITUDE_KM = 35786.0
