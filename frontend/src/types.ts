@@ -13,9 +13,14 @@ export interface ReceiveSide {
   antenna_noise_temp_k: number
 }
 
+export interface SatelliteParams {
+  eirp_dbw: number
+  g_over_t_db_k: number
+}
+
 export interface PropagationParams {
   ground_station: { latitude_deg: number; longitude_deg: number; altitude_m: number }
-  satellite_position: { longitude_deg: number; altitude_km: number }
+  satellite_position: { longitude_deg: number; altitude_km?: number }
   availability_pct: number
   climate_zone: string
   elevation_deg?: number
@@ -23,7 +28,8 @@ export interface PropagationParams {
 }
 
 export interface LinkParams {
-  frequency_ghz: number
+  uplink_frequency_ghz: number
+  downlink_frequency_ghz: number
   bandwidth_hz: number
   modulation: string
   fec_rate: string
@@ -34,28 +40,46 @@ export interface LinkParams {
 export interface LinkBudgetRequest {
   transmit_side: TransmitSide
   receive_side: ReceiveSide
+  satellite: SatelliteParams
   propagation: PropagationParams
   link_params: LinkParams
 }
 
+export interface PathResult {
+  fspl_db: number
+  atmospheric_loss_db: number
+  rain_loss_db: number
+  total_path_loss_db: number
+}
+
 export interface LinkBudgetResponse {
   geometry: { elevation_deg: number; slant_range_km: number; propagation_delay_ms: number }
-  transmit: { tx_power_dbw: number; antenna_gain_dbi: number; eirp_dbw: number }
-  path: {
-    fspl_db: number
-    atmospheric_loss_db: number
-    rain_loss_db: number
-    total_path_loss_db: number
+  uplink: {
+    frequency_ghz: number
+    transmit: { tx_power_dbw: number; antenna_gain_dbi: number; eirp_dbw: number }
+    path: PathResult
+    satellite_g_over_t_db_k: number
+    cn_db: number
   }
-  receive: {
-    antenna_gain_dbi: number
-    receive_noise_temp_k: number
-    system_noise_temp_k: number
-    g_over_t_db_k: number
+  downlink: {
+    frequency_ghz: number
+    satellite_eirp_dbw: number
+    path: PathResult
+    receive: {
+      antenna_gain_dbi: number
+      receive_noise_temp_k: number
+      system_noise_temp_k: number
+      g_over_t_db_k: number
+    }
+    cn_db: number
   }
   performance: {
+    cn_uplink_db: number
+    cn_downlink_db: number
     cn_db: number
     cn0_db_hz: number
+    symbol_rate_msps: number
+    bit_rate_mbps: number
     eb_n0_db: number
     required_eb_n0_db: number
     implementation_margin_db: number

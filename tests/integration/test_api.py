@@ -19,7 +19,9 @@ class TestLinkBudgetEndpoint:
         assert response.status_code == 200
         body = response.json()
         assert body["performance"]["is_viable"] is True
-        assert body["transmit"]["eirp_dbw"] == pytest.approx(50.20, abs=0.01)
+        assert body["uplink"]["transmit"]["eirp_dbw"] == pytest.approx(71.32, abs=0.01)
+        assert body["downlink"]["satellite_eirp_dbw"] == 50.0
+        assert body["performance"]["cn_db"] < body["performance"]["cn_downlink_db"]
         assert body["geometry"]["propagation_delay_ms"] == pytest.approx(130.23, abs=0.05)
 
     def test_invalid_body_returns_422(self, request_data):

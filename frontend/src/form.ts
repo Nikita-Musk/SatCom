@@ -1,3 +1,4 @@
+import { parseCoordinate, type Axis } from './coordinates'
 import type { LinkBudgetRequest } from './types'
 
 /** Все поля формы — строки (см. NumberField). Значения по умолчанию = пример из link_test.py. */
@@ -17,13 +18,15 @@ export interface FormState {
   gs_longitude: string
   gs_altitude_m: string
   sat_longitude: string
-  sat_altitude_km: string
+  sat_eirp_dbw: string
+  sat_g_over_t_db_k: string
   availability_pct: string
   climate_zone: string
   elevation_deg: string
   slant_range_km: string
 
-  frequency_ghz: string
+  uplink_frequency_ghz: string
+  downlink_frequency_ghz: string
   bandwidth_mhz: string
   modulation: string
   fec_rate: string
@@ -34,9 +37,9 @@ export interface FormState {
 export const CLIMATE_ZONES = 'A B C D E F G H J K L M N P Q'.split(' ')
 
 export const defaultForm: FormState = {
-  tx_power_w: '10',
+  tx_power_w: '100',
   tx_losses_db: '1.5',
-  tx_diameter_m: '1.2',
+  tx_diameter_m: '3.7',
   tx_efficiency: '0.65',
 
   rx_diameter_m: '1.8',
@@ -45,17 +48,20 @@ export const defaultForm: FormState = {
   line_loss_db: '0.5',
   antenna_noise_temp_k: '35',
 
-  gs_latitude: '55.75',
-  gs_longitude: '37.62',
+  gs_latitude: '55.75N',
+  gs_longitude: '37.62E',
   gs_altitude_m: '200',
-  sat_longitude: '51.5',
-  sat_altitude_km: '35786',
+  sat_longitude: '51.5E',
+  // Значения-заглушки: реальные EIRP и G/T в точке станции вводятся вручную
+  sat_eirp_dbw: '50',
+  sat_g_over_t_db_k: '3',
   availability_pct: '99.9',
   climate_zone: 'K',
   elevation_deg: '',
   slant_range_km: '',
 
-  frequency_ghz: '12',
+  uplink_frequency_ghz: '14',
+  downlink_frequency_ghz: '12',
   bandwidth_mhz: '36',
   modulation: 'QPSK',
   fec_rate: '3/4',
@@ -69,6 +75,12 @@ function num(value: string, label: string): number {
     throw new Error(`Поле «${label}» должно быть числом`)
   }
   return parsed
+}
+
+function coordinate(value: string, axis: Axis, label: string): number {
+  const result = parseCoordinate(value, axis)
+  if (!result.ok) throw new Error(`Поле «${label}»: ${result.error}`)
+  return result.value
 }
 
 function optionalNum(value: string, label: string): number | undefined {
@@ -91,15 +103,18 @@ export function toRequest(f: FormState): LinkBudgetRequest {
       line_loss_db: num(f.line_loss_db, 'Потери в фидере (Rx)'),
       antenna_noise_temp_k: num(f.antenna_noise_temp_k, 'Шумовая температура антенны'),
     },
+    satellite: {
+      eirp_dbw: num(f.sat_eirp_dbw, 'EIRP спутника'),
+      g_over_t_db_k: num(f.sat_g_over_t_db_k, 'G/T спутника'),
+    },
     propagation: {
       ground_station: {
-        latitude_deg: num(f.gs_latitude, 'Широта станции'),
-        longitude_deg: num(f.gs_longitude, 'Долгота станции'),
+        latitude_deg: coordinate(f.gs_latitude, 'lat', 'Широта станции'),
+        longitude_deg: coordinate(f.gs_longitude, 'lon', 'Долгота станции'),
         altitude_m: num(f.gs_altitude_m, 'Высота станции'),
       },
       satellite_position: {
-        longitude_deg: num(f.sat_longitude, 'Долгота спутника'),
-        altitude_km: num(f.sat_altitude_km, 'Высота орбиты'),
+        longitude_deg: coordinate(f.sat_longitude, 'lon', 'Долгота спутника'),
       },
       availability_pct: num(f.availability_pct, 'Доступность'),
       climate_zone: f.climate_zone,
@@ -107,7 +122,8 @@ export function toRequest(f: FormState): LinkBudgetRequest {
       slant_range_km: optionalNum(f.slant_range_km, 'Наклонная дальность'),
     },
     link_params: {
-      frequency_ghz: num(f.frequency_ghz, 'Частота'),
+      uplink_frequency_ghz: num(f.uplink_frequency_ghz, 'Частота uplink'),
+      downlink_frequency_ghz: num(f.downlink_frequency_ghz, 'Частота downlink'),
       bandwidth_hz: num(f.bandwidth_mhz, 'Полоса') * 1e6,
       modulation: f.modulation,
       fec_rate: f.fec_rate,

@@ -3,12 +3,15 @@ import pytest
 
 @pytest.fixture
 def request_data():
-    """Moscow → Belintersat-1, Ku-band, QPSK 3/4 (same case as link_test.py)."""
+    """Moscow gateway → Belintersat-1 (51.5°E), Ku-band, QPSK 3/4 (same case as link_test.py).
+
+    EIRP/G/T of the satellite are placeholder values, not real Belintersat-1 data.
+    """
     return {
         "transmit_side": {
-            "tx_power_w": 10.0,
+            "tx_power_w": 100.0,
             "tx_losses_db": 1.5,
-            "antenna_diameter_m": 1.2,
+            "antenna_diameter_m": 3.7,
             "antenna_efficiency": 0.65,
         },
         "receive_side": {
@@ -18,6 +21,7 @@ def request_data():
             "line_loss_db": 0.5,
             "antenna_noise_temp_k": 35.0,
         },
+        "satellite": {"eirp_dbw": 50.0, "g_over_t_db_k": 3.0},
         "propagation": {
             "ground_station": {
                 "latitude_deg": 55.75,
@@ -29,7 +33,8 @@ def request_data():
             "climate_zone": "K",
         },
         "link_params": {
-            "frequency_ghz": 12.0,
+            "uplink_frequency_ghz": 14.0,
+            "downlink_frequency_ghz": 12.0,
             "bandwidth_hz": 36_000_000,
             "modulation": "QPSK",
             "fec_rate": "3/4",

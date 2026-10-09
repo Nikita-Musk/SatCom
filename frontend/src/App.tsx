@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { calculateLinkBudget, fetchModCods } from './api'
-import { NumberField, SelectField } from './Field'
+import { CoordinateField, NumberField, SelectField } from './Field'
 import { CLIMATE_ZONES, defaultForm, toRequest, type FormState } from './form'
 import { Results } from './Results'
 import type { LinkBudgetResponse, ModCodInfo } from './types'
@@ -55,13 +55,13 @@ export default function App() {
     <main>
       <header>
         <h1>SatCom</h1>
-        <p>Расчёт бюджета спутниковой линии (downlink, DVB-S2)</p>
+        <p>Сквозной расчёт бюджета спутниковой линии: uplink + downlink, DVB-S2</p>
       </header>
 
       <form onSubmit={onSubmit}>
         <div className="grid">
           <fieldset className="card">
-            <legend>Передатчик (Tx)</legend>
+            <legend>Передатчик станции (uplink)</legend>
             <NumberField label="Мощность" unit="Вт" value={form.tx_power_w} onChange={set('tx_power_w')} />
             <NumberField label="Потери в тракте" unit="дБ" value={form.tx_losses_db} onChange={set('tx_losses_db')} />
             <NumberField label="Диаметр антенны" unit="м" value={form.tx_diameter_m} onChange={set('tx_diameter_m')} />
@@ -69,7 +69,7 @@ export default function App() {
           </fieldset>
 
           <fieldset className="card">
-            <legend>Приёмник (Rx)</legend>
+            <legend>Приёмник станции (downlink)</legend>
             <NumberField label="Диаметр антенны" unit="м" value={form.rx_diameter_m} onChange={set('rx_diameter_m')} />
             <NumberField label="КПД антенны" unit="0–1" value={form.rx_efficiency} onChange={set('rx_efficiency')} />
             <NumberField label="Шум-фактор LNB" unit="дБ" value={form.noise_figure_db} onChange={set('noise_figure_db')} />
@@ -78,12 +78,17 @@ export default function App() {
           </fieldset>
 
           <fieldset className="card">
-            <legend>Станция и спутник</legend>
-            <NumberField label="Широта станции" unit="°" value={form.gs_latitude} onChange={set('gs_latitude')} />
-            <NumberField label="Долгота станции" unit="°" value={form.gs_longitude} onChange={set('gs_longitude')} />
-            <NumberField label="Высота станции" unit="м" value={form.gs_altitude_m} onChange={set('gs_altitude_m')} />
-            <NumberField label="Долгота спутника" unit="°" value={form.sat_longitude} onChange={set('sat_longitude')} hint="Belintersat-1 — 51.5°" />
-            <NumberField label="Высота орбиты" unit="км" value={form.sat_altitude_km} onChange={set('sat_altitude_km')} />
+            <legend>Спутник</legend>
+            <CoordinateField label="Долгота позиции" axis="lon" value={form.sat_longitude} onChange={set('sat_longitude')} />
+            <NumberField label="EIRP в точке станции (downlink)" unit="дБВт" value={form.sat_eirp_dbw} onChange={set('sat_eirp_dbw')} hint="Из карты покрытия или вручную" />
+            <NumberField label="G/T в точке станции (uplink)" unit="дБ/К" value={form.sat_g_over_t_db_k} onChange={set('sat_g_over_t_db_k')} hint="Из карты покрытия или вручную" />
+          </fieldset>
+
+          <fieldset className="card">
+            <legend>Наземная станция</legend>
+            <CoordinateField label="Широта" axis="lat" value={form.gs_latitude} onChange={set('gs_latitude')} />
+            <CoordinateField label="Долгота" axis="lon" value={form.gs_longitude} onChange={set('gs_longitude')} />
+            <NumberField label="Высота над уровнем моря" unit="м" value={form.gs_altitude_m} onChange={set('gs_altitude_m')} />
           </fieldset>
 
           <fieldset className="card">
@@ -96,7 +101,8 @@ export default function App() {
 
           <fieldset className="card">
             <legend>Параметры линии</legend>
-            <NumberField label="Частота" unit="ГГц" value={form.frequency_ghz} onChange={set('frequency_ghz')} />
+            <NumberField label="Частота uplink" unit="ГГц" value={form.uplink_frequency_ghz} onChange={set('uplink_frequency_ghz')} />
+            <NumberField label="Частота downlink" unit="ГГц" value={form.downlink_frequency_ghz} onChange={set('downlink_frequency_ghz')} />
             <NumberField label="Полоса" unit="МГц" value={form.bandwidth_mhz} onChange={set('bandwidth_mhz')} />
             <SelectField label="Модуляция" value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
             <SelectField label="Код FEC" value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={set('fec_rate')} />

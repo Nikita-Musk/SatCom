@@ -59,6 +59,11 @@ class GroundStationParams(BaseModel):
     longitude_deg: float = Field(..., ge=-180, le=180, description="Ground station longitude in degrees")
     altitude_m: float = Field(0.0, ge=0, description="Ground station altitude in meters")
 
+class SatelliteParams(BaseModel):
+    """Параметры спутника в точке расположения станции (из карты или вводятся вручную)."""
+    eirp_dbw: float = Field(..., description="Satellite EIRP towards the station (downlink), dBW")
+    g_over_t_db_k: float = Field(..., description="Satellite G/T towards the station (uplink), dB/K")
+
 class SatellitePositionParams(BaseModel):
     longitude_deg: float = Field(..., ge=-180, le=180, description="Satellite longitude in degrees" )
     altitude_km: float = Field(35786.0, gt=0, description="Satellite altitude in kilometers")
@@ -72,7 +77,8 @@ class PropagationParams(BaseModel):
     slant_range_km: float | None = Field(None, gt=0, description="Slant range in km (calculated or entered manually)")
 
 class LinkParams(BaseModel):
-    frequency_ghz: float = Field(..., gt=0, description="Carrier frequency in GHz")
+    uplink_frequency_ghz: float = Field(..., gt=0, description="Uplink carrier frequency in GHz")
+    downlink_frequency_ghz: float = Field(..., gt=0, description="Downlink carrier frequency in GHz")
     bandwidth_hz: float = Field(..., gt=0, description="Signal bandwidth in Hz")
     modulation: ModulationType = Field(..., description="Modulation")
     fec_rate: FecRate = Field(..., description="FEC code rate")
@@ -90,6 +96,7 @@ class LinkParams(BaseModel):
 class LinkBudgetRequest(BaseModel):
     transmit_side: TransmitSide
     receive_side: ReceiveSide
+    satellite: SatelliteParams
     propagation: PropagationParams
     link_params: LinkParams
 
@@ -110,9 +117,27 @@ class ReceiveResult(BaseModel):
     system_noise_temp_k: float
     g_over_t_db_k: float
 
-class PerformanceResult(BaseModel):
+class UplinkResult(BaseModel):
+    frequency_ghz: float
+    transmit: TransmitResult
+    path: PathResult
+    satellite_g_over_t_db_k: float
     cn_db: float
+
+class DownlinkResult(BaseModel):
+    frequency_ghz: float
+    satellite_eirp_dbw: float
+    path: PathResult
+    receive: ReceiveResult
+    cn_db: float
+
+class PerformanceResult(BaseModel):
+    cn_uplink_db: float
+    cn_downlink_db: float
+    cn_db: float  # суммарный C/N (up + down)
     cn0_db_hz: float
+    symbol_rate_msps: float
+    bit_rate_mbps: float
     eb_n0_db: float
     required_eb_n0_db: float
     implementation_margin_db: float
@@ -125,11 +150,10 @@ class GeometryResult(BaseModel):
     propagation_delay_ms: float
 
 class LinkBudgetResponse(BaseModel):
-    transmit: TransmitResult
-    path: PathResult
-    receive: ReceiveResult
-    performance: PerformanceResult
     geometry: GeometryResult
+    uplink: UplinkResult
+    downlink: DownlinkResult
+    performance: PerformanceResult
 
 
 

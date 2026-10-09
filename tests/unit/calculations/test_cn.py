@@ -1,6 +1,6 @@
 import pytest
 import math
-from app.calculations.cn import calculate_cn
+from app.calculations.cn import calculate_cn, combine_cn_db
 
 
 class TestCalculateCN:
@@ -64,3 +64,31 @@ class TestCalculateCN:
         with pytest.raises(ValueError):
             calculate_cn(50.2, 168.01, 16.20, math.nan)
             
+
+class TestCombineCn:
+    def test_equal_values_lose_3db(self):
+        assert combine_cn_db(20.0, 20.0) == pytest.approx(16.99, abs=0.01)
+
+    def test_dominated_by_weaker_hop(self):
+        assert combine_cn_db(10.0, 40.0) == pytest.approx(10.0, abs=0.01)
+
+    def test_always_below_minimum(self):
+        assert combine_cn_db(15.0, 18.0) < 15.0
+
+    def test_three_contributions(self):
+        assert combine_cn_db(20.0, 20.0, 20.0) == pytest.approx(15.23, abs=0.01)
+
+    def test_order_does_not_matter(self):
+        assert combine_cn_db(12.0, 18.0) == pytest.approx(combine_cn_db(18.0, 12.0))
+
+    def test_negative_values_allowed(self):
+        assert combine_cn_db(-3.0, -3.0) == pytest.approx(-6.01, abs=0.01)
+
+    def test_requires_two_values(self):
+        with pytest.raises(ValueError):
+            combine_cn_db(10.0)
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+    def test_non_finite_rejected(self, bad):
+        with pytest.raises(ValueError):
+            combine_cn_db(10.0, bad)

@@ -46,3 +46,29 @@ def calculate_cn(
         - BOLTZMANN_DB
         - bandwidth_db
     )
+
+def combine_cn_db(*cn_values_db: float) -> float:
+    """
+    Combine carrier-to-noise ratios of independent noise contributions.
+
+    Noise powers add, so the inverse linear C/N values add:
+        1/(C/N)_total = Σ 1/(C/N)_i
+
+    Typical use: total C/N of a bent-pipe link from the uplink and downlink C/N.
+
+    Args:
+        *cn_values_db: Two or more C/N values in dB (may be negative).
+
+    Returns:
+        Total C/N in dB.
+
+    Raises:
+        ValueError: If fewer than two values are given or any value is non-finite.
+    """
+    if len(cn_values_db) < 2:
+        raise ValueError("At least two C/N values are required")
+    for index, value in enumerate(cn_values_db):
+        validate_finite(**{f"cn_values_db[{index}]": value})
+
+    inverse_sum = sum(10 ** (-value / 10) for value in cn_values_db)
+    return -10 * math.log10(inverse_sum)
