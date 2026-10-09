@@ -1,5 +1,6 @@
 from app.domain.amplifier import Amplifier, AmplifierOperatingPoint
 from app.domain.antenna import Antenna
+from app.domain.antenna_pattern import AntennaPattern, ItuS465Pattern, ItuS580Pattern
 from app.domain.earth_station import (
     EarthStation,
     GroundLocation,
@@ -9,7 +10,6 @@ from app.domain.earth_station import (
 )
 from app.domain.link_budget import (
     Downlink,
-    Interference,
     LegResult,
     LinkBudget,
     LinkBudgetResult,
@@ -21,6 +21,12 @@ from app.domain.propagation import (
     PathLoss,
     PropagationConditions,
     PropagationModel,
+)
+from app.domain.interference import (
+    AdjacentSatelliteInterference,
+    CrossPolarReuse,
+    FixedInterference,
+    InterferenceSource,
 )
 from app.domain.modem import Modem, ModemRepository
 from app.domain.satellite import Satellite
@@ -52,6 +58,12 @@ def _path_result(path: PathLoss) -> PathResult:
         atmospheric_total_db=round(path.atmospheric_total_db, 2),
         total_path_loss_db=round(path.total_db, 2),
     )
+
+
+_PATTERNS: dict[str, AntennaPattern] = {
+    "ITU-R S.580-6": ItuS580Pattern(),
+    "ITU-R S.465-6": ItuS465Pattern(),
+}
 
 
 def _losses_result(losses: StationLosses) -> StationLossesResult:
@@ -122,9 +134,8 @@ class CalculateLinkBudget:
             ),
             propagation_model=self._propagation_model,
             geometry=self._manual_geometry(request),
-            interference=tuple(
-                Interference(i.name, i.c_over_i_db) for i in request.interference
-            ),
+            interference_sources=self._interference_sources(request),
+            antenna_pattern=_PATTERNS[request.antenna_pattern],
         )
         result = budget.calculate()
         return self._to_response(request, budget, station, amplifier_point, result)
@@ -161,6 +172,34 @@ class CalculateLinkBudget:
             ),
         )
         return station, amplifier_point
+
+    @staticmethod
+    def _interference_sources(request: LinkBudgetRequest) -> tuple[InterferenceSource, ...]:
+        sources: list[InterferenceSource] = [
+            FixedInterference(
+                name=i.name,
+                c_over_i_db=i.c_over_i_db,
+                bandwidth=None if i.bandwidth_mhz is None else Frequency.from_mhz(i.bandwidth_mhz),
+                center_offset_hz=i.center_offset_mhz * 1e6,
+            )
+            for i in request.interference
+        ]
+        sources += [
+            AdjacentSatelliteInterference(
+                name=a.name or f"Соседний спутник {a.longitude_deg:g}°",
+                longitude_deg=a.longitude_deg,
+                eirp_dbw=a.eirp_dbw,
+                bandwidth=None if a.bandwidth_mhz is None else Frequency.from_mhz(a.bandwidth_mhz),
+                center_offset_hz=a.center_offset_mhz * 1e6,
+                orthogonal_polarization=a.orthogonal_polarization,
+            )
+            for a in request.adjacent_satellites
+        ]
+        if request.frequency_reuse is not None:
+            sources.append(
+                CrossPolarReuse(request.frequency_reuse.station_xpd_db, request.frequency_reuse.satellite_xpd_db)
+            )
+        return tuple(sources)
 
     @staticmethod
     def _build_satellite(request: LinkBudgetRequest) -> Satellite:
@@ -243,7 +282,12 @@ class CalculateLinkBudget:
                 cn_uplink_db=round(up.cn_db, 2),
                 cn_downlink_db=round(down.cn_db, 2),
                 contributions=[
-                    ContributionResult(name=c.name, cn_db=round(c.cn_db, 2))
+                    ContributionResult(
+                        name=c.name,
+                        cn_db=None if c.cn_db is None else round(c.cn_db, 2),
+                        overlap_pct=round(c.overlap_fraction * 100, 1),
+                        note=c.note,
+                    )
                     for c in result.contributions
                 ],
                 cn_db=round(result.cn_db, 2),

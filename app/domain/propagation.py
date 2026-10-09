@@ -93,6 +93,16 @@ class PropagationModel(Protocol):
         antenna: Antenna,
     ) -> PathLoss: ...
 
+    def rain_cross_polar_discrimination_db(
+        self,
+        frequency: Frequency,
+        geometry: LinkGeometry,
+        conditions: PropagationConditions,
+        rain_attenuation_db: float,
+    ) -> float:
+        """XPD caused by rain at the given co-polar rain attenuation (inf if there is no rain)."""
+        ...
+
 
 class ItuPropagationModel:
     """
@@ -145,6 +155,26 @@ class ItuPropagationModel:
             scintillation_db=_db(scintillation),
             atmospheric_total_db=_db(total),
         )
+
+
+    def rain_cross_polar_discrimination_db(
+        self,
+        frequency: Frequency,
+        geometry: LinkGeometry,
+        conditions: PropagationConditions,
+        rain_attenuation_db: float,
+    ) -> float:
+        """ITU-R P.618 rain depolarization (valid to 55 GHz; elevation above 60° is evaluated at 60°)."""
+        if rain_attenuation_db <= 0:
+            return math.inf
+        xpd = itur.models.itu618.rain_cross_polarization_discrimination(
+            rain_attenuation_db,
+            frequency.ghz,
+            min(geometry.elevation.degrees, 60.0),
+            100.0 - conditions.availability_pct,
+            conditions.polarization_tilt_deg,
+        )
+        return _db(xpd)
 
 
 def _db(quantity: Any) -> float:

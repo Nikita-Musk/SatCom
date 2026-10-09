@@ -115,3 +115,47 @@ class TestLinkGeometry:
     def test_negative_station_altitude_rejected(self):
         with pytest.raises(ValueError):
             calculate_link_geometry(0.0, 0.0, station_alt_km=-1.0)
+
+
+class TestSatelliteSeparation:
+    def test_same_satellite_has_zero_separation(self):
+        from app.calculations.geometry import calculate_satellite_separation
+
+        sep = calculate_satellite_separation(55.75, 37.62, 51.5, 51.5)
+        assert sep.angle_deg == pytest.approx(0.0, abs=1e-6)
+        assert sep.first_range_km == sep.second_range_km
+
+    def test_equatorial_station_below_the_satellite(self):
+        from app.calculations.geometry import calculate_satellite_separation
+
+        # хорда дуги 2° на радиусе 42164 км, видимая с расстояния ~35788 км: ≈ 2.356°
+        sep = calculate_satellite_separation(0.0, 51.5, 51.5, 53.5)
+        assert sep.angle_deg == pytest.approx(2.356, abs=0.001)
+        assert sep.first_range_km == pytest.approx(35786.0, abs=0.001)
+
+    def test_moscow_two_degree_spacing(self):
+        from app.calculations.geometry import calculate_satellite_separation
+
+        sep = calculate_satellite_separation(55.75, 37.62, 51.5, 53.5, station_alt_km=0.2)
+        assert sep.angle_deg == pytest.approx(2.1588, abs=0.001)
+
+    def test_symmetric(self):
+        from app.calculations.geometry import calculate_satellite_separation
+
+        ab = calculate_satellite_separation(40.0, 30.0, 50.0, 55.0)
+        ba = calculate_satellite_separation(40.0, 30.0, 55.0, 50.0)
+        assert ab.angle_deg == pytest.approx(ba.angle_deg)
+        assert ab.first_range_km == pytest.approx(ba.second_range_km)
+
+    def test_grows_with_orbital_spacing(self):
+        from app.calculations.geometry import calculate_satellite_separation
+
+        two = calculate_satellite_separation(40.0, 30.0, 50.0, 52.0).angle_deg
+        four = calculate_satellite_separation(40.0, 30.0, 50.0, 54.0).angle_deg
+        assert four == pytest.approx(2 * two, rel=0.02)
+
+    def test_invalid_longitude(self):
+        from app.calculations.geometry import calculate_satellite_separation
+
+        with pytest.raises(ValueError):
+            calculate_satellite_separation(0.0, 0.0, 200.0, 10.0)

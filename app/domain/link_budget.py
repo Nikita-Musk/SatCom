@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 from app.calculations.cn import calculate_cn, combine_cn_db
 from app.domain.antenna import Antenna
+from app.domain.antenna_pattern import AntennaPattern, ItuS580Pattern
 from app.domain.earth_station import EarthStation, StationLosses
+from app.domain.interference import Contribution, InterferenceContext, InterferenceSource
 from app.domain.propagation import (
     LinkGeometry,
     PathLoss,
@@ -14,7 +16,6 @@ from app.domain.propagation import (
 from app.domain.satellite import Satellite
 from app.domain.units import Frequency
 from app.domain.waveform import Waveform
-from app.validation.validators import validate_finite
 
 
 @dataclass(frozen=True)
@@ -27,27 +28,6 @@ class LegResult:
     path_loss: PathLoss
     losses: StationLosses
     cn_db: float  # тепловой C/N участка (без помех)
-
-
-@dataclass(frozen=True)
-class Interference:
-    """An extra noise-like contribution given as a carrier-to-interference ratio (dB)."""
-
-    name: str
-    c_over_i_db: float
-
-    def __post_init__(self) -> None:
-        if not self.name.strip():
-            raise ValueError("Interference name must not be empty")
-        validate_finite(c_over_i_db=self.c_over_i_db)
-
-
-@dataclass(frozen=True)
-class Contribution:
-    """One term of the total noise: C/N (or C/I) in dB."""
-
-    name: str
-    cn_db: float
 
 
 def sky_attenuation_db(path_loss: PathLoss) -> float:
@@ -167,14 +147,16 @@ class LinkBudget:
         conditions: PropagationConditions,
         propagation_model: PropagationModel,
         geometry: LinkGeometry | None = None,
-        interference: tuple[Interference, ...] = (),
+        interference_sources: tuple[InterferenceSource, ...] = (),
+        antenna_pattern: AntennaPattern | None = None,
     ) -> None:
         self.uplink = uplink
         self.downlink = downlink
         self.waveform = waveform
         self.conditions = conditions
         self.propagation_model = propagation_model
-        self.interference = interference
+        self.interference_sources = interference_sources
+        self.antenna_pattern = antenna_pattern or ItuS580Pattern()
         self.geometry = geometry or LinkGeometry.between(
             uplink.station.location, uplink.satellite
         )
@@ -188,12 +170,24 @@ class LinkBudget:
             self.geometry, self.waveform, self.conditions, self.propagation_model
         )
 
+        context = InterferenceContext(
+            station=self.uplink.station,
+            satellite=self.uplink.satellite,
+            geometry=self.geometry,
+            waveform=self.waveform,
+            conditions=self.conditions,
+            propagation_model=self.propagation_model,
+            antenna_pattern=self.antenna_pattern,
+            uplink=up,
+            downlink=down,
+        )
         contributions = (
             Contribution("Uplink", up.cn_db),
             Contribution("Downlink", down.cn_db),
-            *(Contribution(i.name, i.c_over_i_db) for i in self.interference),
+            *(c for source in self.interference_sources for c in source.contributions(context)),
         )
-        cn = combine_cn_db(*(c.cn_db for c in contributions))
+        # Помеха вне полосы несущей (cn_db is None) шум не добавляет
+        cn = combine_cn_db(*(c.cn_db for c in contributions if c.cn_db is not None))
         cn0 = cn + 10 * math.log10(self.waveform.bandwidth.hz)
         eb_n0 = self.waveform.eb_n0_db(cn0)
 

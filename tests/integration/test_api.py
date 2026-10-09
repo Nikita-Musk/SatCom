@@ -169,3 +169,73 @@ class TestPhase4Features:
     def test_invalid_interference_entry_rejected(self, client, request_data):
         request_data["interference"] = [{"name": "", "c_over_i_db": 20.0}]
         assert client.post("/api/v1/link-budget", json=request_data).status_code == 422
+
+
+class TestInterferenceBandwidthAndPatterns:
+    def post(self, client, request_data):
+        response = client.post("/api/v1/link-budget", json=request_data)
+        assert response.status_code == 200, response.text
+        return response.json()["performance"]
+
+    def contribution(self, perf, name):
+        return next(c for c in perf["contributions"] if c["name"] == name)
+
+    def test_interferer_bandwidth_and_offset_change_the_effect(self, client, request_data):
+        request_data["interference"] = [{"name": "X", "c_over_i_db": 20.0}]
+        full = self.contribution(self.post(client, request_data), "X")
+        assert (full["cn_db"], full["overlap_pct"]) == (20.0, 100.0)
+
+        request_data["interference"] = [{"name": "X", "c_over_i_db": 20.0, "bandwidth_mhz": 72}]
+        wide = self.contribution(self.post(client, request_data), "X")
+        assert wide["overlap_pct"] == 50.0 and wide["cn_db"] == pytest.approx(23.01, abs=0.01)
+
+        request_data["interference"] = [
+            {"name": "X", "c_over_i_db": 20.0, "bandwidth_mhz": 36, "center_offset_mhz": 18}
+        ]
+        shifted = self.contribution(self.post(client, request_data), "X")
+        assert shifted["overlap_pct"] == 50.0
+
+    def test_interferer_outside_the_carrier_band_adds_nothing(self, client, request_data):
+        base = self.post(client, request_data)["cn_db"]
+        request_data["interference"] = [
+            {"name": "Far", "c_over_i_db": 3.0, "bandwidth_mhz": 10, "center_offset_mhz": 200}
+        ]
+        perf = self.post(client, request_data)
+        far = self.contribution(perf, "Far")
+        assert far["cn_db"] is None and far["overlap_pct"] == 0.0
+        assert perf["cn_db"] == base
+
+    def test_adjacent_satellite_from_antenna_pattern(self, client, request_data):
+        request_data["adjacent_satellites"] = [{"longitude_deg": 53.5, "eirp_dbw": 50.0}]
+        perf = self.post(client, request_data)
+        asi = self.contribution(perf, "Соседний спутник 53.5°")
+        # D/λ=72, θ=2.16°: G = 29 − 25·log10(2.16) = 20.66 dBi vs main 45.22 dBi → ≈ 24.6 dB
+        assert asi["cn_db"] == pytest.approx(24.57, abs=0.05)
+        assert "2.16°" in asi["note"] and "S.580-6" in asi["note"]
+        assert perf["cn_db"] < 15.0
+
+    def test_pattern_choice_changes_the_result(self, client, request_data):
+        request_data["adjacent_satellites"] = [{"name": "ASI", "longitude_deg": 53.5, "eirp_dbw": 50.0}]
+        s580 = self.contribution(self.post(client, request_data), "ASI")["cn_db"]
+        request_data["antenna_pattern"] = "ITU-R S.465-6"
+        s465 = self.contribution(self.post(client, request_data), "ASI")["cn_db"]
+        assert s580 - s465 == pytest.approx(3.0, abs=0.02)
+
+    def test_unknown_pattern_is_rejected(self, client, request_data):
+        request_data["antenna_pattern"] = "something else"
+        assert client.post("/api/v1/link-budget", json=request_data).status_code == 422
+
+    def test_adjacent_satellite_below_horizon_is_422(self, client, request_data):
+        request_data["adjacent_satellites"] = [{"longitude_deg": -150.0, "eirp_dbw": 50.0}]
+        response = client.post("/api/v1/link-budget", json=request_data)
+        assert response.status_code == 422
+        assert "below the horizon" in response.json()["detail"]
+
+    def test_frequency_reuse_adds_cross_polar_terms_from_rain_depolarization(self, client, request_data):
+        request_data["frequency_reuse"] = {"station_xpd_db": 30, "satellite_xpd_db": 30}
+        perf = self.post(client, request_data)
+        down = self.contribution(perf, "Кросс-поляризация (Downlink)")
+        up = self.contribution(perf, "Кросс-поляризация (Uplink)")
+        assert down["cn_db"] == pytest.approx(23.8, abs=0.3)
+        assert up["cn_db"] < 26.99  # дождь на 14 ГГц добавляет деполяризацию
+        assert "дождь" in down["note"]

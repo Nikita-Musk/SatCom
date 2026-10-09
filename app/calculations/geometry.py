@@ -18,6 +18,12 @@ from app.calculations.constants import (
 from app.validation.validators import validate_finite, validate_non_negative, validate_range
 
 
+class SatelliteSeparation(NamedTuple):
+    angle_deg: float  # угол между направлениями на два спутника, видимый со станции
+    first_range_km: float
+    second_range_km: float
+
+
 class SatelliteGeometry(NamedTuple):
     slant_range_km: float
     elevation_deg: float
@@ -33,6 +39,16 @@ def _geodetic_to_ecef_km(lat_rad: float, lon_rad: float, altitude_km: float) -> 
     y = (prime_vertical + altitude_km) * math.cos(lat_rad) * math.sin(lon_rad)
     z = (prime_vertical * (1 - e2) + altitude_km) * math.sin(lat_rad)
     return x, y, z
+
+
+def _station_to_satellite_ecef_km(
+    lat_rad: float, lon_rad: float, station_alt_km: float, satellite_lon_deg: float, satellite_alt_km: float
+) -> tuple[float, float, float]:
+    """Vector from the station to a GEO satellite in ECEF coordinates (km)."""
+    sx, sy, sz = _geodetic_to_ecef_km(lat_rad, lon_rad, station_alt_km)
+    sat_lon = math.radians(satellite_lon_deg)
+    radius = WGS84_A_KM + satellite_alt_km
+    return radius * math.cos(sat_lon) - sx, radius * math.sin(sat_lon) - sy, -sz
 
 
 def calculate_link_geometry(
@@ -64,13 +80,8 @@ def calculate_link_geometry(
 
     lat = math.radians(station_lat_deg)
     lon = math.radians(station_lon_deg)
-    sat_lon = math.radians(satellite_lon_deg)
 
-    sx, sy, sz = _geodetic_to_ecef_km(lat, lon, station_alt_km)
-    orbit_radius_km = WGS84_A_KM + satellite_alt_km
-    dx = orbit_radius_km * math.cos(sat_lon) - sx
-    dy = orbit_radius_km * math.sin(sat_lon) - sy
-    dz = 0.0 - sz
+    dx, dy, dz = _station_to_satellite_ecef_km(lat, lon, station_alt_km, satellite_lon_deg, satellite_alt_km)
 
     # Вектор станция → спутник в локальной системе East-North-Up
     east = -math.sin(lon) * dx + math.cos(lon) * dy
@@ -92,3 +103,33 @@ def calculate_link_geometry(
         azimuth_deg=math.degrees(math.atan2(east, north)) % 360.0,
         propagation_delay_ms=slant_range_km / LIGHT_SPEED_KM_S * 1000,
     )
+
+
+def calculate_satellite_separation(
+    station_lat_deg: float,
+    station_lon_deg: float,
+    first_satellite_lon_deg: float,
+    second_satellite_lon_deg: float,
+    satellite_alt_km: float = GEO_ALTITUDE_KM,
+    station_alt_km: float = 0.0,
+) -> SatelliteSeparation:
+    """
+    Angle between the directions to two GEO satellites as seen from the station, and both ranges.
+    This is the off-axis angle for adjacent-satellite interference.
+    """
+    validate_range(station_lat_deg, -90.0, 90.0, "station_lat_deg")
+    validate_range(station_lon_deg, -180.0, 180.0, "station_lon_deg")
+    validate_range(first_satellite_lon_deg, -180.0, 180.0, "first_satellite_lon_deg")
+    validate_range(second_satellite_lon_deg, -180.0, 180.0, "second_satellite_lon_deg")
+    validate_finite(satellite_alt_km=satellite_alt_km)
+    validate_non_negative(station_alt_km=station_alt_km)
+
+    lat = math.radians(station_lat_deg)
+    lon = math.radians(station_lon_deg)
+    a = _station_to_satellite_ecef_km(lat, lon, station_alt_km, first_satellite_lon_deg, satellite_alt_km)
+    b = _station_to_satellite_ecef_km(lat, lon, station_alt_km, second_satellite_lon_deg, satellite_alt_km)
+    range_a = math.sqrt(sum(c * c for c in a))
+    range_b = math.sqrt(sum(c * c for c in b))
+    cosine = sum(x * y for x, y in zip(a, b, strict=True)) / (range_a * range_b)
+    angle = math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+    return SatelliteSeparation(angle, range_a, range_b)

@@ -59,9 +59,25 @@ class LinkParams(BaseModel):
     roll_off_factor: float = Field(0.20, ge=0.05, le=0.35, description="Roll-off factor")
 
 class InterferenceParams(BaseModel):
-    """An additional noise-like contribution, e.g. adjacent satellite interference or intermodulation."""
+    """An interferer with a known total C/I (e.g. from coordination data) and its spectral extent."""
     name: str = Field(..., min_length=1, max_length=60)
-    c_over_i_db: float = Field(..., description="Carrier-to-interference ratio in dB")
+    c_over_i_db: float = Field(..., description="Total carrier power / total interferer power, dB")
+    bandwidth_mhz: float | None = Field(None, gt=0, description="Interferer bandwidth, MHz; the carrier bandwidth if omitted")
+    center_offset_mhz: float = Field(0.0, description="Interferer centre minus carrier centre, MHz")
+
+class AdjacentSatelliteParams(BaseModel):
+    """A carrier of a neighbouring GSO satellite received through the station antenna sidelobes (downlink)."""
+    name: str | None = Field(None, max_length=60)
+    longitude_deg: float = Field(..., ge=-180, le=180)
+    eirp_dbw: float = Field(..., description="EIRP of the neighbour's carrier towards the station, dBW")
+    bandwidth_mhz: float | None = Field(None, gt=0, description="Bandwidth of that carrier, MHz; the wanted carrier bandwidth if omitted")
+    center_offset_mhz: float = Field(0.0, description="Centre frequency offset from the wanted carrier, MHz")
+    orthogonal_polarization: bool = Field(False, description="The neighbour transmits in the opposite polarization")
+
+class FrequencyReuseParams(BaseModel):
+    """Both polarizations of the wanted satellite carry the same frequencies (cross-polar interference)."""
+    station_xpd_db: float = Field(30.0, gt=0, description="Cross-polar discrimination of the station antenna on axis, dB")
+    satellite_xpd_db: float = Field(30.0, gt=0, description="Cross-polar discrimination of the satellite antenna, dB")
 
 class LinkBudgetRequest(BaseModel):
     transmit_side: TransmitSide
@@ -70,6 +86,11 @@ class LinkBudgetRequest(BaseModel):
     propagation: PropagationParams
     link_params: LinkParams
     interference: list[InterferenceParams] = Field(default_factory=list)
+    adjacent_satellites: list[AdjacentSatelliteParams] = Field(default_factory=list)
+    frequency_reuse: FrequencyReuseParams | None = None
+    antenna_pattern: Literal["ITU-R S.580-6", "ITU-R S.465-6"] = Field(
+        "ITU-R S.580-6", description="Station antenna sidelobe pattern used for adjacent-satellite interference"
+    )
 
 class AmplifierResult(BaseModel):
     type: str
@@ -123,7 +144,9 @@ class DownlinkResult(BaseModel):
 
 class ContributionResult(BaseModel):
     name: str
-    cn_db: float
+    cn_db: float | None  # None — помеха вне полосы несущей, шума не добавляет
+    overlap_pct: float = 100.0  # доля мощности помехи, попавшая в полосу несущей
+    note: str = ""
 
 class PerformanceResult(BaseModel):
     cn_uplink_db: float  # тепловой C/N

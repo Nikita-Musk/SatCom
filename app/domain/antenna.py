@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from app.calculations.antenna import calculate_antenna_gain
+from app.calculations.constants import LIGHT_SPEED
 from app.calculations.pointing import calculate_beamwidth_3db, calculate_pointing_loss
 from app.domain.units import Angle, Distance, Frequency
 from app.validation.validators import validate_positive_finite, validate_range
@@ -16,6 +17,10 @@ class Antenna:
     def __post_init__(self) -> None:
         validate_positive_finite(diameter_m=self.diameter.meters)
         validate_range(self.efficiency, 0.0001, 1.0, "efficiency")
+
+    def d_over_lambda(self, frequency: Frequency) -> float:
+        """Diameter expressed in wavelengths."""
+        return self.diameter.meters * frequency.hz / LIGHT_SPEED
 
     def gain_dbi(self, frequency: Frequency) -> float:
         """Boresight gain at the given frequency."""

@@ -5,7 +5,8 @@ import pytest
 from app.domain.amplifier import Amplifier
 from app.domain.antenna import Antenna
 from app.domain.earth_station import GroundLocation, ReceiveChain, StationLosses, TransmitChain
-from app.domain.link_budget import Contribution, Downlink, Interference, LinkBudget, Uplink
+from app.domain.interference import Contribution, FixedInterference
+from app.domain.link_budget import Downlink, LinkBudget, Uplink
 from app.domain.propagation import LinkGeometry, PathLoss, PropagationConditions
 from app.domain.satellite import Satellite
 from app.domain.units import Angle, Distance, Frequency, Power, Temperature
@@ -121,28 +122,28 @@ class TestInterference:
 
     def test_interference_lowers_total_cn(self, waveform):
         base = self.build(waveform).calculate().cn_db
-        with_asi = self.build(waveform, (Interference("ASI", 25.0),)).calculate().cn_db
+        with_asi = self.build(waveform, (FixedInterference("ASI", 25.0),)).calculate().cn_db
         assert with_asi < base
 
     def test_total_is_inverse_sum_of_all_contributions(self, waveform):
         result = self.build(
-            waveform, (Interference("ASI up", 30.0), Interference("Intermod", 24.0))
+            waveform, (FixedInterference("ASI up", 30.0), FixedInterference("Intermod", 24.0))
         ).calculate()
         expected = -10 * math.log10(sum(10 ** (-c.cn_db / 10) for c in result.contributions))
         assert result.cn_db == pytest.approx(expected)
         assert [c.name for c in result.contributions][2:] == ["ASI up", "Intermod"]
 
     def test_weak_interference_dominates(self, waveform):
-        result = self.build(waveform, (Interference("Jammer", 5.0),)).calculate()
+        result = self.build(waveform, (FixedInterference("Jammer", 5.0),)).calculate()
         assert result.cn_db == pytest.approx(5.0, abs=0.5)
 
     def test_empty_name_rejected(self):
         with pytest.raises(ValueError):
-            Interference(" ", 20.0)
+            FixedInterference(" ", 20.0)
 
     def test_non_finite_rejected(self):
         with pytest.raises(ValueError):
-            Interference("x", float("nan"))
+            FixedInterference("x", float("nan"))
 
     def test_leg_losses_reduce_leg_cn(self, waveform):
         clean = self.build(waveform).calculate()
