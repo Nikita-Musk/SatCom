@@ -2,13 +2,14 @@ from dataclasses import dataclass
 
 from app.calculations.eirp import calculate_eirp
 from app.calculations.gt import calculate_g_over_t
+from app.calculations.polarization import calculate_polarization_loss
 from app.calculations.noise import (
     calculate_antenna_noise_under_attenuation,
     calculate_receiver_noise_temperature,
     calculate_system_noise_temperature,
 )
 from app.domain.antenna import Antenna
-from app.domain.units import Distance, Frequency, Power, Temperature
+from app.domain.units import Angle, Distance, Frequency, Power, Temperature
 from app.validation.validators import validate_non_negative, validate_range
 
 
@@ -26,15 +27,41 @@ class GroundLocation:
 
 
 @dataclass(frozen=True)
+class StationLosses:
+    """Losses of the station antenna that are not part of the path: mispointing and polarization."""
+
+    pointing_db: float = 0.0
+    polarization_db: float = 0.0
+
+    @property
+    def total_db(self) -> float:
+        return self.pointing_db + self.polarization_db
+
+
+def _station_losses(
+    antenna: Antenna, frequency: Frequency, pointing_error: Angle, polarization_error: Angle
+) -> StationLosses:
+    return StationLosses(
+        pointing_db=antenna.pointing_loss_db(frequency, pointing_error),
+        polarization_db=calculate_polarization_loss(polarization_error.degrees),
+    )
+
+
+@dataclass(frozen=True)
 class TransmitChain:
     """Transmit side of an earth station: amplifier output → feed → antenna."""
 
     power: Power
     feed_loss_db: float
     antenna: Antenna
+    pointing_error: Angle = Angle(0.0)
+    polarization_error: Angle = Angle(0.0)
 
     def __post_init__(self) -> None:
         validate_non_negative(feed_loss_db=self.feed_loss_db)
+
+    def losses(self, frequency: Frequency) -> StationLosses:
+        return _station_losses(self.antenna, frequency, self.pointing_error, self.polarization_error)
 
     def eirp_dbw(self, frequency: Frequency) -> float:
         return calculate_eirp(
@@ -52,9 +79,14 @@ class ReceiveChain:
     noise_figure_db: float
     line_loss_db: float
     antenna_noise_temperature: Temperature
+    pointing_error: Angle = Angle(0.0)
+    polarization_error: Angle = Angle(0.0)
 
     def __post_init__(self) -> None:
         validate_non_negative(noise_figure_db=self.noise_figure_db, line_loss_db=self.line_loss_db)
+
+    def losses(self, frequency: Frequency) -> StationLosses:
+        return _station_losses(self.antenna, frequency, self.pointing_error, self.polarization_error)
 
     @property
     def receiver_noise_temperature(self) -> Temperature:

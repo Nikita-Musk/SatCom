@@ -123,7 +123,7 @@ def calculate_obo_from_ibo(
             f"Supported: {list(tables.keys())}"
         )
 
-    return round(_interpolate_ibo_obo(ibo_db, tables[amplifier_type]), 2)
+    return _interpolate_ibo_obo(ibo_db, tables[amplifier_type])
 
 def calculate_buc_power(
     rated_power_w: float,
@@ -171,11 +171,11 @@ def calculate_buc_power(
 
     return BucResult(
         rated_power_w=rated_power_w,
-        rated_power_dbw=round(rated_power_dbw, 2),
-        ibo_db=round(ibo_db, 2),
-        actual_power_w=round(actual_power_w, 3),
-        actual_power_dbw=round(actual_power_dbw, 2),
-        obo_db=round(obo_db, 2),
+        rated_power_dbw=rated_power_dbw,
+        ibo_db=ibo_db,
+        actual_power_w=actual_power_w,
+        actual_power_dbw=actual_power_dbw,
+        obo_db=obo_db,
         amplifier_type=amplifier_type.upper(),
     )
 
@@ -215,5 +215,5 @@ def calculate_tx_feed_losses(
         waveguide_loss_db=waveguide_loss_db,
         connector_loss_db=connector_loss_db,
         branching_loss_db=branching_loss_db,
-        total_loss_db=round(total, 2)
+        total_loss_db=total
     )

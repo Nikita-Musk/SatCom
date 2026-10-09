@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 
 from app.calculations.antenna import calculate_antenna_gain
-from app.calculations.pointing import calculate_beamwidth_3db
-from app.domain.units import Distance, Frequency
+from app.calculations.pointing import calculate_beamwidth_3db, calculate_pointing_loss
+from app.domain.units import Angle, Distance, Frequency
 from app.validation.validators import validate_positive_finite, validate_range
 
 
@@ -24,3 +24,7 @@ class Antenna:
     def beamwidth_3db_deg(self, frequency: Frequency) -> float:
         """Half-power beamwidth at the given frequency."""
         return calculate_beamwidth_3db(self.diameter.meters, frequency.ghz)
+
+    def pointing_loss_db(self, frequency: Frequency, pointing_error: Angle) -> float:
+        """Gain loss caused by a pointing error (Gaussian beam model, valid inside the main lobe)."""
+        return calculate_pointing_loss(pointing_error.degrees, self.beamwidth_3db_deg(frequency))

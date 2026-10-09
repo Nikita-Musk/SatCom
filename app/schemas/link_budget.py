@@ -1,36 +1,30 @@
-from enum import Enum
+
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
-class ClimateZone(str, Enum):
-    A = "A"
-    B = "B"
-    C = "C"
-    D = "D"
-    E = "E"
-    F = "F"
-    G = "G"
-    H = "H"
-    J = "J"
-    K = "K"
-    L = "L"
-    M = "M"
-    N = "N"
-    P = "P"
-    Q = "Q"
+class AmplifierParams(BaseModel):
+    """Power amplifier operated with back-off; tx_power_w is then its saturated power."""
+    type: Literal["TWTA", "SSPA"] = Field("TWTA", description="Amplifier technology")
+    ibo_db: float | None = Field(None, ge=0, description="Input back-off in dB; recommended value for the ModCod if omitted")
 
 class TransmitSide(BaseModel):
-    tx_power_w: float = Field(..., gt=0, description="TX power in Watts")
+    tx_power_w: float = Field(..., gt=0, description="TX power in Watts (saturated power if an amplifier is given)")
     tx_losses_db: float = Field(0.0, ge=0, description="Feedline losses in dB")
     antenna_diameter_m: float = Field(..., gt=0, description="Antenna diameter in meters")
     antenna_efficiency: float = Field(0.65, gt=0, le=1.0, description="Antenna efficiency 0-1")
+    pointing_error_deg: float = Field(0.0, ge=0, description="Antenna pointing error in degrees")
+    polarization_error_deg: float = Field(0.0, ge=0, le=89.9, description="Polarization mismatch in degrees")
+    amplifier: AmplifierParams | None = None
 
 class ReceiveSide(BaseModel):
     antenna_diameter_m: float = Field(..., gt=0, description="Antenna diameter in meters")
     antenna_efficiency: float = Field(0.65, gt=0, le=1.0, description="Antenna efficiency 0-1")
     noise_figure_db: float = Field(..., ge=0, description="LNB noise figure in dB")
     line_loss_db: float = Field(0.0, ge=0, description="Feedline loss antenna→receiver")
-    antenna_noise_temp_k: float = Field(35.0, gt=0, description="Antenna noise temperature in K")
+    antenna_noise_temp_k: float = Field(35.0, gt=0, description="Antenna noise temperature in K (clear sky)")
+    pointing_error_deg: float = Field(0.0, ge=0, description="Antenna pointing error in degrees")
+    polarization_error_deg: float = Field(0.0, ge=0, le=89.9, description="Polarization mismatch in degrees")
 
 class GroundStationParams(BaseModel):
     latitude_deg: float = Field(..., ge=-90, le=90, description="Ground station latitude in degrees")
@@ -50,8 +44,6 @@ class PropagationParams(BaseModel):
     ground_station: GroundStationParams
     satellite_position: SatellitePositionParams
     availability_pct: float = Field(99.9, gt=0, le=100, description="Link availability percentage")
-    climate_zone: ClimateZone | None = Field(None, description="Climate zone (simplified model only); omit to use ITU-R P.837 rain maps")
-    rain_rate_001_mm_h: float | None = Field(None, gt=0, description="Rain rate exceeded 0.01% of the time, mm/h; overrides the ITU-R P.837 map")
     polarization_tilt_deg: float = Field(45.0, ge=0, le=90, description="Polarization tilt vs horizontal (45 = circular)")
     elevation_deg: float | None = Field(None, ge=0, le=90, description="Elevation in deg (optional manual override)")
     slant_range_km: float | None = Field(None, gt=0, description="Slant range in km (calculated or entered manually)")
@@ -66,17 +58,35 @@ class LinkParams(BaseModel):
     implementation_margin_db: float = Field(1.0, ge=0, description="Implementation margin in dB")
     roll_off_factor: float = Field(0.20, ge=0.05, le=0.35, description="Roll-off factor")
 
+class InterferenceParams(BaseModel):
+    """An additional noise-like contribution, e.g. adjacent satellite interference or intermodulation."""
+    name: str = Field(..., min_length=1, max_length=60)
+    c_over_i_db: float = Field(..., description="Carrier-to-interference ratio in dB")
+
 class LinkBudgetRequest(BaseModel):
     transmit_side: TransmitSide
     receive_side: ReceiveSide
     satellite: SatelliteParams
     propagation: PropagationParams
     link_params: LinkParams
+    interference: list[InterferenceParams] = Field(default_factory=list)
+
+class AmplifierResult(BaseModel):
+    type: str
+    saturated_power_dbw: float
+    ibo_db: float
+    obo_db: float
+    output_power_dbw: float
+
+class StationLossesResult(BaseModel):
+    pointing_db: float
+    polarization_db: float
 
 class TransmitResult(BaseModel):
     tx_power_dbw: float
     antenna_gain_dbi: float
-    eirp_dbw: float
+    eirp_dbw: float  # номинальный, без потерь на наведение и поляризацию
+    amplifier: AmplifierResult | None = None
 
 class PathResult(BaseModel):
     fspl_db: float
@@ -99,6 +109,7 @@ class UplinkResult(BaseModel):
     frequency_ghz: float
     transmit: TransmitResult
     path: PathResult
+    losses: StationLossesResult
     satellite_g_over_t_db_k: float
     cn_db: float
 
@@ -106,13 +117,19 @@ class DownlinkResult(BaseModel):
     frequency_ghz: float
     satellite_eirp_dbw: float
     path: PathResult
+    losses: StationLossesResult
     receive: ReceiveResult
     cn_db: float
 
+class ContributionResult(BaseModel):
+    name: str
+    cn_db: float
+
 class PerformanceResult(BaseModel):
-    cn_uplink_db: float
+    cn_uplink_db: float  # тепловой C/N
     cn_downlink_db: float
-    cn_db: float  # суммарный C/N (up + down)
+    contributions: list[ContributionResult]  # все слагаемые шума (uplink, downlink, помехи)
+    cn_db: float  # суммарный C/N со всеми помехами
     cn0_db_hz: float
     symbol_rate_msps: float
     bit_rate_mbps: float

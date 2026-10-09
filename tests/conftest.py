@@ -63,7 +63,6 @@ def request_data():
             },
             "satellite_position": {"longitude_deg": 51.5, "altitude_km": 35786.0},
             "availability_pct": 99.9,
-            "climate_zone": "K",
         },
         "link_params": {
             "uplink_frequency_ghz": 14.0,

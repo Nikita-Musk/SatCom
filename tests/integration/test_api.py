@@ -116,3 +116,56 @@ class TestLinkBudgetWithModem:
         response = client.post("/api/v1/link-budget", json=request_data)
         assert response.status_code == 422
         assert "not found" in response.json()["detail"]
+
+
+class TestPhase4Features:
+    def test_amplifier_backoff_reduces_eirp(self, client, request_data):
+        plain = client.post("/api/v1/link-budget", json=request_data).json()["uplink"]
+        request_data["transmit_side"]["amplifier"] = {"type": "TWTA"}
+        body = client.post("/api/v1/link-budget", json=request_data).json()["uplink"]
+        amp = body["transmit"]["amplifier"]
+        assert amp["type"] == "TWTA"
+        assert amp["saturated_power_dbw"] == 20.0
+        assert amp["ibo_db"] == 1.0  # QPSK 3/4
+        assert amp["obo_db"] == 0.5
+        assert amp["output_power_dbw"] == 19.5
+        assert body["transmit"]["eirp_dbw"] == pytest.approx(plain["transmit"]["eirp_dbw"] - 0.5, abs=0.01)
+        assert plain["transmit"]["amplifier"] is None
+
+    def test_manual_ibo(self, client, request_data):
+        request_data["transmit_side"]["amplifier"] = {"type": "SSPA", "ibo_db": 3.0}
+        amp = client.post("/api/v1/link-budget", json=request_data).json()["uplink"]["transmit"]["amplifier"]
+        assert (amp["type"], amp["ibo_db"], amp["obo_db"]) == ("SSPA", 3.0, 2.5)
+
+    def test_pointing_and_polarization_losses_are_reported_and_applied(self, client, request_data):
+        base = client.post("/api/v1/link-budget", json=request_data).json()
+        request_data["transmit_side"]["pointing_error_deg"] = 0.1
+        request_data["receive_side"]["polarization_error_deg"] = 5.0
+        body = client.post("/api/v1/link-budget", json=request_data).json()
+        assert body["uplink"]["losses"]["pointing_db"] == pytest.approx(0.731, abs=0.001)
+        assert body["downlink"]["losses"]["polarization_db"] == pytest.approx(0.033, abs=0.001)
+        assert body["uplink"]["cn_db"] == pytest.approx(base["uplink"]["cn_db"] - 0.731, abs=0.02)
+        assert base["uplink"]["losses"] == {"pointing_db": 0.0, "polarization_db": 0.0}
+
+    def test_pointing_error_outside_main_lobe_is_422(self, client, request_data):
+        request_data["transmit_side"]["pointing_error_deg"] = 1.0
+        response = client.post("/api/v1/link-budget", json=request_data)
+        assert response.status_code == 422
+        assert "Pointing error" in response.json()["detail"]
+
+    def test_interference_contributions(self, client, request_data):
+        base = client.post("/api/v1/link-budget", json=request_data).json()["performance"]
+        request_data["interference"] = [
+            {"name": "Соседний спутник (uplink)", "c_over_i_db": 28.0},
+            {"name": "Интермодуляция", "c_over_i_db": 22.0},
+        ]
+        perf = client.post("/api/v1/link-budget", json=request_data).json()["performance"]
+        names = [c["name"] for c in perf["contributions"]]
+        assert names == ["Uplink", "Downlink", "Соседний спутник (uplink)", "Интермодуляция"]
+        assert perf["cn_db"] < base["cn_db"]
+        assert perf["link_margin_db"] < base["link_margin_db"]
+        assert [c["name"] for c in base["contributions"]] == ["Uplink", "Downlink"]
+
+    def test_invalid_interference_entry_rejected(self, client, request_data):
+        request_data["interference"] = [{"name": "", "c_over_i_db": 20.0}]
+        assert client.post("/api/v1/link-budget", json=request_data).status_code == 422

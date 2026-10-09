@@ -11,7 +11,6 @@ from app.domain.propagation import (
     LinkGeometry,
     PathLoss,
     PropagationConditions,
-    SimplifiedItuModel,
 )
 from app.domain.satellite import Satellite
 from app.domain.units import Angle, Distance, Frequency
@@ -68,18 +67,6 @@ class TestPathLoss:
         assert loss.cloud_db == 0.0 and loss.scintillation_db == 0.0
 
 
-class TestSimplifiedItuModel:
-    def test_components(self, geometry):
-        loss = SimplifiedItuModel().path_loss(F12, geometry, MOSCOW, PropagationConditions(99.9, "K"), DISH)
-        assert loss.fspl_db == pytest.approx(205.86, abs=0.01)
-        assert loss.gaseous_db == pytest.approx(0.16, abs=0.01)
-        assert loss.atmospheric_total_db == pytest.approx(loss.gaseous_db + loss.rain_db)
-
-    def test_requires_climate_zone(self, geometry):
-        with pytest.raises(ValueError, match="climate zone"):
-            SimplifiedItuModel().path_loss(F12, geometry, MOSCOW, PropagationConditions(99.9), DISH)
-
-
 class TestItuPropagationModel:
     model = ItuPropagationModel()
 
@@ -123,10 +110,6 @@ class TestItuPropagationModel:
         tropics = GroundLocation(1.3, 103.8, Distance(10))  # тропики
         geo = LinkGeometry(geometry.elevation, geometry.slant_range)
         assert self.loss(geo, site=tropics).rain_db > 2 * self.loss(geo).rain_db
-
-    def test_manual_rain_rate_overrides_map(self, geometry):
-        heavy = self.loss(geometry, PropagationConditions(99.9, rain_rate_001_mm_h=100.0))
-        assert heavy.rain_db > self.loss(geometry).rain_db
 
     def test_bigger_antenna_reduces_scintillation(self, geometry):
         small = self.loss(geometry, antenna=Antenna(Distance(0.6), 0.65))

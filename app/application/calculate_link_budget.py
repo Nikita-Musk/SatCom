@@ -1,7 +1,15 @@
+from app.domain.amplifier import Amplifier, AmplifierOperatingPoint
 from app.domain.antenna import Antenna
-from app.domain.earth_station import EarthStation, GroundLocation, ReceiveChain, TransmitChain
+from app.domain.earth_station import (
+    EarthStation,
+    GroundLocation,
+    ReceiveChain,
+    StationLosses,
+    TransmitChain,
+)
 from app.domain.link_budget import (
     Downlink,
+    Interference,
     LegResult,
     LinkBudget,
     LinkBudgetResult,
@@ -17,8 +25,10 @@ from app.domain.propagation import (
 from app.domain.modem import Modem, ModemRepository
 from app.domain.satellite import Satellite
 from app.domain.units import Angle, Distance, Frequency, Power, Temperature
-from app.domain.waveform import ModCodCatalog, Waveform
+from app.domain.waveform import ModCod, ModCodCatalog, Waveform
 from app.schemas.link_budget import (
+    AmplifierResult,
+    ContributionResult,
     DownlinkResult,
     GeometryResult,
     LinkBudgetRequest,
@@ -26,6 +36,7 @@ from app.schemas.link_budget import (
     PathResult,
     PerformanceResult,
     ReceiveResult,
+    StationLossesResult,
     TransmitResult,
     UplinkResult,
 )
@@ -40,6 +51,24 @@ def _path_result(path: PathLoss) -> PathResult:
         scintillation_loss_db=round(path.scintillation_db, 2),
         atmospheric_total_db=round(path.atmospheric_total_db, 2),
         total_path_loss_db=round(path.total_db, 2),
+    )
+
+
+def _losses_result(losses: StationLosses) -> StationLossesResult:
+    return StationLossesResult(
+        pointing_db=round(losses.pointing_db, 3), polarization_db=round(losses.polarization_db, 3)
+    )
+
+
+def _amplifier_result(point: AmplifierOperatingPoint | None) -> AmplifierResult | None:
+    if point is None:
+        return None
+    return AmplifierResult(
+        type=point.kind,
+        saturated_power_dbw=round(point.saturated_power.dbw, 2),
+        ibo_db=round(point.ibo_db, 2),
+        obo_db=round(point.obo_db, 2),
+        output_power_dbw=round(point.output_power.dbw, 2),
     )
 
 
@@ -69,12 +98,13 @@ class CalculateLinkBudget:
         return modem
 
     def execute(self, request: LinkBudgetRequest) -> LinkBudgetResponse:
-        station = self._build_station(request)
-        satellite = self._build_satellite(request)
         link = request.link_params
         catalog = self._resolve_catalog(link.modem_id)
+        modcod = catalog.get(link.modulation, link.fec_rate)
+        station, amplifier_point = self._build_station(request, modcod)
+        satellite = self._build_satellite(request)
         waveform = Waveform(
-            modcod=catalog.get(link.modulation, link.fec_rate),
+            modcod=modcod,
             bandwidth=Frequency(link.bandwidth_hz),
             roll_off=link.roll_off_factor,
             implementation_margin_db=link.implementation_margin_db,
@@ -88,39 +118,49 @@ class CalculateLinkBudget:
             waveform=waveform,
             conditions=PropagationConditions(
                 availability_pct=request.propagation.availability_pct,
-                climate_zone=(
-                    request.propagation.climate_zone.value
-                    if request.propagation.climate_zone
-                    else None
-                ),
-                rain_rate_001_mm_h=request.propagation.rain_rate_001_mm_h,
                 polarization_tilt_deg=request.propagation.polarization_tilt_deg,
             ),
             propagation_model=self._propagation_model,
             geometry=self._manual_geometry(request),
+            interference=tuple(
+                Interference(i.name, i.c_over_i_db) for i in request.interference
+            ),
         )
         result = budget.calculate()
-        return self._to_response(request, budget, station, result)
+        return self._to_response(request, budget, station, amplifier_point, result)
 
     # --- DTO → domain -------------------------------------------------------------------
 
     @staticmethod
-    def _build_station(request: LinkBudgetRequest) -> EarthStation:
+    def _build_station(
+        request: LinkBudgetRequest, modcod: ModCod
+    ) -> tuple[EarthStation, AmplifierOperatingPoint | None]:
         tx, rx, gs = request.transmit_side, request.receive_side, request.propagation.ground_station
-        return EarthStation(
+        # С усилителем tx_power_w — насыщенная мощность, рабочая мощность меньше на OBO
+        amplifier_point: AmplifierOperatingPoint | None = None
+        power = Power(tx.tx_power_w)
+        if tx.amplifier is not None:
+            amplifier_point = Amplifier(power, tx.amplifier.type, tx.amplifier.ibo_db).operating_point(modcod)
+            power = amplifier_point.output_power
+        station = EarthStation(
             location=GroundLocation(gs.latitude_deg, gs.longitude_deg, Distance(gs.altitude_m)),
             transmit=TransmitChain(
-                power=Power(tx.tx_power_w),
+                power=power,
                 feed_loss_db=tx.tx_losses_db,
                 antenna=Antenna(Distance(tx.antenna_diameter_m), tx.antenna_efficiency),
+                pointing_error=Angle(tx.pointing_error_deg),
+                polarization_error=Angle(tx.polarization_error_deg),
             ),
             receive=ReceiveChain(
                 antenna=Antenna(Distance(rx.antenna_diameter_m), rx.antenna_efficiency),
                 noise_figure_db=rx.noise_figure_db,
                 line_loss_db=rx.line_loss_db,
                 antenna_noise_temperature=Temperature(rx.antenna_noise_temp_k),
+                pointing_error=Angle(rx.pointing_error_deg),
+                polarization_error=Angle(rx.polarization_error_deg),
             ),
         )
+        return station, amplifier_point
 
     @staticmethod
     def _build_satellite(request: LinkBudgetRequest) -> Satellite:
@@ -147,6 +187,7 @@ class CalculateLinkBudget:
         request: LinkBudgetRequest,
         budget: LinkBudget,
         station: EarthStation,
+        amplifier_point: AmplifierOperatingPoint | None,
         result: LinkBudgetResult,
     ) -> LinkBudgetResponse:
         up: LegResult = result.uplink
@@ -172,8 +213,10 @@ class CalculateLinkBudget:
                     tx_power_dbw=round(station.transmit.power.dbw, 2),
                     antenna_gain_dbi=round(station.transmit.antenna.gain_dbi(up.frequency), 2),
                     eirp_dbw=round(up.eirp_dbw, 2),
+                    amplifier=_amplifier_result(amplifier_point),
                 ),
                 path=_path_result(up.path_loss),
+                losses=_losses_result(up.losses),
                 satellite_g_over_t_db_k=up.g_over_t_db_k,
                 cn_db=round(up.cn_db, 2),
             ),
@@ -181,6 +224,7 @@ class CalculateLinkBudget:
                 frequency_ghz=down.frequency.ghz,
                 satellite_eirp_dbw=down.eirp_dbw,
                 path=_path_result(down.path_loss),
+                losses=_losses_result(down.losses),
                 receive=ReceiveResult(
                     antenna_gain_dbi=round(rx_chain.antenna.gain_dbi(down.frequency), 2),
                     antenna_noise_temp_k=round(
@@ -198,6 +242,10 @@ class CalculateLinkBudget:
             performance=PerformanceResult(
                 cn_uplink_db=round(up.cn_db, 2),
                 cn_downlink_db=round(down.cn_db, 2),
+                contributions=[
+                    ContributionResult(name=c.name, cn_db=round(c.cn_db, 2))
+                    for c in result.contributions
+                ],
                 cn_db=round(result.cn_db, 2),
                 cn0_db_hz=round(result.cn0_dbhz, 2),
                 symbol_rate_msps=round(waveform.symbol_rate_sps / 1e6, 3),

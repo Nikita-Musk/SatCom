@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from app.calculations.cn import calculate_cn, combine_cn_db
 from app.domain.antenna import Antenna
-from app.domain.earth_station import EarthStation
+from app.domain.earth_station import EarthStation, StationLosses
 from app.domain.propagation import (
     LinkGeometry,
     PathLoss,
@@ -14,6 +14,7 @@ from app.domain.propagation import (
 from app.domain.satellite import Satellite
 from app.domain.units import Frequency
 from app.domain.waveform import Waveform
+from app.validation.validators import validate_finite
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,28 @@ class LegResult:
     eirp_dbw: float
     g_over_t_db_k: float
     path_loss: PathLoss
+    losses: StationLosses
+    cn_db: float  # тепловой C/N участка (без помех)
+
+
+@dataclass(frozen=True)
+class Interference:
+    """An extra noise-like contribution given as a carrier-to-interference ratio (dB)."""
+
+    name: str
+    c_over_i_db: float
+
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise ValueError("Interference name must not be empty")
+        validate_finite(c_over_i_db=self.c_over_i_db)
+
+
+@dataclass(frozen=True)
+class Contribution:
+    """One term of the total noise: C/N (or C/I) in dB."""
+
+    name: str
     cn_db: float
 
 
@@ -52,6 +75,10 @@ class LinkLeg(ABC):
     def g_over_t_db_k(self, path_loss: PathLoss) -> float:
         """Receiver figure of merit; may depend on the path (sky noise from rain)."""
 
+    @abstractmethod
+    def station_losses(self) -> StationLosses:
+        """Pointing and polarization losses of the station antenna used on this leg."""
+
     def calculate(
         self,
         geometry: LinkGeometry,
@@ -64,13 +91,15 @@ class LinkLeg(ABC):
         )
         eirp = self.eirp_dbw()
         g_over_t = self.g_over_t_db_k(path_loss)
+        losses = self.station_losses()
         cn = calculate_cn(
             eirp_dbw=eirp,
             fspl_db=path_loss.total_db,
             g_over_t_db_k=g_over_t,
             bandwidth_hz=waveform.bandwidth.hz,
+            additional_losses_db=losses.total_db,
         )
-        return LegResult(self.frequency, eirp, g_over_t, path_loss, cn)
+        return LegResult(self.frequency, eirp, g_over_t, path_loss, losses, cn)
 
 
 class Uplink(LinkLeg):
@@ -85,6 +114,9 @@ class Uplink(LinkLeg):
 
     def g_over_t_db_k(self, path_loss: PathLoss) -> float:
         return self.satellite.g_over_t_db_k
+
+    def station_losses(self) -> StationLosses:
+        return self.station.transmit.losses(self.frequency)
 
 
 class Downlink(LinkLeg):
@@ -103,13 +135,17 @@ class Downlink(LinkLeg):
             self.frequency, sky_attenuation_db=sky_attenuation_db(path_loss)
         )
 
+    def station_losses(self) -> StationLosses:
+        return self.station.receive.losses(self.frequency)
+
 
 @dataclass(frozen=True)
 class LinkBudgetResult:
     geometry: LinkGeometry
     uplink: LegResult
     downlink: LegResult
-    cn_db: float
+    contributions: tuple[Contribution, ...]
+    cn_db: float  # суммарный C/N со всеми помехами
     cn0_dbhz: float
     eb_n0_db: float
     required_eb_n0_db: float
@@ -131,12 +167,14 @@ class LinkBudget:
         conditions: PropagationConditions,
         propagation_model: PropagationModel,
         geometry: LinkGeometry | None = None,
+        interference: tuple[Interference, ...] = (),
     ) -> None:
         self.uplink = uplink
         self.downlink = downlink
         self.waveform = waveform
         self.conditions = conditions
         self.propagation_model = propagation_model
+        self.interference = interference
         self.geometry = geometry or LinkGeometry.between(
             uplink.station.location, uplink.satellite
         )
@@ -150,7 +188,12 @@ class LinkBudget:
             self.geometry, self.waveform, self.conditions, self.propagation_model
         )
 
-        cn = combine_cn_db(up.cn_db, down.cn_db)
+        contributions = (
+            Contribution("Uplink", up.cn_db),
+            Contribution("Downlink", down.cn_db),
+            *(Contribution(i.name, i.c_over_i_db) for i in self.interference),
+        )
+        cn = combine_cn_db(*(c.cn_db for c in contributions))
         cn0 = cn + 10 * math.log10(self.waveform.bandwidth.hz)
         eb_n0 = self.waveform.eb_n0_db(cn0)
 
@@ -158,6 +201,7 @@ class LinkBudget:
             geometry=self.geometry,
             uplink=up,
             downlink=down,
+            contributions=contributions,
             cn_db=cn,
             cn0_dbhz=cn0,
             eb_n0_db=eb_n0,

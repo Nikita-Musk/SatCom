@@ -49,7 +49,7 @@ def calculate_beamwidth_3db(
     frequency_hz = frequency_ghz * 1e9
     wavelength_m = LIGHT_SPEED / frequency_hz
 
-    return round(beamwidth_constant * wavelength_m / diameter_m, 3)
+    return beamwidth_constant * wavelength_m / diameter_m
 
 def calculate_pointing_loss(
     pointing_error_deg: float,
@@ -88,7 +88,7 @@ def calculate_pointing_loss(
         )
 
     loss = 12.0 * (pointing_error_deg / beamwidth_3db_deg) ** 2
-    return round(loss, 3)
+    return loss
 
 def calculate_pointing_result(
     diameter_m: float,
@@ -142,4 +142,4 @@ def calculate_max_pointing_error(
     validate_positive_finite(beamwidth_3db_deg=beamwidth_3db_deg)
     validate_positive_finite(max_acceptable_loss_db=max_acceptable_loss_db)
 
-    return round(beamwidth_3db_deg * math.sqrt(max_acceptable_loss_db / 12.0), 3)
+    return beamwidth_3db_deg * math.sqrt(max_acceptable_loss_db / 12.0)

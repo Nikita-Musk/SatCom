@@ -8,7 +8,7 @@ from app.domain.propagation import (
     LinkGeometry,
     PathLoss,
     PropagationConditions,
-    SimplifiedItuModel,
+    ItuPropagationModel,
 )
 from app.domain.satellite import Satellite
 from app.domain.units import Angle, Distance, Frequency, Power, Temperature
@@ -51,7 +51,7 @@ def build(station, satellite, model, geometry=None):
         Uplink(station, satellite, Frequency.from_ghz(14)),
         Downlink(station, satellite, Frequency.from_ghz(12)),
         waveform,
-        PropagationConditions(99.9, "K"),
+        PropagationConditions(99.9),
         model,
         geometry,
     )
@@ -117,13 +117,13 @@ class TestLinkBudget:
 
     def test_uses_given_geometry(self, station, satellite):
         geometry = LinkGeometry(Angle(40), Distance.from_km(37000))
-        result = build(station, satellite, SimplifiedItuModel(), geometry).calculate()
+        result = build(station, satellite, ItuPropagationModel(), geometry).calculate()
         assert result.geometry is geometry
 
     def test_unusable_geometry_rejected(self, station, satellite):
         geometry = LinkGeometry(Angle(2), Distance.from_km(41000))
         with pytest.raises(ValueError, match="minimum"):
-            build(station, satellite, SimplifiedItuModel(), geometry).calculate()
+            build(station, satellite, ItuPropagationModel(), geometry).calculate()
 
 
 class TestUseCaseWithInjectedModel:

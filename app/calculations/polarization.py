@@ -49,7 +49,7 @@ def calculate_polarization_loss(
     
     error_rad = math.radians(polarization_error_deg)
     loss = -20.0 * math.log10(math.cos(error_rad))
-    return round(loss, 3)
+    return loss
 
 def calculate_cross_pol_isolation(
     polarization_error_deg: float,
@@ -75,7 +75,7 @@ def calculate_cross_pol_isolation(
 
     error_rad = math.radians(polarization_error_deg)
     xpi = -20.0 * math.log10(math.tan(error_rad))
-    return round(xpi, 2)
+    return xpi
 
 def calculate_polarization_result(
     polarization_error_deg: float,

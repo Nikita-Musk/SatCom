@@ -7,7 +7,6 @@ import itur
 from app.calculations.constants import LIGHT_SPEED_KM_S, MIN_ELEVATION_DEG
 from app.calculations.fspl import calculate_fspl
 from app.calculations.geometry import calculate_link_geometry
-from app.calculations.propagation import calculate_atmospheric_loss, calculate_rain_loss
 from app.domain.antenna import Antenna
 from app.domain.earth_station import GroundLocation
 from app.domain.satellite import Satellite
@@ -63,8 +62,6 @@ class PropagationConditions:
     """Statistical conditions the link must survive."""
 
     availability_pct: float
-    climate_zone: str | None = None  # только для упрощённой модели; ITU-R модель берёт дождь из карт P.837
-    rain_rate_001_mm_h: float | None = None  # ручное R0.01 вместо карты ITU-R P.837
     polarization_tilt_deg: float = 45.0  # 0 — горизонтальная, 90 — вертикальная, 45 — круговая
 
 
@@ -97,43 +94,15 @@ class PropagationModel(Protocol):
     ) -> PathLoss: ...
 
 
-class SimplifiedItuModel:
-    """Free-space loss + simplified gases + simplified rain (climate-zone table). Kept as a rough fallback."""
-
-    def path_loss(
-        self,
-        frequency: Frequency,
-        geometry: LinkGeometry,
-        site: GroundLocation,
-        conditions: PropagationConditions,
-        antenna: Antenna,
-    ) -> PathLoss:
-        if conditions.climate_zone is None:
-            raise ValueError("The simplified propagation model requires a climate zone")
-        gaseous = calculate_atmospheric_loss(frequency.ghz, geometry.elevation.degrees)
-        rain = calculate_rain_loss(
-            frequency_ghz=frequency.ghz,
-            elevation_deg=geometry.elevation.degrees,
-            climate_zone=conditions.climate_zone,
-            altitude_m=site.altitude.meters,
-            availability_pct=conditions.availability_pct,
-        )
-        return PathLoss(
-            fspl_db=calculate_fspl(frequency.ghz, geometry.slant_range.km),
-            gaseous_db=gaseous,
-            rain_db=rain,
-            atmospheric_total_db=gaseous + rain,
-        )
-
-
 class ItuPropagationModel:
     """
     Slant-path propagation per ITU-R, computed by the `itur` library:
     gases (P.676), rain (P.618 with P.837/P.838/P.839), clouds (P.840), scintillation (P.618),
     combined as in P.618 §2.5:  A_T = A_G + sqrt((A_R + A_C)² + A_S²).
 
-    Rain rate comes from the P.837 maps for the station coordinates unless
-    `rain_rate_001_mm_h` is given. Valid for availability 95 … 99.999 % and elevation ≥ 5°.
+    All weather statistics (rain rate P.837, water vapour P.836, temperature P.1510, pressure P.835,
+    cloud liquid water P.840, rain height P.839) come from the ITU-R maps for the station
+    coordinates. Valid for availability 95 … 99.999 % and elevation ≥ 5°.
     """
 
     MIN_AVAILABILITY_PCT = 95.0
@@ -164,7 +133,6 @@ class ItuPropagationModel:
             exceedance_pct,
             antenna.diameter.meters,
             hs=site.altitude.km,
-            R001=conditions.rain_rate_001_mm_h,
             eta=antenna.efficiency,
             tau=conditions.polarization_tilt_deg,
             return_contributions=True,
