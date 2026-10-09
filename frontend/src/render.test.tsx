@@ -27,7 +27,10 @@ describe('rendering', () => {
     expect(general).not.toContain('Климатическая зона')
     expect(renderToString(<UplinkInputs {...props} />)).toContain('G/T в точке станции')
     expect(renderToString(<DownlinkInputs {...props} />)).toContain('EIRP в точке станции')
-    expect(renderToString(<InterferenceEditor {...props} />)).toContain('Добавить помеху')
+    const interference = renderToString(<InterferenceEditor {...props} />)
+    expect(interference).toContain('Добавить помеху')
+    expect(interference).toContain('Добавить соседний спутник')
+    expect(interference).toContain('ITU-R S.580-6')
   })
 
   it('shows amplifier fields only when enabled', () => {
@@ -39,16 +42,26 @@ describe('rendering', () => {
   })
 
   it('renders interference rows', () => {
-    const form = { ...defaultForm, interference: [{ name: 'ASI', c_over_i_db: '28' }] }
-    expect(renderToString(<InterferenceEditor form={form} set={noop} />)).toContain('Удалить')
+    const form = {
+      ...defaultForm,
+      interference: [{ name: 'ASI', c_over_i_db: '28', bandwidth_mhz: '72', center_offset_mhz: '' }],
+      adjacent_satellites: [
+        { name: '', longitude: '53.5E', eirp_dbw: '50', bandwidth_mhz: '', center_offset_mhz: '', orthogonal_polarization: false },
+      ],
+    }
+    const html = renderToString(<InterferenceEditor form={form} set={noop} />)
+    expect(html).toContain('Удалить')
+    expect(html).toContain('Ширина помехи, МГц')
+    expect(html).toContain('Ортогональная поляризация')
   })
 
   it('renders the summary with every noise contribution', () => {
     const html = renderToString(<Summary result={result} />)
     expect(html).toContain('Связь возможна')
-    expect(html).toContain('C/N Uplink')
-    expect(html).toContain('C/N Соседний спутник')
-    expect(html).toContain('C/N Интермодуляция')
+    expect(html).toContain('Состав шума')
+    expect(html).toContain('Соседний спутник 53.5°')
+    expect(html).toContain('Интермодуляция')
+    expect(html).toContain('Кросс-поляризация (Downlink)')
   })
 
   it('renders uplink details including the amplifier and station losses', () => {
@@ -67,5 +80,21 @@ describe('rendering', () => {
   it('omits the amplifier rows when none is used', () => {
     const plain = { ...result, uplink: { ...result.uplink, transmit: { ...result.uplink.transmit, amplifier: null } } }
     expect(renderToString(<UplinkResults result={plain} />)).not.toContain('IBO (')
+  })
+
+  it('shows the share of interferer power inside the carrier band and out-of-band interferers', () => {
+    // React вставляет <!-- --> между соседними текстовыми узлами
+    const html = renderToString(<Summary result={result} />).replaceAll('<!-- -->', '')
+    expect(html).toContain('В полосе несущей: 50 % мощности помехи')
+    expect(html).toContain('вне полосы')
+    expect(html).toContain('S.580-6')
+  })
+
+  it('shows the cross-polar reuse inputs only when enabled', () => {
+    const off = renderToString(<InterferenceEditor form={defaultForm} set={noop} />)
+    const on = renderToString(<InterferenceEditor form={{ ...defaultForm, reuse_enabled: true }} set={noop} />)
+    expect(off).not.toContain('XPD антенны станции')
+    expect(on).toContain('XPD антенны станции')
+    expect(on).toContain('P.618')
   })
 })

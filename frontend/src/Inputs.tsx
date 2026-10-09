@@ -1,5 +1,5 @@
 import { CheckboxField, CoordinateField, NumberField, SelectField } from './Field'
-import type { FormState, InterferenceRow, StringField } from './form'
+import { ANTENNA_PATTERNS, type AdjacentSatelliteRow, type FormState, type InterferenceRow, type StringField } from './form'
 import type { ModCodInfo, ModemInfo } from './types'
 
 export type SetField = <K extends keyof FormState>(key: K, value: FormState[K]) => void
@@ -141,39 +141,92 @@ export function DownlinkInputs({ form, set }: InputProps) {
   )
 }
 
-/** Список дополнительных помех (C/I): соседние спутники, интермодуляция, кросс-поляризация. */
+/** Помехи: соседние спутники (по диаграмме антенны), кросс-поляризация, прочие с известным C/I. */
 export function InterferenceEditor({ form, set }: InputProps) {
-  const rows = form.interference
-  const update = (index: number, patch: Partial<InterferenceRow>) =>
-    set('interference', rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+  const p = { form, set }
+  const adjacent = form.adjacent_satellites
+  const others = form.interference
+
+  const updateAdjacent = (index: number, patch: Partial<AdjacentSatelliteRow>) =>
+    set('adjacent_satellites', adjacent.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+  const updateOther = (index: number, patch: Partial<InterferenceRow>) =>
+    set('interference', others.map((row, i) => (i === index ? { ...row, ...patch } : row)))
 
   return (
     <fieldset className="card">
-      <legend>Помехи (C/I)</legend>
-      {rows.length === 0 && <p className="hint">Нет. Добавьте соседние спутники, интермодуляцию, кросс-поляризацию.</p>}
-      {rows.map((row, index) => (
-        <div className="interference-row" key={index}>
-          <input
-            type="text"
-            placeholder="Название"
-            aria-label="Название помехи"
-            value={row.name}
-            onChange={(e) => update(index, { name: e.target.value })}
-          />
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder="C/I, дБ"
-            aria-label="C/I, дБ"
-            value={row.c_over_i_db}
-            onChange={(e) => update(index, { c_over_i_db: e.target.value })}
-          />
-          <button type="button" className="secondary" onClick={() => set('interference', rows.filter((_, i) => i !== index))}>
-            Удалить
-          </button>
+      <legend>Помехи</legend>
+
+      <h4>Соседние спутники (downlink)</h4>
+      <p className="hint">
+        C/I считается по углу между спутниками и диаграмме направленности антенны станции. Ширина и смещение несущей
+        соседа определяют, какая часть её мощности попадает в вашу полосу.
+      </p>
+      <SelectField label="Диаграмма направленности" value={form.antenna_pattern} options={ANTENNA_PATTERNS} onChange={(v) => set('antenna_pattern', v)} />
+      {adjacent.map((row, index) => (
+        <div className="interference-card" key={index}>
+          <div className="row-fields">
+            <input type="text" placeholder="Название (необязательно)" aria-label="Название" value={row.name} onChange={(e) => updateAdjacent(index, { name: e.target.value })} />
+            <input type="text" placeholder="Долгота, напр. 53.5E" aria-label="Долгота соседнего спутника" value={row.longitude} onChange={(e) => updateAdjacent(index, { longitude: e.target.value })} />
+            <input type="text" inputMode="decimal" placeholder="EIRP, дБВт" aria-label="EIRP соседнего спутника, дБВт" value={row.eirp_dbw} onChange={(e) => updateAdjacent(index, { eirp_dbw: e.target.value })} />
+          </div>
+          <div className="row-fields">
+            <input type="text" inputMode="decimal" placeholder="Ширина, МГц (пусто — как у несущей)" aria-label="Ширина несущей соседа, МГц" value={row.bandwidth_mhz} onChange={(e) => updateAdjacent(index, { bandwidth_mhz: e.target.value })} />
+            <input type="text" inputMode="decimal" placeholder="Смещение центра, МГц" aria-label="Смещение центра, МГц" value={row.center_offset_mhz} onChange={(e) => updateAdjacent(index, { center_offset_mhz: e.target.value })} />
+            <CheckboxField label="Ортогональная поляризация" checked={row.orthogonal_polarization} onChange={(v) => updateAdjacent(index, { orthogonal_polarization: v })} />
+            <button type="button" className="secondary" onClick={() => set('adjacent_satellites', adjacent.filter((_, i) => i !== index))}>
+              Удалить
+            </button>
+          </div>
         </div>
       ))}
-      <button type="button" className="secondary" onClick={() => set('interference', [...rows, { name: '', c_over_i_db: '' }])}>
+      <button
+        type="button"
+        className="secondary"
+        onClick={() =>
+          set('adjacent_satellites', [
+            ...adjacent,
+            { name: '', longitude: '', eirp_dbw: '', bandwidth_mhz: '', center_offset_mhz: '', orthogonal_polarization: false },
+          ])
+        }
+      >
+        Добавить соседний спутник
+      </button>
+
+      <h4>Повторное использование частот (кросс-поляризация)</h4>
+      <CheckboxField label="Обе поляризации спутника несут те же частоты" checked={form.reuse_enabled} onChange={(v) => set('reuse_enabled', v)} />
+      {form.reuse_enabled && (
+        <div className="row-fields">
+          <NumberField label="XPD антенны станции" unit="дБ" hint="На оси, типично 30" {...bind(p, 'station_xpd_db')} />
+          <NumberField label="XPD антенны спутника" unit="дБ" hint="Типично 30" {...bind(p, 'satellite_xpd_db')} />
+        </div>
+      )}
+      {form.reuse_enabled && <p className="hint">Деполяризация в дожде добавляется автоматически (ITU-R P.618).</p>}
+
+      <h4>Другие помехи с известным C/I</h4>
+      <p className="hint">
+        C/I — отношение полной мощности несущей к полной мощности помехи. Без ширины помеха считается занимающей
+        ровно полосу вашей несущей.
+      </p>
+      {others.map((row, index) => (
+        <div className="interference-card" key={index}>
+          <div className="row-fields">
+            <input type="text" placeholder="Название" aria-label="Название помехи" value={row.name} onChange={(e) => updateOther(index, { name: e.target.value })} />
+            <input type="text" inputMode="decimal" placeholder="C/I, дБ" aria-label="C/I, дБ" value={row.c_over_i_db} onChange={(e) => updateOther(index, { c_over_i_db: e.target.value })} />
+          </div>
+          <div className="row-fields">
+            <input type="text" inputMode="decimal" placeholder="Ширина помехи, МГц (пусто — как у несущей)" aria-label="Ширина помехи, МГц" value={row.bandwidth_mhz} onChange={(e) => updateOther(index, { bandwidth_mhz: e.target.value })} />
+            <input type="text" inputMode="decimal" placeholder="Смещение центра, МГц" aria-label="Смещение центра помехи, МГц" value={row.center_offset_mhz} onChange={(e) => updateOther(index, { center_offset_mhz: e.target.value })} />
+            <button type="button" className="secondary" onClick={() => set('interference', others.filter((_, i) => i !== index))}>
+              Удалить
+            </button>
+          </div>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="secondary"
+        onClick={() => set('interference', [...others, { name: '', c_over_i_db: '', bandwidth_mhz: '', center_offset_mhz: '' }])}
+      >
         Добавить помеху
       </button>
     </fieldset>

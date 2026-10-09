@@ -67,29 +67,61 @@
   "contributions": [
    {
     "name": "Uplink",
-    "cn_db": 15.72
+    "cn_db": 15.72,
+    "overlap_pct": 100.0,
+    "note": ""
    },
    {
     "name": "Downlink",
-    "cn_db": 16.29
-   },
-   {
-    "name": "Соседний спутник",
-    "cn_db": 28.0
+    "cn_db": 16.29,
+    "overlap_pct": 100.0,
+    "note": ""
    },
    {
     "name": "Интермодуляция",
-    "cn_db": 24.0
+    "cn_db": 24.0,
+    "overlap_pct": 100.0,
+    "note": "C/I 24.0 дБ, в полосе несущей 100 % мощности помехи"
+   },
+   {
+    "name": "Вне полосы",
+    "cn_db": null,
+    "overlap_pct": 0.0,
+    "note": "C/I 10.0 дБ, в полосе несущей 0 % мощности помехи"
+   },
+   {
+    "name": "Широкая помеха",
+    "cn_db": 21.01,
+    "overlap_pct": 50.0,
+    "note": "C/I 18.0 дБ, в полосе несущей 50 % мощности помехи"
+   },
+   {
+    "name": "Соседний спутник 53.5°",
+    "cn_db": 24.58,
+    "overlap_pct": 100.0,
+    "note": "угол 2.16°, G(ко-пол) 20.6 дБи, подавление 24.6 дБ, ITU-R S.580-6"
+   },
+   {
+    "name": "Кросс-поляризация (Uplink)",
+    "cn_db": 22.87,
+    "overlap_pct": 100.0,
+    "note": "станция 30 дБ, спутник 30 дБ, дождь 25.0 дБ"
+   },
+   {
+    "name": "Кросс-поляризация (Downlink)",
+    "cn_db": 23.75,
+    "overlap_pct": 100.0,
+    "note": "станция 30 дБ, спутник 30 дБ, дождь 26.6 дБ"
    }
   ],
-  "cn_db": 12.53,
-  "cn0_db_hz": 88.09,
+  "cn_db": 11.25,
+  "cn0_db_hz": 86.81,
   "symbol_rate_msps": 30.0,
   "bit_rate_mbps": 44.624,
-  "eb_n0_db": 11.6,
+  "eb_n0_db": 10.31,
   "required_eb_n0_db": 2.31,
   "implementation_margin_db": 1.0,
-  "link_margin_db": 8.29,
+  "link_margin_db": 7.01,
   "is_viable": true
  }
 }

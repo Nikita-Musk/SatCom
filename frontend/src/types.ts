@@ -52,7 +52,22 @@ export interface LinkBudgetRequest {
   satellite: SatelliteParams
   propagation: PropagationParams
   link_params: LinkParams
-  interference: { name: string; c_over_i_db: number }[]
+  interference: {
+    name: string
+    c_over_i_db: number
+    bandwidth_mhz?: number
+    center_offset_mhz: number
+  }[]
+  adjacent_satellites: {
+    name?: string
+    longitude_deg: number
+    eirp_dbw: number
+    bandwidth_mhz?: number
+    center_offset_mhz: number
+    orthogonal_polarization: boolean
+  }[]
+  frequency_reuse?: { station_xpd_db: number; satellite_xpd_db: number }
+  antenna_pattern: string
 }
 
 export interface StationLosses {
@@ -116,7 +131,7 @@ export interface LinkBudgetResponse {
   performance: {
     cn_uplink_db: number
     cn_downlink_db: number
-    contributions: { name: string; cn_db: number }[]
+    contributions: { name: string; cn_db: number | null; overlap_pct: number; note: string }[]
     cn_db: number
     cn0_db_hz: number
     symbol_rate_msps: number

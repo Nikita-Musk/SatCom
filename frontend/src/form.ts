@@ -4,7 +4,20 @@ import type { LinkBudgetRequest } from './types'
 export interface InterferenceRow {
   name: string
   c_over_i_db: string
+  bandwidth_mhz: string // '' — как у несущей
+  center_offset_mhz: string
 }
+
+export interface AdjacentSatelliteRow {
+  name: string
+  longitude: string // с буквой полушария: 53.5E
+  eirp_dbw: string
+  bandwidth_mhz: string // '' — как у несущей
+  center_offset_mhz: string
+  orthogonal_polarization: boolean
+}
+
+export const ANTENNA_PATTERNS = ['ITU-R S.580-6', 'ITU-R S.465-6']
 
 /**
  * Поля формы. Числа хранятся строками (см. NumberField), чтобы можно было печатать "1." и "-".
@@ -48,6 +61,11 @@ export interface FormState {
   rx_pointing_error_deg: string
   rx_polarization_error_deg: string
   // Помехи
+  antenna_pattern: string
+  adjacent_satellites: AdjacentSatelliteRow[]
+  reuse_enabled: boolean
+  station_xpd_db: string
+  satellite_xpd_db: string
   interference: InterferenceRow[]
 }
 
@@ -93,6 +111,11 @@ export const defaultForm: FormState = {
   rx_pointing_error_deg: '0',
   rx_polarization_error_deg: '0',
 
+  antenna_pattern: 'ITU-R S.580-6',
+  adjacent_satellites: [],
+  reuse_enabled: false,
+  station_xpd_db: '30',
+  satellite_xpd_db: '30',
   interference: [],
 }
 
@@ -166,6 +189,24 @@ export function toRequest(f: FormState): LinkBudgetRequest {
     interference: f.interference.map((row, index) => ({
       name: row.name.trim() || `Помеха ${index + 1}`,
       c_over_i_db: num(row.c_over_i_db, `C/I помехи ${index + 1}`),
+      bandwidth_mhz: optionalNum(row.bandwidth_mhz, `Ширина помехи ${index + 1}`),
+      center_offset_mhz: row.center_offset_mhz.trim() === '' ? 0 : num(row.center_offset_mhz, `Смещение помехи ${index + 1}`),
     })),
+    adjacent_satellites: f.adjacent_satellites.map((row, index) => ({
+      name: row.name.trim() || undefined,
+      longitude_deg: coordinate(row.longitude, 'lon', `Долгота соседнего спутника ${index + 1}`),
+      eirp_dbw: num(row.eirp_dbw, `EIRP соседнего спутника ${index + 1}`),
+      bandwidth_mhz: optionalNum(row.bandwidth_mhz, `Ширина несущей соседнего спутника ${index + 1}`),
+      center_offset_mhz:
+        row.center_offset_mhz.trim() === '' ? 0 : num(row.center_offset_mhz, `Смещение соседнего спутника ${index + 1}`),
+      orthogonal_polarization: row.orthogonal_polarization,
+    })),
+    frequency_reuse: f.reuse_enabled
+      ? {
+          station_xpd_db: num(f.station_xpd_db, 'XPD антенны станции'),
+          satellite_xpd_db: num(f.satellite_xpd_db, 'XPD антенны спутника'),
+        }
+      : undefined,
+    antenna_pattern: f.antenna_pattern,
   }
 }
