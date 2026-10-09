@@ -85,7 +85,9 @@ class TestSizedBudget:
         sp = body["station_power"]
         assert sp["hpa_power_w"] > 0
         assert sp["flange_power_dbw"] == pytest.approx(sp["total_eirp_dbw"] - sp["antenna_gain_dbi"], abs=0.02)
-        assert sp["hpa_power_dbw"] == pytest.approx(sp["flange_power_dbw"] + sp["waveguide_loss_db"], abs=0.02)
+        # HPA = мощность на фланце + потери волновода + output back-off (по умолчанию из ModCod: QPSK 3/4 → 0.5 дБ)
+        assert sp["hpa_output_backoff_db"] == 0.5
+        assert sp["hpa_power_dbw"] == pytest.approx(sp["flange_power_dbw"] + sp["waveguide_loss_db"] + 0.5, abs=0.02)
         assert body["link_works"] is True
 
     def test_derived_values(self, client, budget_data):
@@ -93,7 +95,8 @@ class TestSizedBudget:
         assert d["required_es_n0_db"] == 4.03
         assert d["spectral_efficiency"] == pytest.approx(1.487473)
         assert d["fec_rate_effective"] == pytest.approx(0.7437, abs=0.0001)
-        assert d["ibo_total_from_curve"] is False
+        assert (d["transponder_ibo_db"], d["transponder_obo_db"], d["transponder_backoff_source"]) == (4.5, 3.0, "input")
+        assert (d["hpa_ibo_db"], d["hpa_obo_db"], d["hpa_backoff_source"]) == (1.0, 0.5, "modcod")
         assert d["effective_sfd_dbw_m2"] == pytest.approx(-85.0 - 2.5)
 
     def test_space_segment(self, client, budget_data):
@@ -136,6 +139,7 @@ class TestGivenPower:
 
     def test_hpa_back_off_and_waveguide_loss_are_part_of_the_chain(self, client, budget_data):
         budget_data["uplink"]["hpa_power_w"] = 80.0
+        budget_data["uplink"]["hpa_output_backoff_db"] = 0.0
         plain = post(client, budget_data)["station_power"]["eirp_per_carrier_dbw"]
         budget_data["uplink"]["hpa_output_backoff_db"] = 2.0
         assert post(client, budget_data)["station_power"]["eirp_per_carrier_dbw"] == pytest.approx(plain - 2.0, abs=0.01)
@@ -226,3 +230,68 @@ class TestModem:
         budget_data["carrier"]["information_rate_mbps"] = 200.0
         response = client.post("/api/v1/budget", json=budget_data)
         assert response.status_code == 422 and "outside the range" in response.json()["detail"]
+
+
+class TestAutomaticBackoff:
+    @pytest.fixture
+    def automatic(self, budget_data):
+        t = budget_data["satellite"]["transponder"]
+        del t["ibo_total_db"], t["obo_total_db"], t["c_over_im_db"]
+        return budget_data
+
+    def test_everything_can_be_left_to_the_program(self, client, automatic):
+        body = post(client, automatic)
+        d = body["derived"]
+        assert d["transponder_backoff_source"] == "modcod" and d["hpa_backoff_source"] == "modcod"
+        assert (d["transponder_ibo_db"], d["transponder_obo_db"]) == (1.0, 0.5)  # QPSK 3/4
+        assert body["link_works"] is True
+
+    def test_there_is_no_intermodulation_without_c_over_im(self, client, automatic):
+        body = post(client, automatic)
+        for case in body["cases"]:
+            assert case["downlink"]["interference"]["intermodulation_db"] is None
+        assert body["cases"][0]["uplink"]["interference"]["intermodulation_db"] is not None  # HPA станции
+
+    def test_the_back_off_follows_the_modcod(self, client, automatic):
+        qpsk = post(client, automatic)
+        automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
+        apsk = post(client, automatic)
+        assert apsk["derived"]["transponder_obo_db"] > qpsk["derived"]["transponder_obo_db"]
+        assert apsk["derived"]["hpa_obo_db"] == 4.2  # IBO 6.0 по таблице DVB-S2 → OBO 4.2 у TWTA
+        assert apsk["station_power"]["hpa_output_backoff_db"] == 4.2
+
+    def test_the_amplifier_type_changes_the_back_off(self, client, automatic):
+        automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
+        twta = post(client, automatic)["derived"]["hpa_obo_db"]
+        automatic["uplink"]["hpa_type"] = "SSPA"
+        assert post(client, automatic)["derived"]["hpa_obo_db"] > twta
+
+    def test_a_given_output_back_off_gets_its_input_back_off_from_the_characteristic(self, client, automatic):
+        automatic["satellite"]["transponder"]["obo_total_db"] = 2.9
+        d = post(client, automatic)["derived"]
+        assert d["transponder_backoff_source"] == "curve" and d["transponder_ibo_db"] == pytest.approx(4.5)
+
+    def test_an_unknown_transponder_type_is_rejected(self, client, automatic):
+        automatic["satellite"]["transponder"]["type"] = "LTWTA"
+        assert client.post("/api/v1/budget", json=automatic).status_code == 422
+
+
+class TestRainXpd:
+    def test_xpd_follows_itu_r_p618_for_the_reported_rain(self, client, budget_data):
+        import itur
+
+        body = post(client, budget_data)
+        up_rain = body["cases"][1]["uplink"]["attenuation"]["rain_db"]
+        general = body["uplink_general"]
+        expected = float(
+            itur.models.itu618.rain_cross_polarization_discrimination(
+                up_rain, 14.2, min(general["elevation_deg"], 60.0), 100 - general["availability_pct"], 45.0
+            ).value
+        )
+        assert general["xpd_rain_db"] == pytest.approx(expected, abs=0.3)
+        assert 15 < general["xpd_rain_db"] < 50
+
+    def test_linear_polarization_has_a_better_xpd_than_circular(self, client, budget_data):
+        circular = post(client, budget_data)["downlink_general"]["xpd_rain_db"]
+        budget_data["downlink"]["site"]["polarization_tilt_deg"] = 0.0
+        assert post(client, budget_data)["downlink_general"]["xpd_rain_db"] > circular

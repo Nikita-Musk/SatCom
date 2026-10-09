@@ -1,3 +1,5 @@
+export type BackoffSource = 'input' | 'curve' | 'modcod'
+
 export interface BudgetSite {
   latitude_deg: number
   longitude_deg: number
@@ -23,7 +25,8 @@ export interface BudgetRequest {
     site: BudgetSite
     interference: InterferenceDensities
     hpa_c_over_imo_dbhz: number
-    hpa_output_backoff_db: number
+    hpa_output_backoff_db?: number
+    hpa_type: string
     power_control_db: number
     carriers_per_hpa: number
     eirp_dbw?: number
@@ -49,8 +52,8 @@ export interface BudgetRequest {
       eirp_saturation_dbw: number
       bandwidth_mhz: number
       ibo_total_db?: number
-      obo_total_db: number
-      c_over_im_db: number
+      obo_total_db?: number
+      c_over_im_db?: number
     }
   }
   carrier: {
@@ -82,7 +85,7 @@ export interface InterferenceBreakdown {
   adjacent_channel_db: number
   adjacent_satellite_db: number
   co_channel_db: number
-  intermodulation_db: number
+  intermodulation_db: number | null
 }
 
 export interface UplinkCase {
@@ -155,14 +158,19 @@ export interface LegGeneral {
   downtime_hours: number
   worst_month_availability_pct: number
   worst_month_downtime_hours: number
+  xpd_rain_db: number | null
 }
 
 export interface BudgetResponse {
   mode: 'sized' | 'eirp' | 'hpa_power'
   derived: {
     effective_sfd_dbw_m2: number
-    ibo_total_db: number
-    ibo_total_from_curve: boolean
+    transponder_ibo_db: number
+    transponder_obo_db: number
+    transponder_backoff_source: BackoffSource
+    hpa_ibo_db: number
+    hpa_obo_db: number
+    hpa_backoff_source: BackoffSource
     spectral_efficiency: number
     fec_rate_effective: number
     required_es_n0_db: number

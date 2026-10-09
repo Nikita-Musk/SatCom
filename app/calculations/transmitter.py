@@ -125,6 +125,36 @@ def calculate_obo_from_ibo(
 
     return _interpolate_ibo_obo(ibo_db, tables[amplifier_type])
 
+def calculate_ibo_from_obo(
+    obo_db: float,
+    amplifier_type: str = "TWTA",
+) -> float:
+    """
+    Input back-off that goes with a given output back-off (inverse of the IBO→OBO characteristic).
+
+    Args:
+        obo_db: Output back-off in dB. Must lie within the characteristic (0 … its last point).
+        amplifier_type: "TWTA" or "SSPA".
+
+    Returns:
+        Input back-off in dB.
+    """
+    validate_non_negative(obo_db=obo_db)
+    amplifier_type = amplifier_type.upper()
+    tables = {"TWTA": TWTA_IBO_OBO, "SSPA": SSPA_IBO_OBO}
+    if amplifier_type not in tables:
+        raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(tables)}")
+    table = tables[amplifier_type]
+    ibos = sorted(table)
+    obos = [table[i] for i in ibos]
+    if obo_db > obos[-1]:
+        raise ValueError(
+            f"OBO {obo_db:g} dB is beyond the {amplifier_type} characteristic (up to {obos[-1]:g} dB); "
+            "enter the input back-off as well"
+        )
+    return float(np.interp(obo_db, obos, ibos))
+
+
 def calculate_buc_power(
     rated_power_w: float,
     modulation: str,

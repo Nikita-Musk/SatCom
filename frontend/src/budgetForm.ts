@@ -28,7 +28,8 @@ export interface BudgetForm {
   uplink: SiteForm
   uplink_density: DensityForm
   hpa_c_over_imo_dbhz: string
-  hpa_output_backoff_db: string
+  hpa_type: string
+  hpa_output_backoff_db: string // '' — автоматически по ModCod
   power_control_db: string
   carriers_per_hpa: string
   power_mode: PowerMode
@@ -50,9 +51,9 @@ export interface BudgetForm {
   attenuator_pad_db: string
   eirp_saturation_dbw: string
   bandwidth_mhz: string
-  ibo_total_db: string // '' — по кривой транспондера
-  obo_total_db: string
-  c_over_im_db: string
+  ibo_total_db: string // '' — автоматически
+  obo_total_db: string // '' — автоматически (по IBO или по ModCod)
+  c_over_im_db: string // '' — интермодуляции нет (одна несущая)
 
   modem_id: string
   modulation: string
@@ -72,7 +73,7 @@ export interface BudgetForm {
 }
 
 export const RAINFALL_MAPS = ['ITU-R P.837-7', 'ITU-R P.837-6']
-export const TRANSPONDER_TYPES = ['TWTA', 'LTWTA', 'SSPA']
+export const AMPLIFIER_TYPES = ['TWTA', 'SSPA']
 
 const densities: DensityForm = { adjacent_channel_dbhz: '142', adjacent_satellite_dbhz: '110', co_channel_dbhz: '115' }
 
@@ -93,7 +94,8 @@ export const defaultBudgetForm: BudgetForm = {
   },
   uplink_density: { ...densities },
   hpa_c_over_imo_dbhz: '140',
-  hpa_output_backoff_db: '0',
+  hpa_type: 'TWTA',
+  hpa_output_backoff_db: '',
   power_control_db: '0',
   carriers_per_hpa: '1',
   power_mode: 'sized',
@@ -127,9 +129,9 @@ export const defaultBudgetForm: BudgetForm = {
   attenuator_pad_db: '0',
   eirp_saturation_dbw: '49',
   bandwidth_mhz: '36',
-  ibo_total_db: '4.5',
-  obo_total_db: '3',
-  c_over_im_db: '18',
+  ibo_total_db: '',
+  obo_total_db: '',
+  c_over_im_db: '',
 
   modem_id: '',
   modulation: 'QPSK',
@@ -201,7 +203,8 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       site: site(f.uplink, 'Uplink'),
       interference: densitiesOf(f.uplink_density, 'Uplink'),
       hpa_c_over_imo_dbhz: num(f.hpa_c_over_imo_dbhz, 'HPA C/IMo'),
-      hpa_output_backoff_db: num(f.hpa_output_backoff_db, 'HPA output back-off'),
+      hpa_type: f.hpa_type,
+      hpa_output_backoff_db: optional(f.hpa_output_backoff_db, 'HPA output back-off'),
       power_control_db: num(f.power_control_db, 'Доступная регулировка мощности'),
       carriers_per_hpa: num(f.carriers_per_hpa, 'Несущих на HPA'),
       ...power,
@@ -227,8 +230,8 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         eirp_saturation_dbw: num(f.eirp_saturation_dbw, 'EIRP насыщения'),
         bandwidth_mhz: num(f.bandwidth_mhz, 'Полоса транспондера'),
         ibo_total_db: optional(f.ibo_total_db, 'IBO total'),
-        obo_total_db: num(f.obo_total_db, 'OBO total'),
-        c_over_im_db: num(f.c_over_im_db, 'C/IM транспондера'),
+        obo_total_db: optional(f.obo_total_db, 'OBO total'),
+        c_over_im_db: optional(f.c_over_im_db, 'C/IM транспондера'),
       },
     },
     carrier: {

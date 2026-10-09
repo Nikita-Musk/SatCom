@@ -35,7 +35,10 @@ class UplinkParams(BaseModel):
     site: StationSiteParams
     interference: InterferenceDensityParams
     hpa_c_over_imo_dbhz: float = Field(..., description="Intermodulation density of the station HPA, dB·Hz")
-    hpa_output_backoff_db: float = Field(0.0, ge=0)
+    hpa_type: Literal["TWTA", "SSPA"] = Field("TWTA", description="Amplifier technology (its back-off characteristic)")
+    hpa_output_backoff_db: float | None = Field(
+        None, ge=0, description="HPA output back-off; follows the ModCod and the amplifier type if omitted"
+    )
     power_control_db: float = Field(0.0, ge=0, description="Power the station can add to fight an uplink fade, dB")
     carriers_per_hpa: int = Field(1, ge=1)
     eirp_dbw: float | None = Field(None, description="Carrier EIRP in clear sky; omit to size it (minimal power)")
@@ -61,16 +64,22 @@ class DownlinkParams(BaseModel):
 
 
 class TransponderParams(BaseModel):
-    type: str = Field("TWTA", max_length=20)
+    type: Literal["TWTA", "SSPA"] = Field(
+        "TWTA", description="Transponder amplifier; its characteristic links the input and output back-off"
+    )
     sfd_reference_dbw_m2: float
     g_over_t_reference_db_k: float = 0.0
     g_over_t_uplink_db_k: float = Field(..., description="Satellite G/T towards the uplink station, dB/K")
     attenuator_pad_db: float = Field(0.0, ge=0)
     eirp_saturation_dbw: float = Field(..., description="Saturation EIRP towards the downlink station, dBW")
     bandwidth_mhz: float = Field(..., gt=0)
-    ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived from the OBO if omitted")
-    obo_total_db: float = Field(..., ge=0)
-    c_over_im_db: float = Field(..., description="Transponder C/IM at the operating point, dB")
+    ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived if omitted")
+    obo_total_db: float | None = Field(
+        None, ge=0, description="Total output back-off; derived if omitted (from the input back-off, else from the ModCod)"
+    )
+    c_over_im_db: float | None = Field(
+        None, description="Transponder C/IM at the operating point, dB; omit for a single carrier (no intermodulation)"
+    )
 
 
 class SatelliteBudgetParams(BaseModel):
@@ -129,7 +138,7 @@ class InterferenceResult(BaseModel):
     adjacent_channel_db: float
     adjacent_satellite_db: float
     co_channel_db: float
-    intermodulation_db: float
+    intermodulation_db: float | None  # None — интермодуляции нет
 
 
 class UplinkCaseResult(BaseModel):
@@ -216,6 +225,7 @@ class LegGeneralDto(BaseModel):
     downtime_hours: float
     worst_month_availability_pct: float
     worst_month_downtime_hours: float
+    xpd_rain_db: float | None = Field(None, description="Cross-polar discrimination in rain per ITU-R P.618; null without rain")
 
 
 class StationPowerDto(BaseModel):
@@ -254,8 +264,12 @@ class DerivedInputsDto(BaseModel):
     """Values the program derives from the inputs (the AUTO fields of the report)."""
 
     effective_sfd_dbw_m2: float
-    ibo_total_db: float
-    ibo_total_from_curve: bool
+    transponder_ibo_db: float
+    transponder_obo_db: float
+    transponder_backoff_source: Literal["input", "curve", "modcod"]
+    hpa_ibo_db: float
+    hpa_obo_db: float
+    hpa_backoff_source: Literal["input", "curve", "modcod"]
     spectral_efficiency: float
     fec_rate_effective: float
     required_es_n0_db: float

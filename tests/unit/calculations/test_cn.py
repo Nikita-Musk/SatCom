@@ -88,7 +88,14 @@ class TestCombineCn:
         with pytest.raises(ValueError):
             combine_cn_db(10.0)
 
-    @pytest.mark.parametrize("bad", [float("nan"), float("inf")])
-    def test_non_finite_rejected(self, bad):
+    @pytest.mark.parametrize("bad", [float("nan"), float("-inf")])
+    def test_nan_and_minus_infinity_rejected(self, bad):
         with pytest.raises(ValueError):
             combine_cn_db(10.0, bad)
+
+    def test_infinite_contribution_adds_no_noise(self):
+        assert combine_cn_db(20.0, float("inf")) == pytest.approx(20.0)
+        assert combine_cn_db(20.0, 20.0, float("inf")) == pytest.approx(16.99, abs=0.01)
+
+    def test_all_infinite_means_no_noise_at_all(self):
+        assert combine_cn_db(float("inf"), float("inf")) == float("inf")

@@ -1,3 +1,4 @@
+import math
 from collections.abc import Callable
 from typing import Literal
 
@@ -68,7 +69,7 @@ def _interference(i: InterferenceBreakdown) -> InterferenceResult:
         adjacent_channel_db=_r(i.adjacent_channel_db),
         adjacent_satellite_db=_r(i.adjacent_satellite_db),
         co_channel_db=_r(i.co_channel_db),
-        intermodulation_db=_r(i.intermodulation_db),
+        intermodulation_db=_r(i.intermodulation_db) if math.isfinite(i.intermodulation_db) else None,
     )
 
 
@@ -153,6 +154,7 @@ class CalculateCarrierBudget:
                 interference=self._densities(up.interference),
                 hpa_c_over_imo_dbhz=up.hpa_c_over_imo_dbhz,
                 hpa_output_backoff_db=up.hpa_output_backoff_db,
+                hpa_type=up.hpa_type,
                 power_control_db=up.power_control_db,
                 carriers_per_hpa=up.carriers_per_hpa,
             ),
@@ -255,6 +257,7 @@ class CalculateCarrierBudget:
             downtime_hours=_r(g.downtime_hours, 3),
             worst_month_availability_pct=_r(g.worst_month_availability_pct, 4),
             worst_month_downtime_hours=_r(g.worst_month_downtime_hours, 3),
+            xpd_rain_db=_r(g.xpd_rain_db) if math.isfinite(g.xpd_rain_db) else None,
         )
 
     @staticmethod
@@ -300,8 +303,12 @@ class CalculateCarrierBudget:
             mode=mode,
             derived=DerivedInputsDto(
                 effective_sfd_dbw_m2=_r(budget.transponder.effective_sfd_dbw_m2),
-                ibo_total_db=_r(result.ibo_total_db),
-                ibo_total_from_curve=result.ibo_total_from_curve,
+                transponder_ibo_db=_r(result.transponder_backoff.ibo_db),
+                transponder_obo_db=_r(result.transponder_backoff.obo_db),
+                transponder_backoff_source=result.transponder_backoff.source,
+                hpa_ibo_db=_r(result.hpa_backoff.ibo_db),
+                hpa_obo_db=_r(result.hpa_backoff.obo_db),
+                hpa_backoff_source=result.hpa_backoff.source,
                 spectral_efficiency=_r(carrier.modcod.spectral_efficiency, 6),
                 fec_rate_effective=_r(carrier.fec_rate_effective, 4),
                 required_es_n0_db=_r(carrier.required_es_n0_db),

@@ -219,4 +219,19 @@ describe('rendering', () => {
     expect(html).toContain('Скачать CSV')
     expect(html).toContain('Печать / PDF')
   })
+
+  it('explains the automatic back-off fields', () => {
+    const html = renderToString(<BudgetGeneralInputs form={defaultBudgetForm} update={noop} modems={[]} modcods={[]} />)
+    expect(html).toContain('автоматически')
+    expect(html).toContain('интермодуляции нет')
+    const uplink = renderToString(<BudgetUplinkInputs form={defaultBudgetForm} update={noop} />)
+    expect(uplink).toContain('Тип усилителя HPA')
+    expect(uplink).toContain('по ModCod')
+  })
+
+  it('shows the automatic back-off and the rain XPD in the report', () => {
+    const html = renderToString(<BudgetReportView response={budgetResponse as BudgetResponse} />).replaceAll('<!-- -->', '')
+    expect(html).toContain('авто по ModCod')
+    expect(html).toContain('XPD during rain')
+  })
 })

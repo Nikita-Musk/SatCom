@@ -56,19 +56,23 @@ def combine_cn_db(*cn_values_db: float) -> float:
 
     Typical use: total C/N of a bent-pipe link from the uplink and downlink C/N.
 
+    A value of +infinity means "this contribution adds no noise" (e.g. no intermodulation with a
+    single carrier) and is ignored; if all values are infinite the result is +infinity.
+
     Args:
-        *cn_values_db: Two or more C/N values in dB (may be negative).
+        *cn_values_db: Two or more C/N values in dB (may be negative or +inf).
 
     Returns:
         Total C/N in dB.
 
     Raises:
-        ValueError: If fewer than two values are given or any value is non-finite.
+        ValueError: If fewer than two values are given, or a value is NaN or -inf.
     """
     if len(cn_values_db) < 2:
         raise ValueError("At least two C/N values are required")
     for index, value in enumerate(cn_values_db):
-        validate_finite(**{f"cn_values_db[{index}]": value})
+        if math.isnan(value) or value == -math.inf:
+            raise ValueError(f"Parameter cn_values_db[{index}] must not be NaN or -inf, got {value}")
 
-    inverse_sum = sum(10 ** (-value / 10) for value in cn_values_db)
-    return -10 * math.log10(inverse_sum)
+    inverse_sum = sum(10 ** (-value / 10) for value in cn_values_db if value != math.inf)
+    return math.inf if inverse_sum == 0 else -10 * math.log10(inverse_sum)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { budgetToCsv, buildReport, formatReportCell } from './budgetReport'
+import { BACKOFF_SOURCE, budgetToCsv, buildReport, formatReportCell } from './budgetReport'
 import response from './fixtures/budget-response.json'
 import type { BudgetResponse } from './budgetTypes'
 
@@ -78,5 +78,38 @@ describe('budgetToCsv', () => {
   it('writes decimal commas and fixed column counts', () => {
     expect(csv).toMatch(/Transmit EIRP;[\d,-]+;[\d,-]+;[\d,-]+;дБВт/)
     for (const line of lines.slice(1).filter((l) => l !== '')) expect(line.split(';').length).toBe(6)
+  })
+})
+
+describe('automatic back-off in the report', () => {
+  const sections = buildReport(r)
+  const derived = sections.find((s) => s.title === 'Вычисленные исходные данные')!
+
+  it('shows where each back-off comes from', () => {
+    const labels = derived.rows.map((x) => x.label)
+    expect(labels).toContain(`Транспондер: input back-off total (${BACKOFF_SOURCE.modcod})`)
+    expect(labels).toContain(`HPA станции: output back-off (${BACKOFF_SOURCE.modcod})`)
+  })
+
+  it('reports the back-off values the program chose', () => {
+    const value = (start: string) => derived.rows.find((x) => x.label.startsWith(start))!.values[0]
+    expect(value('Транспондер: input')).toBe(r.derived.transponder_ibo_db)
+    expect(value('Транспондер: output')).toBe(r.derived.transponder_obo_db)
+    expect(value('HPA станции: output')).toBe(r.derived.hpa_obo_db)
+  })
+
+  it('shows no intermodulation as a dash on the downlink', () => {
+    const row = sections.find((s) => s.title === 'Downlink Calculation')!.rows.find((x) => x.label === 'C/IM')!
+    expect(row.values).toEqual([null, null, null])
+    expect(formatReportCell(row, null)).toBe('—')
+  })
+
+  it('has the rain XPD for both legs', () => {
+    const row = sections.find((s) => s.title === 'General Calculations')!.rows.find((x) => x.label.startsWith('XPD during rain'))!
+    expect(row.values).toEqual([r.uplink_general.xpd_rain_db, r.downlink_general.xpd_rain_db])
+  })
+
+  it('has readable names for every source', () => {
+    expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['curve', 'input', 'modcod'])
   })
 })

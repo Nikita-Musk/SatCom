@@ -1,4 +1,4 @@
-import type { BudgetCase, BudgetResponse, UplinkCase } from './budgetTypes'
+import type { BackoffSource, BudgetCase, BudgetResponse, UplinkCase } from './budgetTypes'
 import { toCsv } from './exportCsv'
 
 export type Cell = number | string | null
@@ -19,6 +19,13 @@ export interface ReportSection {
 }
 
 const CASES = ['Clear', 'Rain Up', 'Rain Dn'] as const
+
+/** Откуда взято значение back-off. */
+export const BACKOFF_SOURCE: Record<BackoffSource, string> = {
+  input: 'задано',
+  curve: 'по характеристике усилителя',
+  modcod: 'авто по ModCod',
+}
 
 /** Три колонки: Clear / Rain Up / Rain Dn. */
 function perCase(response: BudgetResponse, pick: (c: BudgetCase) => Cell): Cell[] {
@@ -128,7 +135,10 @@ export function buildReport(r: BudgetResponse): ReportSection[] {
       columns: ['Значение'],
       rows: [
         row('Effective SFD', 'дБВт/м²', [d.effective_sfd_dbw_m2]),
-        row(d.ibo_total_from_curve ? 'Input back-off total (по приближённой кривой TWTA)' : 'Input back-off total', 'дБ', [d.ibo_total_db]),
+        row(`Транспондер: input back-off total (${BACKOFF_SOURCE[d.transponder_backoff_source]})`, 'дБ', [d.transponder_ibo_db]),
+        row(`Транспондер: output back-off total (${BACKOFF_SOURCE[d.transponder_backoff_source]})`, 'дБ', [d.transponder_obo_db]),
+        row(`HPA станции: input back-off (${BACKOFF_SOURCE[d.hpa_backoff_source]})`, 'дБ', [d.hpa_ibo_db]),
+        row(`HPA станции: output back-off (${BACKOFF_SOURCE[d.hpa_backoff_source]})`, 'дБ', [d.hpa_obo_db]),
         row('Спектральная эффективность ModCod', 'бит/симв', [d.spectral_efficiency], { digits: 6 }),
         row('FEC code rate (эффективный)', '', [d.fec_rate_effective], { digits: 4 }),
         row('Required Es/No', 'дБ', [d.required_es_n0_db]),
@@ -155,6 +165,7 @@ export function buildReport(r: BudgetResponse): ReportSection[] {
         row('True azimuth', '°', both((g) => g.azimuth_deg)),
         row('Path distance to satellite', 'км', both((g) => g.distance_km)),
         row('Propagation time delay', 'с', both((g) => g.delay_s), { digits: 6 }),
+        row('XPD during rain (ITU-R P.618)', 'дБ', both((g) => g.xpd_rain_db)),
         row('Antenna efficiency', '%', both((g) => g.antenna_efficiency_pct)),
         row('Antenna gain', 'дБи', both((g) => g.antenna_gain_dbi)),
         row('Availability (average year)', '%', both((g) => g.availability_pct), { digits: 4 }),

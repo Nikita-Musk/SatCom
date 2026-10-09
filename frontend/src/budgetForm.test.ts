@@ -9,7 +9,7 @@ describe('toBudgetRequest', () => {
     expect(r.uplink.site.frequency_ghz).toBe(14.2)
     expect(r.downlink.site.antenna_diameter_m).toBe(2.4)
     expect(r.satellite.longitude_deg).toBe(42)
-    expect(r.satellite.transponder.obo_total_db).toBe(3)
+    expect(r.satellite.transponder.obo_total_db).toBeUndefined()
     expect(r.carrier.information_rate_mbps).toBe(10)
     expect(r.availability).toEqual({ overall_pct: 99.5, uplink_pct: undefined })
     expect(r.rainfall_map).toBe('ITU-R P.837-7')
@@ -84,5 +84,33 @@ describe('toBudgetRequest', () => {
 
   it('does not share the density objects between uplink and downlink', () => {
     expect(defaultBudgetForm.uplink_density).not.toBe(defaultBudgetForm.downlink_density)
+  })
+
+  it('leaves the back-off and C/IM to the program when the fields are empty', () => {
+    const r = toBudgetRequest(defaultBudgetForm)
+    expect(r.satellite.transponder.ibo_total_db).toBeUndefined()
+    expect(r.satellite.transponder.obo_total_db).toBeUndefined()
+    expect(r.satellite.transponder.c_over_im_db).toBeUndefined()
+    expect(r.uplink.hpa_output_backoff_db).toBeUndefined()
+    expect(r.uplink.hpa_type).toBe('TWTA')
+  })
+
+  it('sends the back-off values that are given', () => {
+    const r = toBudgetRequest({
+      ...defaultBudgetForm,
+      ibo_total_db: '4,48',
+      obo_total_db: '3',
+      c_over_im_db: '17.44',
+      hpa_output_backoff_db: '1.5',
+      hpa_type: 'SSPA',
+    })
+    expect(r.satellite.transponder).toMatchObject({ ibo_total_db: 4.48, obo_total_db: 3, c_over_im_db: 17.44 })
+    expect(r.uplink.hpa_output_backoff_db).toBe(1.5)
+    expect(r.uplink.hpa_type).toBe('SSPA')
+  })
+
+  it('rejects a back-off that is not a number', () => {
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, obo_total_db: 'abc' })).toThrow(/OBO total/)
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, hpa_output_backoff_db: 'x' })).toThrow(/HPA output back-off/)
   })
 })

@@ -1,7 +1,7 @@
 import { CoordinateField, NumberField, SelectField } from './Field'
 import {
+  AMPLIFIER_TYPES,
   RAINFALL_MAPS,
-  TRANSPONDER_TYPES,
   type BudgetForm,
   type DensityForm,
   type PowerMode,
@@ -100,7 +100,13 @@ export function BudgetUplinkInputs(props: BaseProps) {
             {...flat(props, 'power_value')}
           />
         )}
-        <NumberField label="HPA output back-off" unit="дБ" {...flat(props, 'hpa_output_backoff_db')} />
+        <SelectField label="Тип усилителя HPA" value={form.hpa_type} options={AMPLIFIER_TYPES} onChange={(hpa_type) => update({ hpa_type })} />
+        <NumberField
+          label="HPA output back-off"
+          unit="дБ"
+          hint="Пусто — автоматически по ModCod и типу усилителя (APSK требует большего отступа, чем QPSK)"
+          {...flat(props, 'hpa_output_backoff_db')}
+        />
         <NumberField label="Доступная регулировка мощности (power control)" unit="дБ" {...flat(props, 'power_control_db')} />
         <NumberField label="Несущих на HPA" {...flat(props, 'carriers_per_hpa')} />
         <NumberField label="HPA C/IMo" unit="дБ·Гц" {...flat(props, 'hpa_c_over_imo_dbhz')} />
@@ -156,16 +162,26 @@ export function BudgetGeneralInputs(props: GeneralProps) {
       <fieldset className="card">
         <legend>Спутник и транспондер</legend>
         <CoordinateField label="Долгота спутника" axis="lon" {...flat(props, 'satellite_longitude')} />
-        <SelectField label="Тип транспондера" value={form.transponder_type} options={TRANSPONDER_TYPES} onChange={(transponder_type) => update({ transponder_type })} />
+        <SelectField label="Усилитель транспондера" value={form.transponder_type} options={AMPLIFIER_TYPES} onChange={(transponder_type) => update({ transponder_type })} />
         <NumberField label="SFD reference" unit="дБВт/м²" {...flat(props, 'sfd_reference_dbw_m2')} />
         <NumberField label="G/T reference" unit="дБ/К" {...flat(props, 'g_over_t_reference_db_k')} />
         <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" hint="Из карты покрытия или вручную" {...flat(props, 'g_over_t_uplink_db_k')} />
         <NumberField label="Attenuator pad (gain step)" unit="дБ" {...flat(props, 'attenuator_pad_db')} />
         <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" hint="Из карты покрытия или вручную" {...flat(props, 'eirp_saturation_dbw')} />
         <NumberField label="Полоса транспондера" unit="МГц" {...flat(props, 'bandwidth_mhz')} />
-        <NumberField label="Input back-off total" unit="дБ" hint="Пусто — по приближённой кривой TWTA из OBO" {...flat(props, 'ibo_total_db')} />
-        <NumberField label="Output back-off total" unit="дБ" {...flat(props, 'obo_total_db')} />
-        <NumberField label="C/IM транспондера" unit="дБ" {...flat(props, 'c_over_im_db')} />
+        <NumberField
+          label="Input back-off total"
+          unit="дБ"
+          hint="Пусто — автоматически: из OBO по характеристике усилителя, а если и OBO пусто — по ModCod"
+          {...flat(props, 'ibo_total_db')}
+        />
+        <NumberField label="Output back-off total" unit="дБ" hint="Пусто — автоматически (по IBO или по ModCod)" {...flat(props, 'obo_total_db')} />
+        <NumberField
+          label="C/IM транспондера"
+          unit="дБ"
+          hint="Пусто — интермодуляции нет (одна несущая). Для многонесущего режима задайте по данным спутника"
+          {...flat(props, 'c_over_im_db')}
+        />
       </fieldset>
 
       <fieldset className="card">

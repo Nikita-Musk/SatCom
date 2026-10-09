@@ -112,6 +112,11 @@ class ReportedWeather:
     def surface_temperature_k(self, site) -> float:  # не используется: температура задаётся явно
         return 300.0
 
+    def rain_cross_polar_discrimination_db(self, frequency, geometry, conditions, rain_attenuation_db) -> float:
+        return ItuPropagationModel().rain_cross_polar_discrimination_db(
+            frequency, geometry, conditions, rain_attenuation_db
+        )
+
 
 def build(report: Report, propagation, availability: AvailabilityTarget) -> CarrierBudget:
     def site(column: int, location: tuple[float, float], tilt: float) -> StationSite:

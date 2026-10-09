@@ -55,6 +55,9 @@ class StepPropagation:
     def surface_temperature_k(self, site):
         return self.surface_k
 
+    def rain_cross_polar_discrimination_db(self, frequency, geometry, conditions, rain_attenuation_db):
+        return math.inf if rain_attenuation_db <= 0 else 45.0 - 3.0 * rain_attenuation_db
+
 
 LOCATION = GroundLocation(0.0, 51.5, Distance(0.0))  # под спутником: угол места 90°, дальность 35786 км
 DENSITIES = InterferenceDensities(142.0, 120.0, 125.0)
@@ -188,8 +191,8 @@ class TestSaturationAndTransponder:
             StepPropagation(),
         )
         r = b.evaluate(EIRP_UP, 0.2)
-        assert r.ibo_total_from_curve is True
-        assert r.ibo_total_db == pytest.approx(4.5)  # кривая TWTA: IBO 4.5 дБ ↔ OBO 2.9 дБ
+        assert r.transponder_backoff.source == "curve"
+        assert r.transponder_backoff.ibo_db == pytest.approx(4.5)  # кривая TWTA: IBO 4.5 дБ ↔ OBO 2.9 дБ
 
 
 class TestUplink:
@@ -340,11 +343,13 @@ class TestEirpDensityAndStationPower:
         gain = 20 * math.log10(3.0) + 20 * math.log10(14) + 10 * math.log10(0.65) + 20 * math.log10(math.pi * 1e9 / C)
         assert sp.antenna_gain_dbi == pytest.approx(gain)
         assert sp.flange_power_dbw == pytest.approx(EIRP_UP - gain)
-        assert sp.hpa_power_dbw == pytest.approx(EIRP_UP - gain + 0.0 + 0.5)  # + потери волновода
+        # потери волновода 0.5 дБ + output back-off усилителя для QPSK 3/4 (IBO 1.0 → OBO 0.5 дБ у TWTA)
+        assert sp.hpa_output_backoff_db == pytest.approx(0.5)
+        assert sp.hpa_power_dbw == pytest.approx(EIRP_UP - gain + 0.5 + 0.5)
         assert sp.hpa_power_w == pytest.approx(10 ** (sp.hpa_power_dbw / 10))
 
     def test_hpa_backoff_and_multiple_carriers_raise_the_hpa_power(self):
-        base = make_budget().evaluate(EIRP_UP, 0.2).station_power
+        base = make_budget(hpa_output_backoff_db=0.0).evaluate(EIRP_UP, 0.2).station_power
         more = make_budget(hpa_output_backoff_db=2.0, carriers_per_hpa=4).evaluate(EIRP_UP, 0.2).station_power
         assert more.hpa_power_dbw == pytest.approx(base.hpa_power_dbw + 2.0 + 10 * math.log10(4))
 
@@ -524,3 +529,96 @@ class TestHpaPowerAndSplit:
     def test_a_given_uplink_availability_wins(self):
         b = make_budget(availability=AvailabilityTarget(99.5, 99.9))
         assert b.balanced_split(EIRP_UP) == pytest.approx(0.1)
+
+
+def automatic_budget(modulation="QPSK", fec="3/4", **transponder_kw):
+    """Everything about back-off left to the program: transponder IBO/OBO, C/IM and the HPA back-off."""
+    carrier = CarrierSpec(Dvbs2Catalog().get(modulation, fec), 20e6, 0.0, 0.20, 1.3, 10e3, 0.0, 1.0)
+    up_site = StationSite(LOCATION, Frequency.from_ghz(14), Antenna(Distance(3.0), 0.65), 45.0, None, 0.5, 0.4, 0.0)
+    down_site = StationSite(LOCATION, Frequency.from_ghz(12), Antenna(Distance(1.8), 0.65), 45.0, None, 0.3, 0.2, 0.0)
+    return CarrierBudget(
+        UplinkSpec(up_site, DENSITIES, 140.0),
+        DownlinkSpec(down_site, DENSITIES, 40.0, lnb_noise_figure_db=1.0),
+        51.5,
+        TransponderSpec(-85.0, 0.0, 3.0, 50.0, Frequency.from_mhz(36), **transponder_kw),
+        carrier,
+        AvailabilityTarget(99.5, 99.8),
+        StepPropagation(),
+    )
+
+
+class TestAutomaticBackoff:
+    def test_nothing_given_follows_the_modcod(self):
+        r = automatic_budget("QPSK", "3/4").evaluate(EIRP_UP, 0.2)
+        assert r.transponder_backoff.source == "modcod" and r.hpa_backoff.source == "modcod"
+        assert (r.transponder_backoff.ibo_db, r.transponder_backoff.obo_db) == (1.0, 0.5)
+        assert r.hpa_backoff.obo_db == 0.5
+
+    def test_the_back_off_grows_with_the_modulation_order(self):
+        qpsk = automatic_budget("QPSK", "3/4").evaluate(EIRP_UP, 0.2)
+        apsk = automatic_budget("16APSK", "3/4").evaluate(EIRP_UP, 0.2)
+        assert apsk.transponder_backoff.obo_db > qpsk.transponder_backoff.obo_db
+        assert apsk.station_power.hpa_output_backoff_db > qpsk.station_power.hpa_output_backoff_db
+        # больший back-off HPA → больше требуемая мощность HPA при той же EIRP
+        assert apsk.station_power.hpa_power_dbw - qpsk.station_power.hpa_power_dbw == pytest.approx(4.2 - 0.5)
+
+    def test_the_transponder_total_output_power_follows_the_automatic_back_off(self):
+        r = automatic_budget("16APSK", "3/4").evaluate(EIRP_UP, 0.2)
+        clear = r.case("Clear").downlink
+        transponder_power = 50.0 - 4.2
+        assert r.space_segment.power_used_pct == pytest.approx(
+            10 ** ((clear.eirp_per_carrier_dbw - transponder_power) / 10) * 100
+        )
+
+    def test_without_c_over_im_there_is_no_intermodulation(self):
+        r = automatic_budget("QPSK", "3/4").evaluate(EIRP_UP, 0.2)
+        down = r.case("Clear").downlink
+        assert down.interference.intermodulation_db == math.inf
+        assert r.case("Clear").end_to_end.interference.intermodulation_db == pytest.approx(
+            r.case("Clear").uplink.interference.intermodulation_db, abs=1e-9
+        )
+
+    def test_intermodulation_lowers_the_total_when_it_is_given(self):
+        none = automatic_budget("QPSK", "3/4").evaluate(EIRP_UP, 0.2).case("Clear").end_to_end.c_over_i_db
+        some = automatic_budget("QPSK", "3/4", c_over_im_db=12.0).evaluate(EIRP_UP, 0.2).case("Clear").end_to_end.c_over_i_db
+        assert some < none
+
+    def test_a_given_obo_overrides_the_modcod_recommendation(self):
+        r = automatic_budget("16APSK", "3/4", obo_total_db=2.9).evaluate(EIRP_UP, 0.2)
+        assert r.transponder_backoff.source == "curve"
+        assert r.transponder_backoff.ibo_db == pytest.approx(4.5)
+
+    def test_sizing_works_with_everything_automatic(self):
+        r = automatic_budget("QPSK", "3/4").sized()
+        assert r.worst_excess_margin_db == pytest.approx(0.0, abs=0.01)
+
+    def test_a_modcod_without_a_recommendation_needs_explicit_values(self):
+        from app.domain.waveform import ModCod
+
+        carrier = CarrierSpec(ModCod("8-QAM", "3/4", 2.0, 9.0), 20e6)
+        up_site = StationSite(LOCATION, Frequency.from_ghz(14), Antenna(Distance(3.0)))
+        down_site = StationSite(LOCATION, Frequency.from_ghz(12), Antenna(Distance(1.8)))
+        with pytest.raises(ValueError, match="No recommended back-off"):
+            CarrierBudget(
+                UplinkSpec(up_site, DENSITIES, 140.0),
+                DownlinkSpec(down_site, DENSITIES, 40.0, lnb_noise_figure_db=1.0),
+                51.5,
+                TransponderSpec(-85.0, 0.0, 3.0, 50.0, Frequency.from_mhz(36)),
+                carrier,
+                AvailabilityTarget(99.5),
+                StepPropagation(),
+            )
+
+
+class TestRainXpd:
+    def test_xpd_is_reported_for_each_leg_from_its_own_rain(self, result):
+        # у подставной модели XPD = 45 − 3·(дождь дБ)
+        up_rain = result.case("Rain Up").uplink.attenuation.rain_db
+        down_rain = result.case("Rain Dn").downlink.attenuation.rain_db
+        assert result.uplink_general.xpd_rain_db == pytest.approx(45.0 - 3.0 * up_rain)
+        assert result.downlink_general.xpd_rain_db == pytest.approx(45.0 - 3.0 * down_rain)
+
+    def test_heavier_rain_means_worse_xpd(self, budget):
+        light = budget.evaluate(EIRP_UP, 0.4).uplink_general.xpd_rain_db
+        heavy = budget.evaluate(EIRP_UP, 0.05).uplink_general.xpd_rain_db
+        assert heavy < light

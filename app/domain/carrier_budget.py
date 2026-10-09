@@ -9,14 +9,11 @@ import math
 from dataclasses import dataclass
 from typing import Protocol
 
-import numpy as np
-
 from app.calculations.antenna import calculate_antenna_gain
 from app.calculations.cn import combine_cn_db
 from app.calculations.constants import (
     LIGHT_SPEED_KM_S,
     REFERENCE_TEMPERATURE_K,
-    TWTA_IBO_OBO,
 )
 from app.calculations.fspl import calculate_fspl
 from app.calculations.transponder import (
@@ -33,6 +30,7 @@ from app.calculations.transponder import (
     worst_month_unavailability_pct,
 )
 from app.domain.antenna import Antenna
+from app.domain.backoff import BackOff, resolve_backoff
 from app.domain.earth_station import GroundLocation
 from app.domain.propagation import LinkGeometry, PathLoss, PropagationConditions, PropagationModel
 from app.domain.satellite import Satellite
@@ -114,12 +112,15 @@ class UplinkSpec:
     site: StationSite
     interference: InterferenceDensities
     hpa_c_over_imo_dbhz: float  # C/IMo усилителя станции
-    hpa_output_backoff_db: float = 0.0
+    hpa_output_backoff_db: float | None = None  # None → по ModCod и типу усилителя
     power_control_db: float = 0.0  # сколько дБ мощности станция может добавить в дождь
     carriers_per_hpa: int = 1
+    hpa_type: str = "TWTA"  # характеристика усилителя для автоматического back-off
 
     def __post_init__(self) -> None:
-        validate_non_negative(hpa_output_backoff_db=self.hpa_output_backoff_db, power_control_db=self.power_control_db)
+        validate_non_negative(power_control_db=self.power_control_db)
+        if self.hpa_output_backoff_db is not None:
+            validate_non_negative(hpa_output_backoff_db=self.hpa_output_backoff_db)
         validate_finite(hpa_c_over_imo_dbhz=self.hpa_c_over_imo_dbhz)
         if self.carriers_per_hpa < 1:
             raise ValueError("carriers_per_hpa must be at least 1")
@@ -164,9 +165,9 @@ class TransponderSpec:
     g_over_t_uplink_db_k: float  # G/T спутника в направлении станции uplink
     eirp_saturation_dbw: float  # EIRP насыщения в направлении станции downlink
     bandwidth: Frequency
-    obo_total_db: float
-    c_over_im_db: float  # C/IM транспондера на рабочей точке OBO
-    ibo_total_db: float | None = None  # None → по кривой TWTA из OBO (приближённо)
+    obo_total_db: float | None = None  # None → по ModCod и кривой усилителя
+    c_over_im_db: float | None = None  # None → интермодуляции нет (одна несущая)
+    ibo_total_db: float | None = None  # None → по кривой усилителя из OBO
     attenuator_pad_db: float = 0.0
     kind: str = "TWTA"
 
@@ -176,9 +177,10 @@ class TransponderSpec:
             g_over_t_reference_db_k=self.g_over_t_reference_db_k,
             g_over_t_uplink_db_k=self.g_over_t_uplink_db_k,
             eirp_saturation_dbw=self.eirp_saturation_dbw,
-            c_over_im_db=self.c_over_im_db,
         )
-        validate_non_negative(obo_total_db=self.obo_total_db, attenuator_pad_db=self.attenuator_pad_db)
+        validate_non_negative(attenuator_pad_db=self.attenuator_pad_db)
+        if self.c_over_im_db is not None:
+            validate_finite(c_over_im_db=self.c_over_im_db)
 
     @property
     def effective_sfd_dbw_m2(self) -> float:
@@ -407,6 +409,7 @@ class LegGeneral:
     downtime_hours: float
     worst_month_availability_pct: float
     worst_month_downtime_hours: float
+    xpd_rain_db: float  # кросс-поляризационная развязка в дожде (ITU-R P.618); inf — дождя нет
 
 
 @dataclass(frozen=True)
@@ -450,8 +453,8 @@ class SpaceSegment:
 class BudgetResult:
     uplink_unavailability_pct: float
     downlink_unavailability_pct: float
-    ibo_total_db: float
-    ibo_total_from_curve: bool
+    transponder_backoff: BackOff
+    hpa_backoff: BackOff
     saturation: SaturationResult
     uplink_general: LegGeneral
     downlink_general: LegGeneral
@@ -505,21 +508,18 @@ class CarrierBudget:
         self.uplink_geometry.ensure_usable()
         self.downlink_geometry.ensure_usable()
 
-        self._ibo_total_db, self._ibo_from_curve = self._resolve_ibo_total()
+        # Рабочие точки усилителей: заданные пользователем значения или рекомендация для ModCod
+        self.transponder_backoff = resolve_backoff(
+            transponder.kind, carrier.modcod, transponder.ibo_total_db, transponder.obo_total_db
+        )
+        self.hpa_backoff = resolve_backoff(uplink.hpa_type, carrier.modcod, None, uplink.hpa_output_backoff_db)
+        self._ibo_total_db = self.transponder_backoff.ibo_db
+        self._obo_total_db = self.transponder_backoff.obo_db
         self._clear_up = self._clear(uplink.site, self.uplink_geometry)
         self._clear_down = self._clear(downlink.site, self.downlink_geometry)
         self._cache: dict[tuple[str, float], Attenuation] = {}
 
     # --- helpers ---------------------------------------------------------------------
-
-    def _resolve_ibo_total(self) -> tuple[float, bool]:
-        if self.transponder.ibo_total_db is not None:
-            return self.transponder.ibo_total_db, False
-        # Обратная интерполяция OBO → IBO по кривой TWTA (приближённо)
-        points = sorted(TWTA_IBO_OBO.items())
-        ibos = [p[0] for p in points]
-        obos = [p[1] for p in points]
-        return float(np.interp(self.transponder.obo_total_db, obos, ibos)), True
 
     def _clear(self, site: StationSite, geometry: LinkGeometry) -> Attenuation:
         loss = self.propagation.clear_sky_loss(
@@ -590,11 +590,11 @@ class CarrierBudget:
         return BudgetResult(
             uplink_unavailability_pct=p_up,
             downlink_unavailability_pct=p_down,
-            ibo_total_db=self._ibo_total_db,
-            ibo_total_from_curve=self._ibo_from_curve,
+            transponder_backoff=self.transponder_backoff,
+            hpa_backoff=self.hpa_backoff,
             saturation=self._saturation(clear),
-            uplink_general=self._general(self.uplink.site, self.uplink_geometry, p_up),
-            downlink_general=self._general(self.downlink.site, self.downlink_geometry, p_down),
+            uplink_general=self._general(self.uplink.site, self.uplink_geometry, p_up, faded_up),
+            downlink_general=self._general(self.downlink.site, self.downlink_geometry, p_down, faded_down),
             cases=cases,
             station_power=self._station_power(eirp_up_dbw),
             space_segment=self._space_segment(clear),
@@ -652,7 +652,7 @@ class CarrierBudget:
         eta_db = 10 * math.log10(carrier.modcod.spectral_efficiency)
 
         # --- transponder ---
-        obo_pc = tp.obo_total_db + (ibo_pc - self._ibo_total_db)
+        obo_pc = self._obo_total_db + (ibo_pc - self._ibo_total_db)
         eirp_pc = tp.eirp_saturation_dbw - obo_pc
 
         # --- downlink ---
@@ -668,9 +668,9 @@ class CarrierBudget:
             interference_c_over_i_db(self.downlink.interference.adjacent_channel_dbhz, nb, obo_pc),
             interference_c_over_i_db(self.downlink.interference.adjacent_satellite_dbhz, nb, obo_pc),
             interference_c_over_i_db(
-                self.downlink.interference.co_channel_dbhz, nb, tp.obo_total_db + (ibo_pc_clear - self._ibo_total_db)
+                self.downlink.interference.co_channel_dbhz, nb, self._obo_total_db + (ibo_pc_clear - self._ibo_total_db)
             ),
-            tp.c_over_im_db,
+            math.inf if tp.c_over_im_db is None else tp.c_over_im_db,
         )
         c_n_down = c_no_down - nb
         c_ni_down = combine_cn_db(c_n_down, down_interference.total_db)
@@ -722,7 +722,7 @@ class CarrierBudget:
             ),
             downlink=DownlinkCase(
                 eirp_saturation_dbw=tp.eirp_saturation_dbw,
-                obo_total_db=tp.obo_total_db,
+                obo_total_db=self._obo_total_db,
                 obo_per_carrier_db=obo_pc,
                 eirp_per_carrier_dbw=eirp_pc,
                 mispoint_db=down_site.mispoint_loss_db,
@@ -783,8 +783,16 @@ class CarrierBudget:
             uplink_eirp_for_saturation_dbw=e_sat_up,
         )
 
-    def _general(self, site: StationSite, geometry: LinkGeometry, unavailability_pct: float) -> LegGeneral:
+    def _general(
+        self, site: StationSite, geometry: LinkGeometry, unavailability_pct: float, faded: Attenuation
+    ) -> LegGeneral:
         availability = 100.0 - unavailability_pct
+        xpd = self.propagation.rain_cross_polar_discrimination_db(
+            site.frequency,
+            geometry,
+            PropagationConditions(availability, polarization_tilt_deg=site.polarization_tilt_deg),
+            faded.rain_db,
+        )
         worst_month_unavailability = worst_month_unavailability_pct(unavailability_pct)
         assert geometry.azimuth is not None
         return LegGeneral(
@@ -798,20 +806,21 @@ class CarrierBudget:
             downtime_hours=link_downtime_hours(availability, HOURS_PER_YEAR),
             worst_month_availability_pct=100.0 - worst_month_unavailability,
             worst_month_downtime_hours=link_downtime_hours(100.0 - worst_month_unavailability, HOURS_PER_MONTH),
+            xpd_rain_db=xpd,
         )
 
     def _station_power(self, eirp_up_dbw: float) -> StationPower:
         up = self.uplink
         total_eirp = eirp_up_dbw + up.power_control_db
         flange = total_eirp - up.site.gain_dbi
-        hpa_dbw = flange + up.hpa_output_backoff_db + up.site.coupling_loss_db + 10 * math.log10(up.carriers_per_hpa)
+        hpa_dbw = flange + self.hpa_backoff.obo_db + up.site.coupling_loss_db + 10 * math.log10(up.carriers_per_hpa)
         return StationPower(
             eirp_per_carrier_dbw=eirp_up_dbw,
             power_control_db=up.power_control_db,
             total_eirp_dbw=total_eirp,
             antenna_gain_dbi=up.site.gain_dbi,
             flange_power_dbw=flange,
-            hpa_output_backoff_db=up.hpa_output_backoff_db,
+            hpa_output_backoff_db=self.hpa_backoff.obo_db,
             waveguide_loss_db=up.site.coupling_loss_db,
             carriers_per_hpa=up.carriers_per_hpa,
             hpa_power_dbw=hpa_dbw,
@@ -819,7 +828,7 @@ class CarrierBudget:
 
     def _space_segment(self, clear: CaseResult) -> SpaceSegment:
         carrier, tp = self.carrier, self.transponder
-        transponder_power_dbw = tp.eirp_saturation_dbw - tp.obo_total_db
+        transponder_power_dbw = tp.eirp_saturation_dbw - self._obo_total_db
         power_fraction = 10 ** ((clear.downlink.eirp_per_carrier_dbw - transponder_power_dbw) / 10)
         bandwidth_fraction = carrier.allocated_bandwidth_hz / tp.bandwidth.hz
         power_equivalent_bw = power_fraction * tp.bandwidth.hz
@@ -899,7 +908,7 @@ class CarrierBudget:
         up = self.uplink
         flange_dbw = (
             10 * math.log10(hpa_power_w)
-            - up.hpa_output_backoff_db
+            - self.hpa_backoff.obo_db
             - up.site.coupling_loss_db
             - 10 * math.log10(up.carriers_per_hpa)
         )
