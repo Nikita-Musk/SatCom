@@ -123,7 +123,7 @@ describe('describeSolution', () => {
     const text = describeSolution(found.solution as Solution, found)
     expect(text.ok).toBe(true)
     expect(text.title).toBe('Минимальный диаметр антенны uplink')
-    expect(text.detail).toContain('0,985 м')
+    expect(text.detail).toContain('0,812 м')
     expect(text.detail).toContain('мощность HPA 40 Вт')
   })
 

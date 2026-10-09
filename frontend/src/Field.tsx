@@ -1,27 +1,46 @@
 import { describeCoordinate, parseCoordinate, type Axis } from './coordinates'
 
+/** Подпись поля: звёздочка у обязательных. Необязательные при пустом значении считаются автоматически (AUTO). */
+function FieldLabel({ label, unit, required }: { label: string; unit?: string; required?: boolean }) {
+  return (
+    <span className="field-label">
+      {label}
+      {unit && <span className="unit">, {unit}</span>}
+      {required && (
+        <span className="required" title="Обязательное поле" aria-label="обязательное поле">
+          {' '}*
+        </span>
+      )}
+    </span>
+  )
+}
+
 interface NumberFieldProps {
   label: string
   unit?: string
   value: string
   onChange: (value: string) => void
   hint?: string
+  /** Обязательное поле: помечается «*», пустое значение подсвечивается. */
+  required?: boolean
 }
 
 /** Числовое поле. Значение хранится строкой, чтобы можно было спокойно печатать "1." и "-". */
-export function NumberField({ label, unit, value, onChange, hint }: NumberFieldProps) {
+export function NumberField({ label, unit, value, onChange, hint, required }: NumberFieldProps) {
+  const missing = required && value.trim() === ''
   return (
     <label className="field">
-      <span className="field-label">
-        {label}
-        {unit && <span className="unit">, {unit}</span>}
-      </span>
+      <FieldLabel label={label} unit={unit} required={required} />
       <input
         type="text"
         inputMode="decimal"
         value={value}
+        placeholder={required ? '' : 'AUTO'}
+        aria-invalid={missing || undefined}
+        aria-required={required || undefined}
         onChange={(e) => onChange(e.target.value)}
       />
+      {missing && <span className="hint hint-error">Обязательное поле</span>}
       {hint && <span className="hint">{hint}</span>}
     </label>
   )
@@ -32,13 +51,17 @@ interface SelectFieldProps {
   value: string
   options: string[]
   onChange: (value: string) => void
+  required?: boolean
+  /** Пустой вариант «AUTO (…)» в начале списка: значение '' означает автоматический выбор. */
+  autoLabel?: string
 }
 
-export function SelectField({ label, value, options, onChange }: SelectFieldProps) {
+export function SelectField({ label, value, options, onChange, required, autoLabel }: SelectFieldProps) {
   return (
     <label className="field">
-      <span className="field-label">{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <FieldLabel label={label} required={required} />
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-required={required || undefined}>
+        {autoLabel !== undefined && <option value="">{autoLabel}</option>}
         {options.map((o) => (
           <option key={o} value={o}>
             {o}
@@ -49,25 +72,61 @@ export function SelectField({ label, value, options, onChange }: SelectFieldProp
   )
 }
 
+/** Выбор из пар «значение — подпись» с необязательным пустым вариантом AUTO. */
+export function ChoiceField({
+  label,
+  value,
+  choices,
+  onChange,
+  required,
+  autoLabel,
+  hint,
+}: {
+  label: string
+  value: string
+  choices: [string, string][]
+  onChange: (value: string) => void
+  required?: boolean
+  autoLabel?: string
+  hint?: string
+}) {
+  return (
+    <label className="field">
+      <FieldLabel label={label} required={required} />
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-required={required || undefined}>
+        {autoLabel !== undefined && <option value="">{autoLabel}</option>}
+        {choices.map(([v, text]) => (
+          <option key={v} value={v}>
+            {text}
+          </option>
+        ))}
+      </select>
+      {hint && <span className="hint">{hint}</span>}
+    </label>
+  )
+}
+
 interface CoordinateFieldProps {
   label: string
   axis: Axis
   value: string
   onChange: (value: string) => void
+  required?: boolean
 }
 
 /** Координата с буквой полушария: 60W, 32N, 55°45'N. Под полем показывается, как значение понято. */
-export function CoordinateField({ label, axis, value, onChange }: CoordinateFieldProps) {
+export function CoordinateField({ label, axis, value, onChange, required }: CoordinateFieldProps) {
   const parsed = parseCoordinate(value, axis)
   return (
     <label className="field">
-      <span className="field-label">{label}</span>
+      <FieldLabel label={label} required={required} />
       <input
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={axis === 'lat' ? '55.75N' : '37.62E'}
         aria-invalid={!parsed.ok}
+        aria-required={required || undefined}
       />
       {parsed.ok ? (
         <span className="hint">{describeCoordinate(parsed.value, axis)}</span>

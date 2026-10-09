@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { calculateBudget, fetchModCods, fetchModems } from './api'
-import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs } from './BudgetInputs'
+import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetReportView } from './BudgetReportView'
 import { budgetToCsv } from './budgetReport'
-import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
+import { defaultBudgetForm, missingRequired, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse } from './budgetTypes'
 import { downloadCsv } from './exportCsv'
 import { Tabs } from './Tabs'
@@ -13,6 +13,8 @@ const TABS = ['Uplink', 'Downlink'] as const
 type Tab = (typeof TABS)[number]
 
 interface BudgetPageProps {
+  /** quick — только обязательные поля, остальное AUTO; full — все поля. Движок и результат общие. */
+  view: 'quick' | 'full'
   form: BudgetForm
   onFormChange: (form: BudgetForm) => void
   response: BudgetResponse | null
@@ -20,7 +22,7 @@ interface BudgetPageProps {
 }
 
 /** Бюджет линии в формате SatMaster: ввод (общие данные + вкладки Uplink / Downlink) и полный отчёт. */
-export function BudgetPage({ form, onFormChange, response, onResponse }: BudgetPageProps) {
+export function BudgetPage({ view, form, onFormChange, response, onResponse }: BudgetPageProps) {
   const [tab, setTab] = useState<Tab>('Uplink')
   const [modems, setModems] = useState<ModemInfo[]>([])
   const [modcods, setModcods] = useState<ModCodInfo[]>([])
@@ -59,6 +61,8 @@ export function BudgetPage({ form, onFormChange, response, onResponse }: BudgetP
     // eslint-disable-next-line react-hooks/exhaustive-deps -- перезагружаем ModCod только при смене модема
   }, [form.modem_id])
 
+  const missing = missingRequired(form)
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     setError(null)
@@ -76,9 +80,20 @@ export function BudgetPage({ form, onFormChange, response, onResponse }: BudgetP
   return (
     <div>
       <form onSubmit={onSubmit} className="no-print">
-        <BudgetGeneralInputs form={form} update={update} modems={modems} modcods={modcods} />
-        <Tabs tabs={TABS} active={tab} onChange={setTab} />
-        {tab === 'Uplink' ? <BudgetUplinkInputs form={form} update={update} /> : <BudgetDownlinkInputs form={form} update={update} />}
+        {view === 'quick' ? (
+          <QuickInputs form={form} update={update} modems={modems} modcods={modcods} />
+        ) : (
+          <>
+            <BudgetGeneralInputs form={form} update={update} modems={modems} modcods={modcods} />
+            <Tabs tabs={TABS} active={tab} onChange={setTab} />
+            {tab === 'Uplink' ? <BudgetUplinkInputs form={form} update={update} /> : <BudgetDownlinkInputs form={form} update={update} />}
+          </>
+        )}
+        {missing.length > 0 && (
+          <p className="hint hint-error" role="alert">
+            Не заполнены обязательные поля: {missing.join(', ')}.
+          </p>
+        )}
         <div className="actions">
           <button type="submit" disabled={loading}>{loading ? 'Считаю…' : 'Рассчитать бюджет'}</button>
           <button type="button" className="secondary" onClick={() => { onFormChange(defaultBudgetForm); onResponse(null) }}>

@@ -1,4 +1,4 @@
-import { buildReport, describeSolution, formatReportCell, type ReportSection } from './budgetReport'
+import { buildReport, describeAssumption, describeSolution, formatReportCell, type ReportSection } from './budgetReport'
 import type { BudgetResponse } from './budgetTypes'
 
 const fmt = (value: number, digits = 2) => value.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -79,6 +79,26 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
         </div>
         <div className="verdict-margin">{MODE_TEXT[response.mode]}</div>
       </section>
+      {response.assumptions.length > 0 && (
+        <section className="card assumptions">
+          <h3>Принято автоматически (AUTO)</h3>
+          <p className="hint">Эти поля не были заполнены; программа выбрала значения сама. Введите своё значение в полном виде, чтобы заменить выбор.</p>
+          <table className="report-table">
+            <tbody>
+              {response.assumptions.map((a) => {
+                const row = describeAssumption(a)
+                return (
+                  <tr key={a.key}>
+                    <td>{row.label}</td>
+                    <td className="num">{row.value}</td>
+                    <td className="source">{row.source}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </section>
+      )}
       {sections.map((section) => (
         <Section key={section.title} section={section} />
       ))}

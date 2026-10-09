@@ -1,54 +1,63 @@
+/** Что программа выбрала сама для незаполненного поля. */
+export interface Assumption {
+  key: string
+  value: number | string | null
+  unit: string
+  source: 'typical' | 'itu_map' | 'computed' | 'not_accounted'
+}
+
 export type BackoffSource = 'input' | 'curve' | 'modcod'
 
+/** Станция: обязательны координаты, частота и диаметр; остальное необязательно (AUTO). */
 export interface BudgetSite {
   latitude_deg: number
   longitude_deg: number
-  altitude_m: number
+  altitude_m?: number
   frequency_ghz: number
-  polarization_tilt_deg: number
+  polarization_tilt_deg?: number
   antenna_diameter_m: number
-  antenna_efficiency: number
+  antenna_efficiency?: number
   antenna_gain_dbi?: number
-  coupling_loss_db: number
-  mispoint_loss_db: number
-  other_losses_db: number
+  coupling_loss_db?: number
+  mispoint_loss_db?: number
+  other_losses_db?: number
 }
 
 export interface InterferenceDensities {
-  adjacent_channel_dbhz: number
-  adjacent_satellite_dbhz: number
-  co_channel_dbhz: number
+  adjacent_channel_dbhz?: number
+  adjacent_satellite_dbhz?: number
+  co_channel_dbhz?: number
 }
 
 export interface BudgetRequest {
   uplink: {
     site: BudgetSite
-    interference: InterferenceDensities
-    hpa_c_over_imo_dbhz: number
+    interference?: InterferenceDensities
+    hpa_c_over_imo_dbhz?: number
     hpa_output_backoff_db?: number
-    hpa_type: string
-    power_control_db: number
-    carriers_per_hpa: number
+    hpa_type?: string
+    power_control_db?: number
+    carriers_per_hpa?: number
     eirp_dbw?: number
     hpa_power_w?: number
   }
   downlink: {
     site: BudgetSite
-    interference: InterferenceDensities
-    antenna_noise_temperature_k: number
+    interference?: InterferenceDensities
+    antenna_noise_temperature_k?: number
     lnb_noise_figure_db?: number
     lnb_temperature_k?: number
-    reference_temperature_k: number
+    reference_temperature_k?: number
     mean_radiating_temperature_k?: number
   }
   satellite: {
     longitude_deg: number
     transponder: {
-      type: string
+      type?: string
       sfd_reference_dbw_m2: number
-      g_over_t_reference_db_k: number
+      g_over_t_reference_db_k?: number
       g_over_t_uplink_db_k: number
-      attenuator_pad_db: number
+      attenuator_pad_db?: number
       eirp_saturation_dbw: number
       bandwidth_mhz: number
       ibo_total_db?: number
@@ -63,13 +72,13 @@ export interface BudgetRequest {
     information_rate_mbps?: number
     symbol_rate_msps?: number
     occupied_bandwidth_mhz?: number
-    overhead_pct: number
-    spreading_gain_db: number
-    roll_off: number
-    spacing_factor: number
-    allocation_step_mhz: number
-    implementation_loss_db: number
-    system_margin_db: number
+    overhead_pct?: number
+    spreading_gain_db?: number
+    roll_off?: number
+    spacing_factor?: number
+    allocation_step_mhz?: number
+    implementation_loss_db?: number
+    system_margin_db?: number
   }
   availability: { overall_pct: number; uplink_pct?: number }
   rainfall_map: string
@@ -102,9 +111,9 @@ export interface Attenuation {
 }
 
 export interface InterferenceBreakdown {
-  adjacent_channel_db: number
-  adjacent_satellite_db: number
-  co_channel_db: number
+  adjacent_channel_db: number | null
+  adjacent_satellite_db: number | null
+  co_channel_db: number | null
   intermodulation_db: number | null
 }
 
@@ -148,7 +157,7 @@ export interface EndToEnd {
   c_over_no_dbhz: number
   c_over_n_db: number
   interference: InterferenceBreakdown
-  c_over_i_db: number
+  c_over_i_db: number | null
   c_over_n0io_dbhz: number
   c_over_ni_db: number
   eb_over_nio_db: number
@@ -184,8 +193,10 @@ export interface LegGeneral {
 export interface BudgetResponse {
   mode: 'sized' | 'eirp' | 'hpa_power'
   solution: Solution | null
+  assumptions: Assumption[]
   derived: {
     effective_sfd_dbw_m2: number
+    antenna_noise_k: number
     transponder_ibo_db: number
     transponder_obo_db: number
     transponder_backoff_source: BackoffSource

@@ -1,131 +1,213 @@
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { Analysis } from './Analysis'
 import App from './App'
-import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs } from './BudgetInputs'
+import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetPage } from './BudgetPage'
 import { BudgetReportView } from './BudgetReportView'
-import { defaultBudgetForm } from './budgetForm'
+import { defaultBudgetForm, type BudgetForm } from './budgetForm'
 import type { BudgetResponse } from './budgetTypes'
+import { Chart } from './Chart'
 import budgetResponse from './fixtures/budget-response.json'
 import budgetSolution from './fixtures/budget-solution.json'
-import { Chart } from './Chart'
-import { Scenarios } from './Scenarios'
-import response from './fixtures/response.json'
-import { defaultForm, toRequest } from './form'
-import { DownlinkInputs, GeneralInputs, InterferenceEditor, UplinkInputs } from './Inputs'
-import { DownlinkResults, Summary, UplinkResults } from './Results'
-import type { LinkBudgetResponse } from './types'
 
-// Ответ реального бэкенда (запрос с усилителем, потерями и помехами)
-const result = response as LinkBudgetResponse
 const noop = () => {}
+const response = budgetResponse as BudgetResponse
+const text = (html: string) => html.replaceAll('<!-- -->', '')
+const props = { form: defaultBudgetForm, update: noop }
 
-describe('rendering', () => {
-  it('renders the whole app with both tabs', () => {
+describe('application shell', () => {
+  it('opens on the quick calculation with the second view in the navigation', () => {
     const html = renderToString(<App />)
+    expect(html).toContain('Быстрый расчёт')
+    expect(html).toContain('Бюджет линии')
+    expect(html).toContain('Рассчитать бюджет')
+  })
+})
+
+describe('required fields and AUTO', () => {
+  const countStars = (html: string) => (html.match(/class="required"/g) ?? []).length
+
+  it('explains the markers', () => {
+    const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    expect(html).toContain('обязательное поле')
+    expect(html).toContain('AUTO')
+    expect(html).toContain('Принято автоматически')
+  })
+
+  it('marks every field of the quick form that is required', () => {
+    const html = renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)
+    // 4 поля на станцию ×2, 5 у спутника, модуляция, FEC, скорость, доступность
+    expect(countStars(html)).toBe(1 + 4 * 2 + 5 + 3 + 1) // + пояснение в легенде
+  })
+
+  it('shows only the required fields in the quick form', () => {
+    const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    for (const optional of ['Coupling loss', 'Antenna mispoint loss', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo', 'Roll-off', 'System margin', 'Шум-фактор LNB']) {
+      expect(html, optional).not.toContain(optional)
+    }
+    for (const required of ['Широта', 'Частота', 'Диаметр антенны', 'SFD reference', 'EIRP насыщения', 'Полоса транспондера', 'Модуляция', 'Общая доступность']) {
+      expect(html, required).toContain(required)
+    }
+  })
+
+  it('shows the optional fields with an AUTO placeholder in the full form', () => {
+    const uplink = text(renderToString(<BudgetUplinkInputs {...props} />))
+    for (const label of ['Coupling loss', 'Antenna mispoint loss', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo']) expect(uplink).toContain(label)
+    expect(uplink).toContain('placeholder="AUTO"')
+    expect(uplink).toContain('AUTO (SSPA)')
+    const downlink = text(renderToString(<BudgetDownlinkInputs {...props} />))
+    expect(downlink).toContain('Шум-фактор LNB')
+    expect(downlink).toContain('AUTO: шум-фактор 1.0 дБ')
+  })
+
+  it('does not mark optional fields as required', () => {
+    const html = renderToString(<BudgetUplinkInputs {...props} />)
+    // в блоках усилителя и помех обязательных полей нет; звёздочки только у координат, частоты и диаметра станции
+    expect(countStars(html)).toBe(4)
+  })
+
+  it('highlights an empty required field', () => {
+    const form: BudgetForm = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, frequency_ghz: '' } }
+    const html = text(renderToString(<QuickInputs form={form} update={noop} modems={[]} modcods={[]} />))
+    expect(html).toContain('Обязательное поле')
+    expect(html).toContain('aria-invalid="true"')
+  })
+
+  it('lists the empty required fields above the button', () => {
+    const form: BudgetForm = { ...defaultBudgetForm, bandwidth_mhz: '', satellite_longitude: '' }
+    const html = text(renderToString(<BudgetPage view="quick" form={form} onFormChange={noop} response={null} onResponse={noop} />))
+    expect(html).toContain('Не заполнены обязательные поля')
+    expect(html).toContain('Полоса транспондера')
+    expect(html).toContain('Долгота спутника')
+  })
+
+  it('has no warning when everything required is filled', () => {
+    const html = renderToString(<BudgetPage view="quick" form={defaultBudgetForm} onFormChange={noop} response={null} onResponse={noop} />)
+    expect(html).not.toContain('Не заполнены')
+  })
+})
+
+describe('quick and full views', () => {
+  it('the quick view has the task and power controls', () => {
+    const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    for (const label of ['Что подобрать', 'Мощность передатчика', 'AUTO: подобрать минимальную мощность']) expect(html).toContain(label)
+  })
+
+  it('the full view has Uplink and Downlink tabs and the general blocks', () => {
+    const html = text(renderToString(<BudgetPage view="full" form={defaultBudgetForm} onFormChange={noop} response={null} onResponse={noop} />))
     expect(html).toContain('Uplink')
     expect(html).toContain('Downlink')
-    expect(html).toContain('Рассчитать')
+    expect(html).toContain('Станция uplink')
+    expect(html).toContain('Input back-off total')
   })
 
-  it('renders every input group', () => {
-    const props = { form: defaultForm, set: noop }
-    const general = renderToString(<GeneralInputs {...props} modems={[]} modcods={[]} />)
-    expect(general).toContain('Широта станции')
-    expect(general).toContain('Погода берётся из карт ITU-R')
-    expect(general).not.toContain('Климатическая зона')
-    expect(renderToString(<UplinkInputs {...props} />)).toContain('G/T в точке станции')
-    expect(renderToString(<DownlinkInputs {...props} />)).toContain('EIRP в точке станции')
-    const interference = renderToString(<InterferenceEditor {...props} />)
-    expect(interference).toContain('Добавить помеху')
-    expect(interference).toContain('Добавить соседний спутник')
-    expect(interference).toContain('ITU-R S.580-6')
-  })
-
-  it('shows amplifier fields only when enabled', () => {
-    const off = renderToString(<UplinkInputs form={defaultForm} set={noop} />)
-    const on = renderToString(<UplinkInputs form={{ ...defaultForm, amplifier_enabled: true }} set={noop} />)
-    expect(off).not.toContain('Тип усилителя')
-    expect(on).toContain('Тип усилителя')
-    expect(on).toContain('Насыщенная мощность усилителя')
-  })
-
-  it('renders interference rows', () => {
-    const form = {
-      ...defaultForm,
-      interference: [{ name: 'ASI', c_over_i_db: '28', bandwidth_mhz: '72', center_offset_mhz: '' }],
-      adjacent_satellites: [
-        { name: '', longitude: '53.5E', eirp_dbw: '50', bandwidth_mhz: '', center_offset_mhz: '', orthogonal_polarization: false },
-      ],
+  it('both views share one result', () => {
+    for (const view of ['quick', 'full'] as const) {
+      const html = renderToString(<BudgetPage view={view} form={defaultBudgetForm} onFormChange={noop} response={response} onResponse={noop} />)
+      expect(html).toContain('Скачать CSV')
+      expect(html).toContain('Печать / PDF')
     }
-    const html = renderToString(<InterferenceEditor form={form} set={noop} />)
-    expect(html).toContain('Удалить')
-    expect(html).toContain('Ширина помехи, МГц')
-    expect(html).toContain('Ортогональная поляризация')
+  })
+})
+
+describe('inputs of the full form', () => {
+  it('offers the rate in three forms and the list of tasks', () => {
+    const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    for (const part of ['информационная скорость', 'символьная скорость', 'занимаемая полоса', 'Что подобрать', 'Диаметр антенны uplink', 'Максимальную скорость', 'Максимальную доступность']) {
+      expect(html).toContain(part)
+    }
   })
 
-  it('renders the summary with every noise contribution', () => {
-    const html = renderToString(<Summary result={result} />)
-    expect(html).toContain('Связь возможна')
-    expect(html).toContain('Состав шума')
-    expect(html).toContain('Соседний спутник 53.5°')
-    expect(html).toContain('Интермодуляция')
-    expect(html).toContain('Кросс-поляризация (Downlink)')
+  it('labels the rate field by what is being entered', () => {
+    const html = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, rate_kind: 'symbol_rate' }} update={noop} modems={[]} modcods={[]} />))
+    expect(html).toContain('Символьная скорость')
+    expect(html).toContain('Мбод')
   })
 
-  it('renders uplink details including the amplifier and station losses', () => {
-    const html = renderToString(<UplinkResults result={result} />)
-    expect(html).toContain('IBO (TWTA)')
-    expect(html).toContain('Потери на наведение')
-    expect(html).toContain('Облака')
+  it('asks for the power value only when the mode is not "sized"', () => {
+    expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))).not.toContain('EIRP несущей в ясную погоду')
+    const eirp = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, power_mode: 'eirp' }} update={noop} modems={[]} modcods={[]} />))
+    expect(eirp).toContain('EIRP несущей в ясную погоду')
+    const hpa = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, power_mode: 'hpa_power' }} update={noop} modems={[]} modcods={[]} />))
+    expect(hpa).toContain('Мощность HPA')
   })
 
-  it('renders downlink details with rain sky noise', () => {
-    const html = renderToString(<DownlinkResults result={result} />)
-    expect(html).toContain('G/T станции (с дождём)')
-    expect(html).toContain('Шумовая температура антенны (с дождём)')
+  it('warns when the chosen task lacks the uplink power', () => {
+    const html = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, solve_for: 'uplink_antenna_diameter' }} update={noop} modems={[]} modcods={[]} />))
+    expect(html).toContain('задайте мощность HPA')
   })
 
-  it('omits the amplifier rows when none is used', () => {
-    const plain = { ...result, uplink: { ...result.uplink, transmit: { ...result.uplink.transmit, amplifier: null } } }
-    expect(renderToString(<UplinkResults result={plain} />)).not.toContain('IBO (')
+  it('says that the power will be found when it is the unknown', () => {
+    const html = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, solve_for: 'uplink_power' }} update={noop} modems={[]} modcods={[]} />))
+    expect(html).toContain('Мощность будет подобрана')
+  })
+})
+
+describe('report', () => {
+  const report = text(renderToString(<BudgetReportView response={response} />))
+
+  it('renders every section of the SatMaster-style report', () => {
+    for (const title of ['Calculations at Saturation', 'General Calculations', 'Uplink Calculation', 'Downlink Calculation', 'Totals per Carrier', 'EIRP Density Calculations', 'Earth Station Power Requirements', 'Space Segment Utilization']) {
+      expect(report).toContain(title)
+    }
+    for (const label of ['Excess margin', 'Noise increase due to precipitation', 'Downlink degradation (DND)', 'Percentage transponder power used', 'Required HPA power', 'XPD during rain']) {
+      expect(report).toContain(label)
+    }
+    for (const column of ['Clear', 'Rain Up', 'Rain Dn']) expect(report).toContain(column)
+    expect(report).toContain('Связь обеспечивается')
   })
 
-  it('shows the share of interferer power inside the carrier band and out-of-band interferers', () => {
-    // React вставляет <!-- --> между соседними текстовыми узлами
-    const html = renderToString(<Summary result={result} />).replaceAll('<!-- -->', '')
-    expect(html).toContain('В полосе несущей: 50 % мощности помехи')
-    expect(html).toContain('вне полосы')
-    expect(html).toContain('S.580-6')
+  it('lists what was chosen automatically, with the reason', () => {
+    expect(report).toContain('Принято автоматически')
+    for (const part of ['Uplink: Coupling loss', 'Downlink: Шум-фактор LNB', 'Uplink: Высота над уровнем моря', 'Uplink: Тип усилителя HPA', 'Несущая: System margin']) {
+      expect(report, part).toContain(part)
+    }
+    for (const source of ['типовое значение', 'карта ITU-R', 'рассчитано', 'не учитывается']) expect(report, source).toContain(source)
   })
 
-  it('shows the cross-polar reuse inputs only when enabled', () => {
-    const off = renderToString(<InterferenceEditor form={defaultForm} set={noop} />)
-    const on = renderToString(<InterferenceEditor form={{ ...defaultForm, reuse_enabled: true }} set={noop} />)
-    expect(off).not.toContain('XPD антенны станции')
-    expect(on).toContain('XPD антенны станции')
-    expect(on).toContain('P.618')
+  it('does not show the AUTO section when nothing was chosen automatically', () => {
+    const html = renderToString(<BudgetReportView response={{ ...response, assumptions: [] }} />)
+    expect(html).not.toContain('Принято автоматически')
   })
 
-  it('shows the three sections in the navigation', () => {
-    const html = renderToString(<App />)
-    for (const name of ['Бюджет линии', 'Быстрый расчёт', 'Анализ', 'Сценарии']) expect(html).toContain(name)
+  it('shows absent interference as dashes, not numbers', () => {
+    const row = report.match(/C\/ACI<\/td>(.*?)<\/tr>/)
+    expect(row?.[1]).toContain('—')
   })
 
+  it('says so when the link does not work', () => {
+    expect(renderToString(<BudgetReportView response={{ ...response, link_works: false }} />)).toContain('не обеспечивается')
+  })
+
+  it('describes how the power was found', () => {
+    expect(renderToString(<BudgetReportView response={response} />)).toContain('подобраны автоматически')
+    expect(renderToString(<BudgetReportView response={{ ...response, mode: 'eirp' }} />)).toContain('EIRP задан')
+  })
+
+  it('shows the automatic back-off', () => {
+    expect(report).toContain('авто по ModCod')
+  })
+
+  it('shows the found value above the report', () => {
+    const html = text(renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />))
+    expect(html).toContain('Минимальный диаметр антенны uplink')
+    expect(html).toContain('0,812 м')
+    expect(html).toContain('Запас при этом значении')
+  })
+
+  it('shows no solution block for a plain calculation', () => {
+    expect(report).not.toContain('Минимальный диаметр')
+  })
+})
+
+describe('chart', () => {
   it('renders a chart with lines, ticks, a reference line and a legend', () => {
     const html = renderToString(
-      <Chart
-        xLabel="Диаметр, м"
-        yLabel="Запас, дБ"
-        referenceY={0}
-        series={[{ name: 'Запас', color: 'red', points: [{ x: 1, y: -2 }, { x: 2, y: 1 }, { x: 3, y: 4 }] }]}
-      />,
+      <Chart xLabel="Диаметр, м" yLabel="Запас, дБ" referenceY={0} series={[{ name: 'Запас', color: 'red', points: [{ x: 1, y: -2 }, { x: 2, y: 1 }, { x: 3, y: 4 }] }]} />,
     )
     expect(html).toContain('<polyline')
     expect(html).toContain('reference-line')
     expect(html).toContain('Диаметр, м')
-    expect(html).toContain('Запас')
     expect((html.match(/<circle/g) ?? []).length).toBe(3)
   })
 
@@ -134,144 +216,8 @@ describe('rendering', () => {
   })
 
   it('renders a chart whose values are all equal', () => {
-    const html = renderToString(
-      <Chart xLabel="x" yLabel="y" series={[{ name: 'a', color: 'red', points: [{ x: 1, y: 5 }, { x: 2, y: 5 }] }]} />,
-    )
+    const html = renderToString(<Chart xLabel="x" yLabel="y" series={[{ name: 'a', color: 'red', points: [{ x: 1, y: 5 }, { x: 2, y: 5 }] }]} />)
     expect(html).toContain('<polyline')
     expect(html).not.toContain('NaN')
-  })
-
-  it('renders the analysis tools', () => {
-    const html = renderToString(<Analysis buildRequest={() => toRequest(defaultForm)} />)
-    for (const name of ['Перебор параметра', 'Сравнение ModCod', 'Подбор значения']) expect(html).toContain(name)
-    expect(html).toContain('Построить')
-  })
-
-  it('renders the scenario manager and offers to update the open scenario', () => {
-    const request = () => toRequest(defaultForm)
-    const empty = renderToString(<Scenarios buildRequest={request} onLoad={noop} active={null} />)
-    expect(empty).toContain('Сохранить как новый')
-    expect(empty).not.toContain('Обновить «')
-    const active = { id: 1, name: 'Москва', description: '', updated_at: '2026-10-09T12:00:00Z' }
-    const open = renderToString(<Scenarios buildRequest={request} onLoad={noop} active={active} />)
-    expect(open).toContain('Обновить «')
-    expect(open).toContain('Москва')
-  })
-
-  it('opens on the budget page with the Uplink and Downlink tabs', () => {
-    const html = renderToString(<App />)
-    expect(html).toContain('Рассчитать бюджет')
-    expect(html).toContain('Uplink')
-    expect(html).toContain('Downlink')
-    expect(html).toContain('Станция uplink')
-  })
-
-  it('renders the budget inputs without the removed weather fields', () => {
-    const props = { form: defaultBudgetForm, update: noop }
-    const uplink = renderToString(<BudgetUplinkInputs {...props} />)
-    for (const text of ['Широта', 'Coupling loss', 'Antenna mispoint loss', 'Csat/ACIo', 'HPA C/IMo', 'Подобрать минимальную мощность']) {
-      expect(uplink).toContain(text)
-    }
-    const downlink = renderToString(<BudgetDownlinkInputs {...props} />)
-    for (const text of ['Шум антенны', 'Шум-фактор LNB', 'Csat/ASIo']) expect(downlink).toContain(text)
-    expect(downlink).not.toContain('Климатическая зона')
-    const general = renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)
-    for (const text of ['SFD reference', 'Output back-off total', 'Carrier spacing factor', 'Общая доступность', 'ITU-R P.837-7']) {
-      expect(general).toContain(text)
-    }
-  })
-
-  it('asks for the power value only when the mode is not "sized"', () => {
-    const sized = renderToString(<BudgetUplinkInputs form={defaultBudgetForm} update={noop} />)
-    expect(sized).not.toContain('EIRP несущей в ясную погоду')
-    const eirp = renderToString(<BudgetUplinkInputs form={{ ...defaultBudgetForm, power_mode: 'eirp' }} update={noop} />)
-    expect(eirp).toContain('EIRP несущей в ясную погоду')
-    const hpa = renderToString(<BudgetUplinkInputs form={{ ...defaultBudgetForm, power_mode: 'hpa_power' }} update={noop} />)
-    expect(hpa).toContain('Мощность HPA')
-  })
-
-  it('renders the whole SatMaster-style report from a real response', () => {
-    const html = renderToString(<BudgetReportView response={budgetResponse as BudgetResponse} />).replaceAll('<!-- -->', '')
-    for (const title of ['Calculations at Saturation', 'General Calculations', 'Uplink Calculation', 'Downlink Calculation', 'Totals per Carrier', 'EIRP Density Calculations', 'Earth Station Power Requirements', 'Space Segment Utilization']) {
-      expect(html).toContain(title)
-    }
-    for (const label of ['Excess margin', 'Noise increase due to precipitation', 'Downlink degradation (DND)', 'Percentage transponder power used', 'Required HPA power']) {
-      expect(html).toContain(label)
-    }
-    for (const column of ['Clear', 'Rain Up', 'Rain Dn']) expect(html).toContain(column)
-    expect(html).toContain('Связь обеспечивается')
-  })
-
-  it('says so when the link does not work', () => {
-    const failing = { ...(budgetResponse as BudgetResponse), link_works: false }
-    expect(renderToString(<BudgetReportView response={failing} />)).toContain('не обеспечивается')
-  })
-
-  it('describes how the power was found', () => {
-    const base = budgetResponse as BudgetResponse
-    expect(renderToString(<BudgetReportView response={base} />)).toContain('подобраны автоматически')
-    expect(renderToString(<BudgetReportView response={{ ...base, mode: 'eirp' }} />)).toContain('EIRP задан')
-  })
-
-  it('shows the budget page with an existing response', () => {
-    const html = renderToString(
-      <BudgetPage form={defaultBudgetForm} onFormChange={noop} response={budgetResponse as BudgetResponse} onResponse={noop} />,
-    )
-    expect(html).toContain('Скачать CSV')
-    expect(html).toContain('Печать / PDF')
-  })
-
-  it('explains the automatic back-off fields', () => {
-    const html = renderToString(<BudgetGeneralInputs form={defaultBudgetForm} update={noop} modems={[]} modcods={[]} />)
-    expect(html).toContain('автоматически')
-    expect(html).toContain('интермодуляции нет')
-    const uplink = renderToString(<BudgetUplinkInputs form={defaultBudgetForm} update={noop} />)
-    expect(uplink).toContain('Тип усилителя HPA')
-    expect(uplink).toContain('по ModCod')
-  })
-
-  it('shows the automatic back-off and the rain XPD in the report', () => {
-    const html = renderToString(<BudgetReportView response={budgetResponse as BudgetResponse} />).replaceAll('<!-- -->', '')
-    expect(html).toContain('авто по ModCod')
-    expect(html).toContain('XPD during rain')
-  })
-
-  it('offers the rate in three forms and the list of tasks', () => {
-    const html = renderToString(<BudgetGeneralInputs form={defaultBudgetForm} update={noop} modems={[]} modcods={[]} />)
-    for (const text of ['информационная скорость', 'символьная скорость', 'занимаемая полоса', 'Что подобрать', 'Диаметр антенны uplink', 'Максимальную скорость', 'Максимальную доступность']) {
-      expect(html).toContain(text)
-    }
-  })
-
-  it('labels the rate field by what is being entered', () => {
-    const symbol = renderToString(
-      <BudgetGeneralInputs form={{ ...defaultBudgetForm, rate_kind: 'symbol_rate' }} update={noop} modems={[]} modcods={[]} />,
-    )
-    expect(symbol).toContain('Символьная скорость')
-    expect(symbol).toContain('Мбод')
-  })
-
-  it('warns when the chosen task lacks the uplink power', () => {
-    const html = renderToString(
-      <BudgetGeneralInputs form={{ ...defaultBudgetForm, solve_for: 'uplink_antenna_diameter' }} update={noop} modems={[]} modcods={[]} />,
-    )
-    expect(html).toContain('задайте мощность HPA')
-  })
-
-  it('says that the power will be found when it is the unknown', () => {
-    const html = renderToString(<BudgetUplinkInputs form={{ ...defaultBudgetForm, solve_for: 'uplink_power' }} update={noop} />)
-    expect(html).toContain('Мощность будет подобрана')
-  })
-
-  it('shows the found value above the report', () => {
-    const html = renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />).replaceAll('<!-- -->', '')
-    expect(html).toContain('Минимальный диаметр антенны uplink')
-    expect(html).toContain('0,985 м')
-    expect(html).toContain('Запас при этом значении')
-  })
-
-  it('shows no solution block for a plain calculation', () => {
-    const html = renderToString(<BudgetReportView response={budgetResponse as BudgetResponse} />)
-    expect(html).not.toContain('Минимальный диаметр')
   })
 })

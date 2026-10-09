@@ -1,4 +1,4 @@
-import type { BackoffSource, BudgetCase, BudgetResponse, Solution, UplinkCase } from './budgetTypes'
+import type { Assumption, BackoffSource, BudgetCase, BudgetResponse, Solution, UplinkCase } from './budgetTypes'
 import { toCsv } from './exportCsv'
 
 export type Cell = number | string | null
@@ -306,4 +306,46 @@ export function describeSolution(solution: Solution, response: BudgetResponse): 
     ok: false,
     detail: `Не достижимо. ${reason} Запас в лучшем случае ${margin} дБ: увеличьте мощность, антенны или ослабьте требования.`,
   }
+}
+
+
+/** Русские названия автоматически выбранных данных (по ключу вида «uplink.coupling_loss_db»). */
+const ASSUMPTION_LABELS: Record<string, string> = {
+  altitude_m: 'Высота над уровнем моря',
+  polarization_tilt_deg: 'Поляризация (наклон по ITU-R P.838)',
+  antenna_efficiency: 'КПД антенны',
+  coupling_loss_db: 'Coupling loss',
+  mispoint_loss_db: 'Antenna mispoint loss',
+  hpa_type: 'Тип усилителя HPA',
+  hpa_c_over_imo_dbhz: 'HPA C/IMo (интермодуляция усилителя)',
+  interference: 'Помехи (Csat/ACIo, Csat/ASIo, Csat/CCIo)',
+  'interference.adjacent_channel': 'Помеха от соседнего канала (Csat/ACIo)',
+  'interference.adjacent_satellite': 'Помеха от соседнего спутника (Csat/ASIo)',
+  'interference.co_channel': 'Помеха от совмещённого канала (Csat/CCIo)',
+  antenna_noise_temperature_k: 'Шумовая температура антенны (ясное небо)',
+  lnb_noise_figure_db: 'Шум-фактор LNB',
+  type: 'Усилитель транспондера',
+  c_over_im_db: 'C/IM транспондера (интермодуляция)',
+  roll_off: 'Roll-off',
+  spacing_factor: 'Carrier spacing factor',
+  allocation_step_mhz: 'Шаг выделения полосы',
+  implementation_loss_db: 'Implementation loss',
+  system_margin_db: 'System margin',
+}
+
+const LEG_LABELS: Record<string, string> = { uplink: 'Uplink', downlink: 'Downlink', transponder: 'Транспондер', carrier: 'Несущая' }
+
+export const SOURCE_TEXT: Record<Assumption['source'], string> = {
+  typical: 'типовое значение',
+  itu_map: 'карта ITU-R',
+  computed: 'рассчитано',
+  not_accounted: 'не учитывается',
+}
+
+/** Строка раздела «Принято автоматически»: название, что принято и почему. */
+export function describeAssumption(a: Assumption): { label: string; value: string; source: string } {
+  const [leg, ...rest] = a.key.split('.')
+  const name = ASSUMPTION_LABELS[rest.join('.')] ?? rest.join('.')
+  const value = a.source === 'not_accounted' || a.value === null ? '—' : typeof a.value === 'number' ? `${number(a.value, 2)}${a.unit ? ` ${a.unit}` : ''}` : a.value
+  return { label: `${LEG_LABELS[leg] ?? leg}: ${name}`, value, source: SOURCE_TEXT[a.source] }
 }

@@ -31,7 +31,8 @@ describe('toBudgetRequest', () => {
   })
 
   it('sends the LNB as a noise figure or as a temperature, never both', () => {
-    const nf = toBudgetRequest(defaultBudgetForm).downlink
+    expect(toBudgetRequest(defaultBudgetForm).downlink.lnb_noise_figure_db).toBeUndefined()
+    const nf = toBudgetRequest({ ...defaultBudgetForm, lnb_value: '1,2' }).downlink
     expect(nf.lnb_noise_figure_db).toBe(1.2)
     expect(nf.lnb_temperature_k).toBeUndefined()
     const temp = toBudgetRequest({ ...defaultBudgetForm, lnb_kind: 'temperature', lnb_value: '75' }).downlink
@@ -79,7 +80,7 @@ describe('toBudgetRequest', () => {
     expect(() => toBudgetRequest({ ...defaultBudgetForm, sfd_reference_dbw_m2: 'abc' })).toThrow(/SFD reference/)
     expect(() => toBudgetRequest({ ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, latitude: '5E' } })).toThrow(/Широта \(Uplink\)/)
     expect(() => toBudgetRequest({ ...defaultBudgetForm, power_mode: 'eirp', power_value: '' })).toThrow(/EIRP несущей/)
-    expect(() => toBudgetRequest({ ...defaultBudgetForm, downlink_density: { ...defaultBudgetForm.downlink_density, co_channel_dbhz: '' } })).toThrow(/Csat\/CCIo \(Downlink\)/)
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, downlink_density: { ...defaultBudgetForm.downlink_density, co_channel_dbhz: 'abc' } })).toThrow(/Csat\/CCIo \(Downlink\)/)
   })
 
   it('does not share the density objects between uplink and downlink', () => {
@@ -92,7 +93,7 @@ describe('toBudgetRequest', () => {
     expect(r.satellite.transponder.obo_total_db).toBeUndefined()
     expect(r.satellite.transponder.c_over_im_db).toBeUndefined()
     expect(r.uplink.hpa_output_backoff_db).toBeUndefined()
-    expect(r.uplink.hpa_type).toBe('TWTA')
+    expect(r.uplink.hpa_type).toBeUndefined()
   })
 
   it('sends the back-off values that are given', () => {

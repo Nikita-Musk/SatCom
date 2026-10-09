@@ -1,4 +1,4 @@
-import { CoordinateField, NumberField, SelectField } from './Field'
+import { ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
   RAINFALL_MAPS,
@@ -8,14 +8,14 @@ import {
   type DensityForm,
   type PowerMode,
   type RateKind,
-  type SolveChoice,
   type SiteForm,
+  type SolveChoice,
 } from './budgetForm'
 import type { ModCodInfo, ModemInfo } from './types'
 
 type Update = (change: Partial<BudgetForm>) => void
 
-interface BaseProps {
+export interface BaseProps {
   form: BudgetForm
   update: Update
 }
@@ -27,6 +27,12 @@ type FlatStringKey = {
 function flat({ form, update }: BaseProps, key: FlatStringKey) {
   return { value: form[key], onChange: (value: string) => update({ [key]: value } as Partial<BudgetForm>) }
 }
+
+export const POLARIZATIONS: [string, string][] = [
+  ['45', 'Круговая'],
+  ['0', 'Линейная горизонтальная (наклон 0° по ITU-R)'],
+  ['90', 'Линейная вертикальная (наклон 90° по ITU-R)'],
+]
 
 const RATE_LABELS: Record<RateKind, string> = {
   information_rate: 'Информационная скорость',
@@ -40,35 +46,49 @@ const RATE_UNITS: Record<RateKind, string> = {
   occupied_bandwidth: 'МГц',
 }
 
-const POLARIZATIONS: [string, string][] = [
-  ['45', 'Круговая'],
-  ['0', 'Линейная горизонтальная (наклон 0° по ITU-R)'],
-  ['90', 'Линейная вертикальная (наклон 90° по ITU-R)'],
+const POWER_MODES: [PowerMode, string][] = [
+  ['sized', 'AUTO: подобрать минимальную мощность'],
+  ['eirp', 'Задать EIRP несущей'],
+  ['hpa_power', 'Задать мощность HPA (BUC)'],
 ]
 
-function SiteFields({ site, onChange }: { site: SiteForm; onChange: (site: SiteForm) => void }) {
+/** Пояснение: что значат «*» и «AUTO». */
+export function RequiredLegend() {
+  return (
+    <p className="legend-note">
+      <span className="required">*</span> — обязательное поле. Остальные можно не заполнять: они помечены <strong>AUTO</strong>, программа выберет значение сама
+      (типовое, по карте ITU-R или расчётом) и покажет выбор в отчёте в разделе «Принято автоматически».
+    </p>
+  )
+}
+
+/** Станция: обязательные поля всегда, необязательные — только в полном виде. */
+function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site: SiteForm) => void; full: boolean }) {
   const text = (key: keyof SiteForm) => ({ value: site[key], onChange: (value: string) => onChange({ ...site, [key]: value }) })
   return (
     <>
-      <CoordinateField label="Широта" axis="lat" {...text('latitude')} />
-      <CoordinateField label="Долгота" axis="lon" {...text('longitude')} />
-      <NumberField label="Высота над уровнем моря" unit="м" {...text('altitude_m')} />
-      <NumberField label="Частота" unit="ГГц" {...text('frequency_ghz')} />
-      <label className="field">
-        <span className="field-label">Поляризация</span>
-        <select value={site.polarization_tilt_deg} onChange={(e) => onChange({ ...site, polarization_tilt_deg: e.target.value })}>
-          {POLARIZATIONS.map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </select>
-        <span className="hint">Для расчёта дождя. У SatMaster подписи H/V для дождя обратные — сверяйте по наклону.</span>
-      </label>
-      <NumberField label="Диаметр антенны" unit="м" {...text('antenna_diameter_m')} />
-      <NumberField label="КПД антенны" unit="0–1" {...text('antenna_efficiency')} />
-      <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="Пусто — считается по диаметру и КПД" {...text('antenna_gain_dbi')} />
-      <NumberField label="Coupling loss (волновод)" unit="дБ" {...text('coupling_loss_db')} />
-      <NumberField label="Antenna mispoint loss" unit="дБ" {...text('mispoint_loss_db')} />
-      <NumberField label="Прочие потери" unit="дБ" hint="Выигрыш от разнесения — отрицательный" {...text('other_losses_db')} />
+      <CoordinateField label="Широта" axis="lat" required {...text('latitude')} />
+      <CoordinateField label="Долгота" axis="lon" required {...text('longitude')} />
+      <NumberField label="Частота" unit="ГГц" required {...text('frequency_ghz')} />
+      <NumberField label="Диаметр антенны" unit="м" required {...text('antenna_diameter_m')} />
+      {full && (
+        <>
+          <NumberField label="Высота над уровнем моря" unit="м" hint="AUTO: карта ITU-R P.1511" {...text('altitude_m')} />
+          <ChoiceField
+            label="Поляризация"
+            value={site.polarization_tilt_deg}
+            choices={POLARIZATIONS}
+            autoLabel="AUTO (круговая)"
+            hint="Для расчёта дождя. У SatMaster подписи H/V для дождя обратные — сверяйте по наклону."
+            onChange={(polarization_tilt_deg) => onChange({ ...site, polarization_tilt_deg })}
+          />
+          <NumberField label="КПД антенны" unit="0–1" hint="AUTO: 0.65" {...text('antenna_efficiency')} />
+          <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="AUTO: по диаметру и КПД" {...text('antenna_gain_dbi')} />
+          <NumberField label="Coupling loss (волновод)" unit="дБ" hint="AUTO: 0.3" {...text('coupling_loss_db')} />
+          <NumberField label="Antenna mispoint loss" unit="дБ" hint="AUTO: 0.5 (ошибка наведения 20 % ширины луча)" {...text('mispoint_loss_db')} />
+          <NumberField label="Прочие потери" unit="дБ" hint="AUTO: 0. Выигрыш от разнесения — отрицательный" {...text('other_losses_db')} />
+        </>
+      )}
     </>
   )
 }
@@ -78,6 +98,7 @@ function DensityFields({ title, value, onChange }: { title: string; value: Densi
   return (
     <fieldset className="card">
       <legend>{title}</legend>
+      <p className="hint">Пусто — AUTO: помеха этого вида не учитывается.</p>
       <NumberField label="Csat/ACIo (соседний канал)" unit="дБ·Гц" {...text('adjacent_channel_dbhz')} />
       <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" {...text('adjacent_satellite_dbhz')} />
       <NumberField label="Csat/CCIo (совмещённый канал)" unit="дБ·Гц" {...text('co_channel_dbhz')} />
@@ -85,11 +106,160 @@ function DensityFields({ title, value, onChange }: { title: string; value: Densi
   )
 }
 
-const POWER_MODES: [PowerMode, string][] = [
-  ['sized', 'Подобрать минимальную мощность (MIN)'],
-  ['eirp', 'Задать EIRP несущей'],
-  ['hpa_power', 'Задать мощность HPA'],
-]
+/** Задача и мощность: общий блок быстрого и полного вида. */
+function TaskFields(props: BaseProps) {
+  const { form, update } = props
+  const problem = solveProblem(form)
+  return (
+    <fieldset className="card">
+      <legend>Задача и мощность</legend>
+      <ChoiceField
+        label="Что подобрать"
+        value={form.solve_for}
+        choices={SOLVE_CHOICES}
+        onChange={(solve_for) => update({ solve_for: solve_for as SolveChoice })}
+        hint="Остальные данные считаются заданными. Подбор находит предельное значение, при котором запас в обоих дождевых случаях равен нулю на выбранной доступности."
+      />
+      {problem && <p className="hint hint-error">{problem}</p>}
+      {form.solve_for === 'uplink_power' ? (
+        <p className="hint">Мощность будет подобрана (минимальная).</p>
+      ) : (
+        <ChoiceField
+          label="Мощность передатчика"
+          value={form.power_mode}
+          choices={POWER_MODES}
+          onChange={(power_mode) => update({ power_mode: power_mode as PowerMode })}
+        />
+      )}
+      {form.solve_for !== 'uplink_power' && form.power_mode !== 'sized' && (
+        <NumberField
+          label={form.power_mode === 'eirp' ? 'EIRP несущей в ясную погоду' : 'Мощность HPA'}
+          unit={form.power_mode === 'eirp' ? 'дБВт' : 'Вт'}
+          required
+          {...flat(props, 'power_value')}
+        />
+      )}
+    </fieldset>
+  )
+}
+
+function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCodInfo[]; full: boolean }) {
+  const { form, update, modems, modcods, full } = props
+  const modulations = [...new Set(modcods.map((m) => m.modulation))]
+  const fecRates = modcods.filter((m) => m.modulation === form.modulation).map((m) => m.fec_rate)
+  const setModulation = (modulation: string) => {
+    const available = modcods.filter((m) => m.modulation === modulation).map((m) => m.fec_rate)
+    update({ modulation, fec_rate: available.includes(form.fec_rate) ? form.fec_rate : (available[0] ?? form.fec_rate) })
+  }
+  return (
+    <fieldset className="card">
+      <legend>Несущая</legend>
+      <label className="field">
+        <span className="field-label">Модем</span>
+        <select value={form.modem_id} onChange={(e) => update({ modem_id: e.target.value })}>
+          <option value="">AUTO: стандарт DVB-S2 (идеальные пороги)</option>
+          {modems.map((m) => (
+            <option key={m.id} value={m.id}>{m.name}</option>
+          ))}
+        </select>
+      </label>
+      <SelectField label="Модуляция" required value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
+      <SelectField label="Код FEC" required value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={(fec_rate) => update({ fec_rate })} />
+      <ChoiceField
+        label="Скорость задана как"
+        value={form.rate_kind}
+        choices={[
+          ['information_rate', 'информационная скорость, Мбит/с'],
+          ['symbol_rate', 'символьная скорость, Мбод'],
+          ['occupied_bandwidth', 'занимаемая полоса, МГц'],
+        ]}
+        onChange={(rate_kind) => update({ rate_kind: rate_kind as RateKind })}
+      />
+      <NumberField
+        label={RATE_LABELS[form.rate_kind]}
+        unit={RATE_UNITS[form.rate_kind]}
+        required={form.solve_for !== 'information_rate'}
+        hint={form.solve_for === 'information_rate' ? 'Можно оставить пустым: скорость будет найдена' : 'Остальные скорости и полосы показаны в отчёте'}
+        {...flat(props, 'rate_value')}
+      />
+      {full && (
+        <>
+          <NumberField label="Overhead" unit="%" hint="AUTO: 0" {...flat(props, 'overhead_pct')} />
+          <NumberField label="Spreading gain" unit="дБ" hint="AUTO: 0" {...flat(props, 'spreading_gain_db')} />
+          <NumberField label="Roll-off" unit="0–1" hint="AUTO: 0.20" {...flat(props, 'roll_off')} />
+          <NumberField label="Carrier spacing factor" hint="AUTO: 1.3" {...flat(props, 'spacing_factor')} />
+          <NumberField label="Шаг выделения полосы" unit="МГц" hint="AUTO: 0.01" {...flat(props, 'allocation_step_mhz')} />
+          <NumberField label="Implementation loss" unit="дБ" hint="AUTO: 0 (идеальный демодулятор)" {...flat(props, 'implementation_loss_db')} />
+          <NumberField label="System margin" unit="дБ" hint="AUTO: 0 (без запаса)" {...flat(props, 'system_margin_db')} />
+        </>
+      )}
+    </fieldset>
+  )
+}
+
+function AvailabilityFields(props: BaseProps & { full: boolean }) {
+  const { form, update, full } = props
+  return (
+    <fieldset className="card">
+      <legend>Доступность</legend>
+      <NumberField label="Общая доступность (средний год)" unit="%" required hint="95 – 99.99. Погода берётся из карт ITU-R по координатам станций" {...flat(props, 'overall_availability_pct')} />
+      {full && (
+        <>
+          <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально между участками" {...flat(props, 'uplink_availability_pct')} />
+          <SelectField label="Карта интенсивности дождя" value={form.rainfall_map} options={RAINFALL_MAPS} onChange={(rainfall_map) => update({ rainfall_map })} />
+        </>
+      )}
+    </fieldset>
+  )
+}
+
+function SatelliteFields(props: BaseProps & { full: boolean }) {
+  const { form, update, full } = props
+  return (
+    <fieldset className="card">
+      <legend>Спутник и транспондер</legend>
+      <CoordinateField label="Долгота спутника" axis="lon" required {...flat(props, 'satellite_longitude')} />
+      <NumberField label="SFD reference" unit="дБВт/м²" required {...flat(props, 'sfd_reference_dbw_m2')} />
+      <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" required hint="Из карты покрытия или вручную" {...flat(props, 'g_over_t_uplink_db_k')} />
+      <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" required hint="Из карты покрытия или вручную" {...flat(props, 'eirp_saturation_dbw')} />
+      <NumberField label="Полоса транспондера" unit="МГц" required {...flat(props, 'bandwidth_mhz')} />
+      {full && (
+        <>
+          <SelectField label="Усилитель транспондера" value={form.transponder_type} options={AMPLIFIER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
+          <NumberField label="G/T reference" unit="дБ/К" hint="AUTO: 0" {...flat(props, 'g_over_t_reference_db_k')} />
+          <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
+          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: из OBO по характеристике усилителя, а если и OBO пусто — по ModCod" {...flat(props, 'ibo_total_db')} />
+          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по IBO или по ModCod" {...flat(props, 'obo_total_db')} />
+          <NumberField label="C/IM транспондера" unit="дБ" hint="AUTO: интермодуляции нет (одна несущая). Для многонесущего режима задайте по данным спутника" {...flat(props, 'c_over_im_db')} />
+        </>
+      )}
+    </fieldset>
+  )
+}
+
+/** Быстрый расчёт: только обязательные поля, остальное — AUTO. Тот же движок, что и у полного бюджета. */
+export function QuickInputs(props: BaseProps & { modems: ModemInfo[]; modcods: ModCodInfo[] }) {
+  const { form, update } = props
+  return (
+    <div>
+      <RequiredLegend />
+      <div className="grid">
+        <fieldset className="card">
+          <legend>Uplink</legend>
+          <SiteFields site={form.uplink} onChange={(uplink) => update({ uplink })} full={false} />
+        </fieldset>
+        <fieldset className="card">
+          <legend>Downlink</legend>
+          <SiteFields site={form.downlink} onChange={(downlink) => update({ downlink })} full={false} />
+        </fieldset>
+        <SatelliteFields {...props} full={false} />
+        <CarrierFields {...props} full={false} />
+        <AvailabilityFields {...props} full={false} />
+        <TaskFields {...props} />
+      </div>
+    </div>
+  )
+}
 
 export function BudgetUplinkInputs(props: BaseProps) {
   const { form, update } = props
@@ -97,36 +267,22 @@ export function BudgetUplinkInputs(props: BaseProps) {
     <div className="grid">
       <fieldset className="card">
         <legend>Станция uplink</legend>
-        <SiteFields site={form.uplink} onChange={(uplink) => update({ uplink })} />
+        <SiteFields site={form.uplink} onChange={(uplink) => update({ uplink })} full />
       </fieldset>
       <fieldset className="card">
-        <legend>Усилитель и мощность</legend>
-        {form.solve_for === 'uplink_power' && <p className="hint">Мощность будет подобрана (минимальная).</p>}
-        <label className="field">
-          <span className="field-label">Мощность передатчика</span>
-          <select value={form.power_mode} onChange={(e) => update({ power_mode: e.target.value as PowerMode })}>
-            {POWER_MODES.map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-        </label>
-        {form.power_mode !== 'sized' && (
-          <NumberField
-            label={form.power_mode === 'eirp' ? 'EIRP несущей в ясную погоду' : 'Мощность HPA'}
-            unit={form.power_mode === 'eirp' ? 'дБВт' : 'Вт'}
-            {...flat(props, 'power_value')}
-          />
-        )}
-        <SelectField label="Тип усилителя HPA" value={form.hpa_type} options={AMPLIFIER_TYPES} onChange={(hpa_type) => update({ hpa_type })} />
-        <NumberField
-          label="HPA output back-off"
-          unit="дБ"
-          hint="Пусто — автоматически по ModCod и типу усилителя (APSK требует большего отступа, чем QPSK)"
-          {...flat(props, 'hpa_output_backoff_db')}
+        <legend>Усилитель (BUC / HPA)</legend>
+        <ChoiceField
+          label="Тип усилителя"
+          value={form.hpa_type}
+          choices={AMPLIFIER_TYPES.map((t) => [t, t] as [string, string])}
+          autoLabel="AUTO (SSPA)"
+          hint="Определяет, как output back-off связан с input back-off"
+          onChange={(hpa_type) => update({ hpa_type })}
         />
-        <NumberField label="Доступная регулировка мощности (power control)" unit="дБ" {...flat(props, 'power_control_db')} />
-        <NumberField label="Несущих на HPA" {...flat(props, 'carriers_per_hpa')} />
-        <NumberField label="HPA C/IMo" unit="дБ·Гц" {...flat(props, 'hpa_c_over_imo_dbhz')} />
+        <NumberField label="HPA output back-off" unit="дБ" hint="AUTO: по ModCod и типу усилителя (APSK требует большего отступа, чем QPSK)" {...flat(props, 'hpa_output_backoff_db')} />
+        <NumberField label="Доступная регулировка мощности (power control)" unit="дБ" hint="AUTO: 0" {...flat(props, 'power_control_db')} />
+        <NumberField label="Несущих на HPA" hint="AUTO: 1" {...flat(props, 'carriers_per_hpa')} />
+        <NumberField label="HPA C/IMo" unit="дБ·Гц" hint="AUTO: интермодуляция усилителя не учитывается" {...flat(props, 'hpa_c_over_imo_dbhz')} />
       </fieldset>
       <DensityFields title="Помехи (uplink)" value={form.uplink_density} onChange={(uplink_density) => update({ uplink_density })} />
     </div>
@@ -139,129 +295,37 @@ export function BudgetDownlinkInputs(props: BaseProps) {
     <div className="grid">
       <fieldset className="card">
         <legend>Станция downlink</legend>
-        <SiteFields site={form.downlink} onChange={(downlink) => update({ downlink })} />
+        <SiteFields site={form.downlink} onChange={(downlink) => update({ downlink })} full />
       </fieldset>
       <fieldset className="card">
         <legend>Шум приёмника</legend>
-        <NumberField label="Шум антенны (ясное небо)" unit="К" {...flat(props, 'antenna_noise_temperature_k')} />
-        <label className="field">
-          <span className="field-label">LNB задан как</span>
-          <select value={form.lnb_kind} onChange={(e) => update({ lnb_kind: e.target.value as BudgetForm['lnb_kind'] })}>
-            <option value="noise_figure">шум-фактор, дБ</option>
-            <option value="temperature">шумовая температура, К</option>
-          </select>
-        </label>
-        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} {...flat(props, 'lnb_value')} />
-        <NumberField label="Опорная температура T0" unit="К" hint="Стандартно 290" {...flat(props, 'reference_temperature_k')} />
-        <NumberField label="Средняя радиационная температура дождя" unit="К" hint="Пусто — приземная температура по ITU-R P.1510" {...flat(props, 'mean_radiating_temperature_k')} />
+        <NumberField label="Шум антенны (ясное небо)" unit="К" hint="AUTO: рассчитывается по газам ITU-R для места станции + 30 К перелива" {...flat(props, 'antenna_noise_temperature_k')} />
+        <ChoiceField
+          label="LNB задан как"
+          value={form.lnb_kind}
+          choices={[['noise_figure', 'шум-фактор, дБ'], ['temperature', 'шумовая температура, К']]}
+          onChange={(lnb_kind) => update({ lnb_kind: lnb_kind as BudgetForm['lnb_kind'] })}
+        />
+        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} hint="AUTO: шум-фактор 1.0 дБ" {...flat(props, 'lnb_value')} />
+        <NumberField label="Опорная температура T0" unit="К" hint="AUTO: 290" {...flat(props, 'reference_temperature_k')} />
+        <NumberField label="Средняя радиационная температура дождя" unit="К" hint="AUTO: приземная температура по ITU-R P.1510" {...flat(props, 'mean_radiating_temperature_k')} />
       </fieldset>
       <DensityFields title="Помехи (downlink)" value={form.downlink_density} onChange={(downlink_density) => update({ downlink_density })} />
     </div>
   )
 }
 
-interface GeneralProps extends BaseProps {
-  modems: ModemInfo[]
-  modcods: ModCodInfo[]
-}
-
-/** Спутник и транспондер, несущая, доступность и погода. */
-export function BudgetGeneralInputs(props: GeneralProps) {
-  const { form, update, modems, modcods } = props
-  const modulations = [...new Set(modcods.map((m) => m.modulation))]
-  const fecRates = modcods.filter((m) => m.modulation === form.modulation).map((m) => m.fec_rate)
-  const setModulation = (modulation: string) => {
-    const available = modcods.filter((m) => m.modulation === modulation).map((m) => m.fec_rate)
-    update({ modulation, fec_rate: available.includes(form.fec_rate) ? form.fec_rate : (available[0] ?? form.fec_rate) })
-  }
-  const problem = solveProblem(form)
+/** Полный вид: общие данные (спутник, несущая, доступность, задача), затем вкладки Uplink / Downlink. */
+export function BudgetGeneralInputs(props: BaseProps & { modems: ModemInfo[]; modcods: ModCodInfo[] }) {
   return (
-    <div className="grid">
-      <fieldset className="card">
-        <legend>Задача</legend>
-        <label className="field">
-          <span className="field-label">Что подобрать</span>
-          <select value={form.solve_for} onChange={(e) => update({ solve_for: e.target.value as SolveChoice })}>
-            {SOLVE_CHOICES.map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-          <span className="hint">
-            Остальные данные считаются заданными. Подбор находит предельное значение, при котором запас в обоих дождевых
-            случаях равен нулю на выбранной доступности.
-          </span>
-        </label>
-        {problem && <p className="hint hint-error">{problem}</p>}
-      </fieldset>
-
-      <fieldset className="card">
-        <legend>Спутник и транспондер</legend>
-        <CoordinateField label="Долгота спутника" axis="lon" {...flat(props, 'satellite_longitude')} />
-        <SelectField label="Усилитель транспондера" value={form.transponder_type} options={AMPLIFIER_TYPES} onChange={(transponder_type) => update({ transponder_type })} />
-        <NumberField label="SFD reference" unit="дБВт/м²" {...flat(props, 'sfd_reference_dbw_m2')} />
-        <NumberField label="G/T reference" unit="дБ/К" {...flat(props, 'g_over_t_reference_db_k')} />
-        <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" hint="Из карты покрытия или вручную" {...flat(props, 'g_over_t_uplink_db_k')} />
-        <NumberField label="Attenuator pad (gain step)" unit="дБ" {...flat(props, 'attenuator_pad_db')} />
-        <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" hint="Из карты покрытия или вручную" {...flat(props, 'eirp_saturation_dbw')} />
-        <NumberField label="Полоса транспондера" unit="МГц" {...flat(props, 'bandwidth_mhz')} />
-        <NumberField
-          label="Input back-off total"
-          unit="дБ"
-          hint="Пусто — автоматически: из OBO по характеристике усилителя, а если и OBO пусто — по ModCod"
-          {...flat(props, 'ibo_total_db')}
-        />
-        <NumberField label="Output back-off total" unit="дБ" hint="Пусто — автоматически (по IBO или по ModCod)" {...flat(props, 'obo_total_db')} />
-        <NumberField
-          label="C/IM транспондера"
-          unit="дБ"
-          hint="Пусто — интермодуляции нет (одна несущая). Для многонесущего режима задайте по данным спутника"
-          {...flat(props, 'c_over_im_db')}
-        />
-      </fieldset>
-
-      <fieldset className="card">
-        <legend>Несущая</legend>
-        <label className="field">
-          <span className="field-label">Модем</span>
-          <select value={form.modem_id} onChange={(e) => update({ modem_id: e.target.value })}>
-            <option value="">Стандарт DVB-S2 (идеальные пороги)</option>
-            {modems.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </select>
-        </label>
-        <SelectField label="Модуляция" value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
-        <SelectField label="Код FEC" value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={(fec_rate) => update({ fec_rate })} />
-        <label className="field">
-          <span className="field-label">Скорость задана как</span>
-          <select value={form.rate_kind} onChange={(e) => update({ rate_kind: e.target.value as RateKind })}>
-            <option value="information_rate">информационная скорость, Мбит/с</option>
-            <option value="symbol_rate">символьная скорость, Мбод</option>
-            <option value="occupied_bandwidth">занимаемая полоса, МГц</option>
-          </select>
-        </label>
-        <NumberField
-          label={RATE_LABELS[form.rate_kind]}
-          unit={RATE_UNITS[form.rate_kind]}
-          hint={form.solve_for === 'information_rate' ? 'Можно оставить пустым: скорость будет найдена' : 'Остальные скорости и полосы показаны в отчёте'}
-          {...flat(props, 'rate_value')}
-        />
-        <NumberField label="Overhead" unit="%" {...flat(props, 'overhead_pct')} />
-        <NumberField label="Spreading gain" unit="дБ" {...flat(props, 'spreading_gain_db')} />
-        <NumberField label="Roll-off" unit="0–1" {...flat(props, 'roll_off')} />
-        <NumberField label="Carrier spacing factor" {...flat(props, 'spacing_factor')} />
-        <NumberField label="Шаг выделения полосы" unit="МГц" {...flat(props, 'allocation_step_mhz')} />
-        <NumberField label="Implementation loss" unit="дБ" {...flat(props, 'implementation_loss_db')} />
-        <NumberField label="System margin" unit="дБ" {...flat(props, 'system_margin_db')} />
-      </fieldset>
-
-      <fieldset className="card">
-        <legend>Доступность и погода</legend>
-        <NumberField label="Общая доступность (средний год)" unit="%" hint="95 – 99.99" {...flat(props, 'overall_availability_pct')} />
-        <NumberField label="Доступность uplink" unit="%" hint="Пусто — делится автоматически (AUTO)" {...flat(props, 'uplink_availability_pct')} />
-        <SelectField label="Карта интенсивности дождя" value={form.rainfall_map} options={RAINFALL_MAPS} onChange={(rainfall_map) => update({ rainfall_map })} />
-        <p className="hint">Остальная погода (газы, облака, сцинтилляции) берётся из карт ITU-R по координатам станций.</p>
-      </fieldset>
+    <div>
+      <RequiredLegend />
+      <div className="grid">
+        <TaskFields {...props} />
+        <SatelliteFields {...props} full />
+        <CarrierFields {...props} full />
+        <AvailabilityFields {...props} full />
+      </div>
     </div>
   )
 }
