@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -47,3 +47,42 @@ class ScenarioRow(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SatelliteRow(Base):
+    """A geostationary satellite (a neighbour to take interference from, or the one in use)."""
+
+    __tablename__ = "satellites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    norad_id: Mapped[int] = mapped_column(Integer, unique=True)
+    name: Mapped[str] = mapped_column(String(100), index=True)
+    longitude_deg: Mapped[float] = mapped_column(Float)
+    inclination_deg: Mapped[float] = mapped_column(Float)
+    drift_deg_per_day: Mapped[float] = mapped_column(Float)
+    epoch: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(200), default="")
+
+
+class CountryRow(Base):
+    __tablename__ = "countries"
+
+    iso: Mapped[str] = mapped_column(String(2), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    name_en: Mapped[str] = mapped_column(String(100))
+    continent: Mapped[str] = mapped_column(String(2))
+
+
+class PlaceRow(Base):
+    __tablename__ = "places"
+    __table_args__ = (Index("ix_places_country_name", "country_iso", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    geoname_id: Mapped[int] = mapped_column(Integer, unique=True)
+    country_iso: Mapped[str] = mapped_column(ForeignKey("countries.iso", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    name_en: Mapped[str] = mapped_column(String(200))
+    latitude_deg: Mapped[float] = mapped_column(Float)
+    longitude_deg: Mapped[float] = mapped_column(Float)
+    elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    population: Mapped[int] = mapped_column(Integer, default=0)

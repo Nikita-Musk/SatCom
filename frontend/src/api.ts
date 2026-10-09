@@ -1,7 +1,10 @@
 import type {
   BudgetRequest,
   BudgetResponse,
+  CountryInfo,
   ModCodTable,
+  PlaceInfo,
+  SatelliteInfo,
   ScenarioOut,
   ScenarioSummary,
   SweepParameterInfo,
@@ -73,3 +76,13 @@ export const runModCodTable = (request: BudgetRequest, targetMarginDb: number) =
 
 export const calculateBudget = (request: BudgetRequest) =>
   call<BudgetResponse>('/api/v1/budget', { method: 'POST', body: request })
+
+// --- справочники: спутники и места станций -----------------------------------------------
+
+export const fetchSatellites = (query = '', all = false) =>
+  call<SatelliteInfo[]>(`/api/v1/satellites?q=${encodeURIComponent(query)}&all=${all}`)
+
+export const fetchCountries = () => call<CountryInfo[]>('/api/v1/countries')
+
+export const fetchPlaces = (iso: string, query = '') =>
+  call<PlaceInfo[]>(`/api/v1/countries/${encodeURIComponent(iso)}/places?q=${encodeURIComponent(query)}`)

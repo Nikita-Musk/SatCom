@@ -1,3 +1,4 @@
+import { PlacePicker, SatellitePicker } from './CatalogPickers'
 import { ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
@@ -67,6 +68,7 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
   const text = (key: keyof SiteForm) => ({ value: site[key], onChange: (value: string) => onChange({ ...site, [key]: value }) })
   return (
     <>
+      <PlacePicker onPick={(latitude, longitude) => onChange({ ...site, latitude, longitude })} />
       <CoordinateField label="Широта" axis="lat" required {...text('latitude')} />
       <CoordinateField label="Долгота" axis="lon" required {...text('longitude')} />
       <NumberField label="Частота" unit="ГГц" required {...text('frequency_ghz')} />
@@ -218,6 +220,7 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
   return (
     <fieldset className="card">
       <legend>Спутник и транспондер</legend>
+      <SatellitePicker label="Спутник (из каталога)" onPick={(satellite_longitude) => update({ satellite_longitude })} />
       <CoordinateField label="Долгота спутника" axis="lon" required {...flat(props, 'satellite_longitude')} />
       <NumberField label="SFD reference" unit="дБВт/м²" required {...flat(props, 'sfd_reference_dbw_m2')} />
       <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" required hint="Из карты покрытия или вручную" {...flat(props, 'g_over_t_uplink_db_k')} />

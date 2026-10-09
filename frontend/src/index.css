@@ -205,3 +205,7 @@ summary { cursor: pointer; color: var(--muted); }
 input::placeholder { color: var(--muted); opacity: 0.7; letter-spacing: 0.04em; }
 .legend-note { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
 .assumptions td.source { color: var(--muted); font-size: 12px; }
+
+.picker { grid-column: 1 / -1; margin-bottom: 0.5rem; padding: 0.5rem 0.75rem; border: 1px dashed var(--border, #c9ced6); border-radius: 6px; }
+.picker-row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+.check { display: flex; gap: 0.4rem; align-items: center; font-size: 0.9rem; }

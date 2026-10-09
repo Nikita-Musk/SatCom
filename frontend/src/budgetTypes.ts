@@ -321,3 +321,32 @@ export interface ModCodTable {
   rows: ModCodRow[]
   best_index: number | null
 }
+
+// --- справочники -------------------------------------------------------------------------
+
+export interface SatelliteInfo {
+  id: number
+  name: string
+  norad_id: number
+  longitude_deg: number
+  inclination_deg: number
+  drift_deg_per_day: number
+  station_kept: boolean
+}
+
+export interface CountryInfo {
+  iso: string
+  name: string
+  name_en: string
+  continent: string
+}
+
+export interface PlaceInfo {
+  id: number
+  name: string
+  name_en: string
+  latitude_deg: number
+  longitude_deg: number
+  elevation_m: number | null
+  population: number
+}

@@ -7,6 +7,7 @@ import { BudgetPage } from './BudgetPage'
 import { BudgetReportView } from './BudgetReportView'
 import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse } from './budgetTypes'
+import { formatSlot, PlacePicker, SatellitePicker } from './CatalogPickers'
 import { Chart } from './Chart'
 import budgetResponse from './fixtures/budget-response.json'
 import { Scenarios } from './Scenarios'
@@ -251,5 +252,39 @@ describe('analysis and scenarios sections', () => {
   it('the application has all four sections', () => {
     const html = renderToString(<App />)
     for (const name of ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии']) expect(html).toContain(name)
+  })
+})
+
+describe('catalog pickers', () => {
+  it('the station picker asks for a country first and says how to fill an empty base', () => {
+    const html = text(renderToString(<PlacePicker onPick={noop} />))
+    expect(html).toContain('Страна (из базы)')
+    expect(html).toContain('выбрать страну')
+    expect(html).not.toContain('Поиск города')
+  })
+
+  it('both stations and the satellite can be taken from the base in the full form', () => {
+    const html = text(renderToString(<BudgetUplinkInputs {...props} />))
+    expect(html).toContain('Страна (из базы)')
+    const down = text(renderToString(<BudgetDownlinkInputs {...props} />))
+    expect(down).toContain('Страна (из базы)')
+    const general = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    expect(general).toContain('Спутник (из каталога)')
+  })
+
+  it('the quick form has the pickers too', () => {
+    const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    expect(html.match(/Страна \(из базы\)/g)?.length).toBe(2)
+    expect(html).toContain('Спутник (из каталога)')
+  })
+
+  it('writes the slot like a satellite list does', () => {
+    expect(formatSlot(51.508)).toBe('51.51°E')
+    expect(formatSlot(-24.5)).toBe('24.5°W')
+    expect(formatSlot(0)).toBe('0°E')
+  })
+
+  it('the satellite picker offers drifting objects as an option', () => {
+    expect(text(renderToString(<SatellitePicker label="Сосед" onPick={noop} />))).toContain('включая дрейфующие')
   })
 })

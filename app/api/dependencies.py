@@ -11,6 +11,8 @@ from app.domain.scenario import ScenarioRepository
 from app.domain.carrier_budget import BudgetPropagation
 from app.domain.propagation import ItuPropagationModel
 from app.domain.waveform import Dvbs2Catalog, ModCodCatalog
+from app.domain.catalog import PlaceCatalog, SatelliteCatalog
+from app.infrastructure.db.catalog_repository import SqlAlchemyPlaceCatalog, SqlAlchemySatelliteCatalog
 from app.infrastructure.db.repository import SqlAlchemyModemRepository, SqlAlchemyScenarioRepository
 from app.infrastructure.db.session import get_session
 
@@ -50,3 +52,11 @@ def get_analysis(
     use_case: CalculateCarrierBudget = Depends(get_carrier_budget_use_case),
 ) -> BudgetAnalysis:
     return BudgetAnalysis(use_case)
+
+
+def get_satellite_catalog(session: Session = Depends(get_session)) -> SatelliteCatalog:
+    return SqlAlchemySatelliteCatalog(session)
+
+
+def get_place_catalog(session: Session = Depends(get_session)) -> PlaceCatalog:
+    return SqlAlchemyPlaceCatalog(session)
