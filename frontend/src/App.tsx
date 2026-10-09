@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { calculateLinkBudget, fetchModCods, fetchModems } from './api'
 import { CoordinateField, NumberField, SelectField } from './Field'
-import { CLIMATE_ZONES, defaultForm, toRequest, type FormState } from './form'
+import { defaultForm, toRequest, type FormState } from './form'
 import { Results } from './Results'
 import type { LinkBudgetResponse, ModCodInfo, ModemInfo } from './types'
 
@@ -114,8 +114,16 @@ export default function App() {
 
           <fieldset className="card">
             <legend>Распространение</legend>
-            <NumberField label="Доступность" unit="%" value={form.availability_pct} onChange={set('availability_pct')} />
-            <SelectField label="Климатическая зона (дождь)" value={form.climate_zone} options={CLIMATE_ZONES} onChange={set('climate_zone')} />
+            <NumberField label="Доступность" unit="%" value={form.availability_pct} onChange={set('availability_pct')} hint="95 – 99.999" />
+            <label className="field">
+              <span className="field-label">Поляризация</span>
+              <select value={form.polarization_tilt_deg} onChange={(e) => set('polarization_tilt_deg')(e.target.value)}>
+                <option value="45">Круговая</option>
+                <option value="0">Линейная горизонтальная</option>
+                <option value="90">Линейная вертикальная</option>
+              </select>
+            </label>
+            <NumberField label="Интенсивность дождя R0.01 (вручную)" unit="мм/ч" value={form.rain_rate_001} onChange={set('rain_rate_001')} hint="Пусто — по картам ITU-R P.837 для координат станции" />
             <NumberField label="Угол места (вручную)" unit="°" value={form.elevation_deg} onChange={set('elevation_deg')} hint="Пусто — считается автоматически" />
             <NumberField label="Наклонная дальность (вручную)" unit="км" value={form.slant_range_km} onChange={set('slant_range_km')} hint="Нужны оба поля, иначе авто" />
           </fieldset>

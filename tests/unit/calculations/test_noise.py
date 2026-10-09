@@ -1,6 +1,7 @@
 import pytest
 
 from app.calculations.noise import (
+    calculate_antenna_noise_under_attenuation,
     calculate_receiver_noise_temperature,
     calculate_system_noise_temperature,
 )
@@ -44,3 +45,28 @@ class TestSystemNoiseTemperature:
             calculate_system_noise_temperature(0.0, 100.0, 0.0)
         with pytest.raises(ValueError):
             calculate_system_noise_temperature(35.0, 0.0, 0.0)
+
+
+class TestAntennaNoiseUnderAttenuation:
+    def test_no_attenuation_keeps_clear_sky_temperature(self):
+        assert calculate_antenna_noise_under_attenuation(35.0, 0.0) == pytest.approx(35.0)
+
+    def test_3db_attenuation(self):
+        # L = 1.995; T = 35/1.995 + 275*(1 - 1/1.995) = 17.54 + 137.2 = 154.7 K
+        assert calculate_antenna_noise_under_attenuation(35.0, 3.0) == pytest.approx(154.7, abs=0.1)
+
+    def test_heavy_rain_approaches_mean_radiating_temperature(self):
+        assert calculate_antenna_noise_under_attenuation(35.0, 40.0) == pytest.approx(275.0, abs=0.1)
+
+    def test_monotonic_in_attenuation(self):
+        values = [calculate_antenna_noise_under_attenuation(35.0, a) for a in (0, 1, 2, 5, 10)]
+        assert values == sorted(values)
+
+    def test_custom_mean_radiating_temperature(self):
+        assert calculate_antenna_noise_under_attenuation(35.0, 30.0, 260.0) == pytest.approx(260.0, abs=0.5)
+
+    def test_invalid(self):
+        with pytest.raises(ValueError):
+            calculate_antenna_noise_under_attenuation(35.0, -1.0)
+        with pytest.raises(ValueError):
+            calculate_antenna_noise_under_attenuation(0.0, 1.0)

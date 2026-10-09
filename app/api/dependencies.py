@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.application.calculate_link_budget import CalculateLinkBudget
 from app.domain.modem import ModemRepository
-from app.domain.propagation import SimplifiedItuModel
+from app.domain.propagation import ItuPropagationModel
 from app.domain.waveform import Dvbs2Catalog, ModCodCatalog
 from app.infrastructure.db.repository import SqlAlchemyModemRepository
 from app.infrastructure.db.session import get_session
@@ -24,5 +24,5 @@ def get_use_case(
     modems: ModemRepository = Depends(get_modem_repository),
 ) -> CalculateLinkBudget:
     return CalculateLinkBudget(
-        propagation_model=SimplifiedItuModel(), default_catalog=get_catalog(), modems=modems
+        propagation_model=ItuPropagationModel(), default_catalog=get_catalog(), modems=modems
     )

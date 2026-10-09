@@ -6,7 +6,8 @@ FSPL_CONSTANT = 92.45
 # Координаты Belintersat-1
 BELINTERSAT_LON_DEG = 51.5
 GEO_ALTITUDE_KM = 35786.0
-EARTH_RADIUS_KM = 6371.0
+WGS84_A_KM = 6378.137  # экваториальный радиус эллипсоида WGS84
+WGS84_F = 1 / 298.257223563  # сжатие эллипсоида WGS84
 MIN_ELEVATION_DEG = 5.0  # нижняя граница применимости моделей ITU-R (газы, дождь)
 
 # ─────────────────────────────────────────────
@@ -20,6 +21,7 @@ MIN_ELEVATION_DEG = 5.0  # нижняя граница применимости 
 # ─────────────────────────────────────────────
 
 REFERENCE_TEMPERATURE_K = 290.0  # ITU-R стандартная температура
+MEAN_RADIATING_TEMPERATURE_K = 275.0  # средняя радиационная температура атмосферы с осадками, К
 
 RECOMMENDED_IBO_DB: dict[tuple[str, str], float] = {
     # (modulation, fec_rate) → recommended IBO in dB

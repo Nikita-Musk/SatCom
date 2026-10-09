@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from app.calculations.cn import calculate_cn, combine_cn_db
+from app.domain.antenna import Antenna
 from app.domain.earth_station import EarthStation
 from app.domain.propagation import (
     LinkGeometry,
@@ -26,6 +27,11 @@ class LegResult:
     cn_db: float
 
 
+def sky_attenuation_db(path_loss: PathLoss) -> float:
+    """Attenuation that also radiates noise: rain + clouds (gases are part of the clear-sky temperature)."""
+    return path_loss.rain_db + path_loss.cloud_db
+
+
 class LinkLeg(ABC):
     """One direction of a bent-pipe link (template method: subclasses supply EIRP and G/T)."""
 
@@ -34,11 +40,17 @@ class LinkLeg(ABC):
         self.satellite = satellite
         self.frequency = frequency
 
+    @property
+    @abstractmethod
+    def antenna(self) -> Antenna:
+        """The earth-station antenna used on this leg."""
+
     @abstractmethod
     def eirp_dbw(self) -> float: ...
 
     @abstractmethod
-    def g_over_t_db_k(self) -> float: ...
+    def g_over_t_db_k(self, path_loss: PathLoss) -> float:
+        """Receiver figure of merit; may depend on the path (sky noise from rain)."""
 
     def calculate(
         self,
@@ -47,9 +59,11 @@ class LinkLeg(ABC):
         conditions: PropagationConditions,
         model: PropagationModel,
     ) -> LegResult:
-        path_loss = model.path_loss(self.frequency, geometry, self.station.location, conditions)
+        path_loss = model.path_loss(
+            self.frequency, geometry, self.station.location, conditions, self.antenna
+        )
         eirp = self.eirp_dbw()
-        g_over_t = self.g_over_t_db_k()
+        g_over_t = self.g_over_t_db_k(path_loss)
         cn = calculate_cn(
             eirp_dbw=eirp,
             fspl_db=path_loss.total_db,
@@ -62,21 +76,32 @@ class LinkLeg(ABC):
 class Uplink(LinkLeg):
     """Earth station → satellite."""
 
+    @property
+    def antenna(self) -> Antenna:
+        return self.station.transmit.antenna
+
     def eirp_dbw(self) -> float:
         return self.station.transmit.eirp_dbw(self.frequency)
 
-    def g_over_t_db_k(self) -> float:
+    def g_over_t_db_k(self, path_loss: PathLoss) -> float:
         return self.satellite.g_over_t_db_k
 
 
 class Downlink(LinkLeg):
     """Satellite → earth station."""
 
+    @property
+    def antenna(self) -> Antenna:
+        return self.station.receive.antenna
+
     def eirp_dbw(self) -> float:
         return self.satellite.eirp_dbw
 
-    def g_over_t_db_k(self) -> float:
-        return self.station.receive.g_over_t_db_k(self.frequency)
+    def g_over_t_db_k(self, path_loss: PathLoss) -> float:
+        # Осадки и облака не только ослабляют сигнал, но и повышают шум неба
+        return self.station.receive.g_over_t_db_k(
+            self.frequency, sky_attenuation_db=sky_attenuation_db(path_loss)
+        )
 
 
 @dataclass(frozen=True)

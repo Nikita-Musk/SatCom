@@ -25,8 +25,11 @@ export function Results({ result }: { result: LinkBudgetResponse }) {
   const { geometry: g, uplink: u, downlink: d, performance: q } = result
   const pathRows = (p: LinkBudgetResponse['uplink']['path']): Row[] => [
     ['Свободное пространство (FSPL)', p.fspl_db, 'дБ'],
-    ['Атмосфера', p.atmospheric_loss_db, 'дБ'],
+    ['Газы атмосферы', p.atmospheric_loss_db, 'дБ'],
     ['Дождь', p.rain_loss_db, 'дБ'],
+    ['Облака', p.cloud_loss_db, 'дБ'],
+    ['Сцинтилляции', p.scintillation_loss_db, 'дБ'],
+    ['Атмосфера суммарно (ITU-R P.618)', p.atmospheric_total_db, 'дБ'],
     ['Итого потери', p.total_path_loss_db, 'дБ'],
   ]
   return (
@@ -47,6 +50,7 @@ export function Results({ result }: { result: LinkBudgetResponse }) {
           title="Геометрия"
           rows={[
             ['Угол места', g.elevation_deg, '°'],
+            ...(g.azimuth_deg === null ? [] : ([['Азимут', g.azimuth_deg, '°']] as Row[])),
             ['Наклонная дальность', g.slant_range_km, 'км'],
             ['Задержка (в одну сторону)', g.propagation_delay_ms, 'мс'],
           ]}
@@ -68,9 +72,11 @@ export function Results({ result }: { result: LinkBudgetResponse }) {
             ['EIRP спутника', d.satellite_eirp_dbw, 'дБВт'],
             ...pathRows(d.path),
             ['Усиление антенны станции', d.receive.antenna_gain_dbi, 'дБи'],
+            ['Шумовая температура антенны (с дождём)', d.receive.antenna_noise_temp_k, 'К'],
             ['Шумовая температура приёмника', d.receive.receive_noise_temp_k, 'К'],
             ['Шумовая температура системы', d.receive.system_noise_temp_k, 'К'],
-            ['G/T станции', d.receive.g_over_t_db_k, 'дБ/К'],
+            ['G/T станции (ясное небо)', d.receive.g_over_t_clear_sky_db_k, 'дБ/К'],
+            ['G/T станции (с дождём)', d.receive.g_over_t_db_k, 'дБ/К'],
             ['C/N downlink', d.cn_db, 'дБ'],
           ]}
         />

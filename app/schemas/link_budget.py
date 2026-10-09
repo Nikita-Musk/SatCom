@@ -50,7 +50,9 @@ class PropagationParams(BaseModel):
     ground_station: GroundStationParams
     satellite_position: SatellitePositionParams
     availability_pct: float = Field(99.9, gt=0, le=100, description="Link availability percentage")
-    climate_zone: ClimateZone = Field(ClimateZone.K, description="Climate zone for rain attenuation")   
+    climate_zone: ClimateZone | None = Field(None, description="Climate zone (simplified model only); omit to use ITU-R P.837 rain maps")
+    rain_rate_001_mm_h: float | None = Field(None, gt=0, description="Rain rate exceeded 0.01% of the time, mm/h; overrides the ITU-R P.837 map")
+    polarization_tilt_deg: float = Field(45.0, ge=0, le=90, description="Polarization tilt vs horizontal (45 = circular)")
     elevation_deg: float | None = Field(None, ge=0, le=90, description="Elevation in deg (optional manual override)")
     slant_range_km: float | None = Field(None, gt=0, description="Slant range in km (calculated or entered manually)")
 
@@ -78,15 +80,20 @@ class TransmitResult(BaseModel):
 
 class PathResult(BaseModel):
     fspl_db: float
-    atmospheric_loss_db: float
+    atmospheric_loss_db: float  # газы
     rain_loss_db: float
+    cloud_loss_db: float
+    scintillation_loss_db: float
+    atmospheric_total_db: float  # суммарное затухание в атмосфере по ITU-R P.618 §2.5
     total_path_loss_db: float
 
 class ReceiveResult(BaseModel):
     antenna_gain_dbi: float
+    antenna_noise_temp_k: float  # с учётом шума неба от дождя при заданной доступности
     receive_noise_temp_k: float
     system_noise_temp_k: float
-    g_over_t_db_k: float
+    g_over_t_db_k: float  # с учётом дождя
+    g_over_t_clear_sky_db_k: float
 
 class UplinkResult(BaseModel):
     frequency_ghz: float
@@ -117,6 +124,7 @@ class PerformanceResult(BaseModel):
 
 class GeometryResult(BaseModel):
     elevation_deg: float
+    azimuth_deg: float | None
     slant_range_km: float
     propagation_delay_ms: float
 

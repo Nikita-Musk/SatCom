@@ -21,7 +21,9 @@ export interface FormState {
   sat_eirp_dbw: string
   sat_g_over_t_db_k: string
   availability_pct: string
-  climate_zone: string
+  climate_zone: string // '' — авто, по картам ITU-R P.837
+  rain_rate_001: string // '' — из карт ITU-R P.837
+  polarization_tilt_deg: string
   elevation_deg: string
   slant_range_km: string
 
@@ -57,7 +59,9 @@ export const defaultForm: FormState = {
   sat_eirp_dbw: '50',
   sat_g_over_t_db_k: '3',
   availability_pct: '99.9',
-  climate_zone: 'K',
+  climate_zone: '',
+  rain_rate_001: '',
+  polarization_tilt_deg: '45',
   elevation_deg: '',
   slant_range_km: '',
 
@@ -119,7 +123,9 @@ export function toRequest(f: FormState): LinkBudgetRequest {
         longitude_deg: coordinate(f.sat_longitude, 'lon', 'Долгота спутника'),
       },
       availability_pct: num(f.availability_pct, 'Доступность'),
-      climate_zone: f.climate_zone,
+      climate_zone: f.climate_zone === '' ? undefined : f.climate_zone,
+      rain_rate_001_mm_h: optionalNum(f.rain_rate_001, 'Интенсивность дождя R0.01'),
+      polarization_tilt_deg: num(f.polarization_tilt_deg, 'Наклон поляризации'),
       elevation_deg: optionalNum(f.elevation_deg, 'Угол места'),
       slant_range_km: optionalNum(f.slant_range_km, 'Наклонная дальность'),
     },

@@ -22,7 +22,9 @@ export interface PropagationParams {
   ground_station: { latitude_deg: number; longitude_deg: number; altitude_m: number }
   satellite_position: { longitude_deg: number; altitude_km?: number }
   availability_pct: number
-  climate_zone: string
+  climate_zone?: string
+  rain_rate_001_mm_h?: number
+  polarization_tilt_deg: number
   elevation_deg?: number
   slant_range_km?: number
 }
@@ -50,11 +52,19 @@ export interface PathResult {
   fspl_db: number
   atmospheric_loss_db: number
   rain_loss_db: number
+  cloud_loss_db: number
+  scintillation_loss_db: number
+  atmospheric_total_db: number
   total_path_loss_db: number
 }
 
 export interface LinkBudgetResponse {
-  geometry: { elevation_deg: number; slant_range_km: number; propagation_delay_ms: number }
+  geometry: {
+    elevation_deg: number
+    azimuth_deg: number | null
+    slant_range_km: number
+    propagation_delay_ms: number
+  }
   uplink: {
     frequency_ghz: number
     transmit: { tx_power_dbw: number; antenna_gain_dbi: number; eirp_dbw: number }
@@ -68,9 +78,11 @@ export interface LinkBudgetResponse {
     path: PathResult
     receive: {
       antenna_gain_dbi: number
+      antenna_noise_temp_k: number
       receive_noise_temp_k: number
       system_noise_temp_k: number
       g_over_t_db_k: number
+      g_over_t_clear_sky_db_k: number
     }
     cn_db: number
   }

@@ -48,3 +48,7 @@ dev = [
 strict = true
 files = ["app"]
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["itur", "itur.*"]
+ignore_missing_imports = true

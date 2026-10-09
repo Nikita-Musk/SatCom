@@ -15,9 +15,11 @@ def run(data):
 class TestLinkBudgetService:
     def test_geometry(self, request_data):
         r = run(request_data)
-        assert r.geometry.elevation_deg == pytest.approx(25.26, abs=0.05)
-        assert r.geometry.slant_range_km == pytest.approx(39042.4, abs=0.1)
-        assert r.geometry.propagation_delay_ms == pytest.approx(130.23, abs=0.05)
+        # WGS84, станция на высоте 200 м (эталон посчитан через PROJ)
+        assert r.geometry.elevation_deg == pytest.approx(25.29, abs=0.005)
+        assert r.geometry.azimuth_deg == pytest.approx(163.35, abs=0.005)
+        assert r.geometry.slant_range_km == pytest.approx(39035.4, abs=0.05)
+        assert r.geometry.propagation_delay_ms == pytest.approx(130.21, abs=0.005)
 
     def test_uplink_station_eirp(self, request_data):
         tx = run(request_data).uplink.transmit
@@ -28,15 +30,23 @@ class TestLinkBudgetService:
 
     def test_free_space_loss_per_frequency(self, request_data):
         r = run(request_data)
-        # 92.45 + 20log(f) + 20log(39042.4)
+        # 92.45 + 20log(f) + 20log(39035.35)
         assert r.uplink.path.fspl_db == pytest.approx(207.20, abs=0.01)
         assert r.downlink.path.fspl_db == pytest.approx(205.86, abs=0.01)
 
-    def test_total_path_loss_is_sum_of_parts(self, request_data):
+    def test_total_path_loss_is_fspl_plus_atmosphere(self, request_data):
         r = run(request_data)
         for p in (r.uplink.path, r.downlink.path):
-            parts = p.fspl_db + p.atmospheric_loss_db + p.rain_loss_db
-            assert p.total_path_loss_db == pytest.approx(parts, abs=0.011)
+            assert p.total_path_loss_db == pytest.approx(p.fspl_db + p.atmospheric_total_db, abs=0.011)
+
+    def test_atmosphere_combined_as_in_p618(self, request_data):
+        # A_T = A_G + sqrt((A_R + A_C)^2 + A_S^2)   (ITU-R P.618 §2.5)
+        r = run(request_data)
+        for p in (r.uplink.path, r.downlink.path):
+            expected = p.atmospheric_loss_db + math.hypot(
+                p.rain_loss_db + p.cloud_loss_db, p.scintillation_loss_db
+            )
+            assert p.atmospheric_total_db == pytest.approx(expected, abs=0.02)
 
     def test_rain_loss_is_larger_on_uplink_frequency(self, request_data):
         r = run(request_data)

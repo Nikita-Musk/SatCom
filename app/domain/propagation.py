@@ -1,13 +1,18 @@
+import math
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
+
+import itur
 
 from app.calculations.constants import LIGHT_SPEED_KM_S, MIN_ELEVATION_DEG
 from app.calculations.fspl import calculate_fspl
 from app.calculations.geometry import calculate_link_geometry
 from app.calculations.propagation import calculate_atmospheric_loss, calculate_rain_loss
+from app.domain.antenna import Antenna
 from app.domain.earth_station import GroundLocation
 from app.domain.satellite import Satellite
 from app.domain.units import Angle, Distance, Frequency
+from app.validation.validators import validate_range
 
 
 @dataclass(frozen=True)
@@ -16,17 +21,21 @@ class LinkGeometry:
 
     elevation: Angle
     slant_range: Distance
+    azimuth: Angle | None = None  # неизвестен, если геометрия введена вручную
 
     @classmethod
     def between(cls, location: GroundLocation, satellite: Satellite) -> "LinkGeometry":
-        """Compute geometry for a satellite on the equatorial (GEO) arc."""
+        """Compute geometry on the WGS84 ellipsoid for a satellite on the equatorial (GEO) arc."""
         geo = calculate_link_geometry(
             station_lat_deg=location.latitude_deg,
             station_lon_deg=location.longitude_deg,
             satellite_lon_deg=satellite.longitude_deg,
             satellite_alt_km=satellite.altitude.km,
+            station_alt_km=location.altitude.km,
         )
-        return cls(Angle(geo.elevation_deg), Distance.from_km(geo.slant_range_km))
+        return cls(
+            Angle(geo.elevation_deg), Distance.from_km(geo.slant_range_km), Angle(geo.azimuth_deg)
+        )
 
     @property
     def propagation_delay_ms(self) -> float:
@@ -54,7 +63,9 @@ class PropagationConditions:
     """Statistical conditions the link must survive."""
 
     availability_pct: float
-    climate_zone: str
+    climate_zone: str | None = None  # только для упрощённой модели; ITU-R модель берёт дождь из карт P.837
+    rain_rate_001_mm_h: float | None = None  # ручное R0.01 вместо карты ITU-R P.837
+    polarization_tilt_deg: float = 45.0  # 0 — горизонтальная, 90 — вертикальная, 45 — круговая
 
 
 @dataclass(frozen=True)
@@ -62,12 +73,15 @@ class PathLoss:
     """Loss along the slant path, in dB."""
 
     fspl_db: float
-    atmospheric_db: float
+    gaseous_db: float
     rain_db: float
+    atmospheric_total_db: float  # суммарное затухание в атмосфере (не обязательно сумма слагаемых)
+    cloud_db: float = 0.0
+    scintillation_db: float = 0.0
 
     @property
     def total_db(self) -> float:
-        return self.fspl_db + self.atmospheric_db + self.rain_db
+        return self.fspl_db + self.atmospheric_total_db
 
 
 class PropagationModel(Protocol):
@@ -79,11 +93,12 @@ class PropagationModel(Protocol):
         geometry: LinkGeometry,
         site: GroundLocation,
         conditions: PropagationConditions,
+        antenna: Antenna,
     ) -> PathLoss: ...
 
 
 class SimplifiedItuModel:
-    """Free-space loss + simplified ITU-R P.676 gases + simplified ITU-R P.618 rain."""
+    """Free-space loss + simplified gases + simplified rain (climate-zone table). Kept as a rough fallback."""
 
     def path_loss(
         self,
@@ -91,15 +106,83 @@ class SimplifiedItuModel:
         geometry: LinkGeometry,
         site: GroundLocation,
         conditions: PropagationConditions,
+        antenna: Antenna,
     ) -> PathLoss:
+        if conditions.climate_zone is None:
+            raise ValueError("The simplified propagation model requires a climate zone")
+        gaseous = calculate_atmospheric_loss(frequency.ghz, geometry.elevation.degrees)
+        rain = calculate_rain_loss(
+            frequency_ghz=frequency.ghz,
+            elevation_deg=geometry.elevation.degrees,
+            climate_zone=conditions.climate_zone,
+            altitude_m=site.altitude.meters,
+            availability_pct=conditions.availability_pct,
+        )
         return PathLoss(
             fspl_db=calculate_fspl(frequency.ghz, geometry.slant_range.km),
-            atmospheric_db=calculate_atmospheric_loss(frequency.ghz, geometry.elevation.degrees),
-            rain_db=calculate_rain_loss(
-                frequency_ghz=frequency.ghz,
-                elevation_deg=geometry.elevation.degrees,
-                climate_zone=conditions.climate_zone,
-                altitude_m=site.altitude.meters,
-                availability_pct=conditions.availability_pct,
-            ),
+            gaseous_db=gaseous,
+            rain_db=rain,
+            atmospheric_total_db=gaseous + rain,
         )
+
+
+class ItuPropagationModel:
+    """
+    Slant-path propagation per ITU-R, computed by the `itur` library:
+    gases (P.676), rain (P.618 with P.837/P.838/P.839), clouds (P.840), scintillation (P.618),
+    combined as in P.618 §2.5:  A_T = A_G + sqrt((A_R + A_C)² + A_S²).
+
+    Rain rate comes from the P.837 maps for the station coordinates unless
+    `rain_rate_001_mm_h` is given. Valid for availability 95 … 99.999 % and elevation ≥ 5°.
+    """
+
+    MIN_AVAILABILITY_PCT = 95.0
+    MAX_AVAILABILITY_PCT = 99.999
+
+    def path_loss(
+        self,
+        frequency: Frequency,
+        geometry: LinkGeometry,
+        site: GroundLocation,
+        conditions: PropagationConditions,
+        antenna: Antenna,
+    ) -> PathLoss:
+        validate_range(
+            conditions.availability_pct,
+            self.MIN_AVAILABILITY_PCT,
+            self.MAX_AVAILABILITY_PCT,
+            "availability_pct",
+        )
+        validate_range(conditions.polarization_tilt_deg, 0.0, 90.0, "polarization_tilt_deg")
+
+        exceedance_pct = 100.0 - conditions.availability_pct
+        gaseous, cloud, rain, scintillation, total = itur.atmospheric_attenuation_slant_path(
+            site.latitude_deg,
+            site.longitude_deg,
+            frequency.ghz,
+            geometry.elevation.degrees,
+            exceedance_pct,
+            antenna.diameter.meters,
+            hs=site.altitude.km,
+            R001=conditions.rain_rate_001_mm_h,
+            eta=antenna.efficiency,
+            tau=conditions.polarization_tilt_deg,
+            return_contributions=True,
+        )
+        return PathLoss(
+            fspl_db=calculate_fspl(frequency.ghz, geometry.slant_range.km),
+            gaseous_db=_db(gaseous),
+            rain_db=_db(rain),
+            cloud_db=_db(cloud),
+            scintillation_db=_db(scintillation),
+            atmospheric_total_db=_db(total),
+        )
+
+
+def _db(quantity: Any) -> float:
+    """Convert an itur result (pint Quantity in dB) to a plain float."""
+    value = getattr(quantity, "value", quantity)
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("Propagation model returned a non-finite attenuation")
+    return result

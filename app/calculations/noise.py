@@ -10,6 +10,7 @@ calculate_g_over_t()                    →  g/t в дБ/К
         ↓
 calculate_cn()                          →  C/N в дБ
 """
+from .constants import MEAN_RADIATING_TEMPERATURE_K
 from ..validation.validators import validate_non_negative, validate_positive_finite
 
 
@@ -81,3 +82,30 @@ def calculate_system_noise_temperature(
         + feedline_noise
         + receiver_noise_temp_k
     )
+
+
+def calculate_antenna_noise_under_attenuation(
+    clear_sky_temp_k: float,
+    attenuation_db: float,
+    mean_radiating_temp_k: float = MEAN_RADIATING_TEMPERATURE_K,
+) -> float:
+    """
+    Antenna noise temperature when rain/clouds attenuate the downlink signal.
+
+    The same medium that attenuates the signal radiates thermal noise, so the sky
+    noise rises with the attenuation A (see ITU-R P.618, sky noise from rain):
+        T_a = T_clear / L + T_mr * (1 - 1/L),   L = 10^(A/10)
+
+    Args:
+        clear_sky_temp_k: Antenna noise temperature in clear sky, K. Must be > 0.
+        attenuation_db: Precipitation + cloud attenuation on the path, dB. Must be >= 0.
+        mean_radiating_temp_k: Mean radiating temperature of the medium, K (default 275).
+
+    Returns:
+        Antenna noise temperature in K (equals clear_sky_temp_k when attenuation is 0).
+    """
+    validate_positive_finite(clear_sky_temp_k=clear_sky_temp_k, mean_radiating_temp_k=mean_radiating_temp_k)
+    validate_non_negative(attenuation_db=attenuation_db)
+
+    inverse_loss = 10 ** (-attenuation_db / 10)
+    return clear_sky_temp_k * inverse_loss + mean_radiating_temp_k * (1 - inverse_loss)

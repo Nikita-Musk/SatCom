@@ -1,6 +1,13 @@
 from app.domain.antenna import Antenna
 from app.domain.earth_station import EarthStation, GroundLocation, ReceiveChain, TransmitChain
-from app.domain.link_budget import Downlink, LegResult, LinkBudget, LinkBudgetResult, Uplink
+from app.domain.link_budget import (
+    Downlink,
+    LegResult,
+    LinkBudget,
+    LinkBudgetResult,
+    Uplink,
+    sky_attenuation_db,
+)
 from app.domain.propagation import (
     LinkGeometry,
     PathLoss,
@@ -27,8 +34,11 @@ from app.schemas.link_budget import (
 def _path_result(path: PathLoss) -> PathResult:
     return PathResult(
         fspl_db=round(path.fspl_db, 2),
-        atmospheric_loss_db=round(path.atmospheric_db, 2),
+        atmospheric_loss_db=round(path.gaseous_db, 2),
         rain_loss_db=round(path.rain_db, 2),
+        cloud_loss_db=round(path.cloud_db, 2),
+        scintillation_loss_db=round(path.scintillation_db, 2),
+        atmospheric_total_db=round(path.atmospheric_total_db, 2),
         total_path_loss_db=round(path.total_db, 2),
     )
 
@@ -78,7 +88,13 @@ class CalculateLinkBudget:
             waveform=waveform,
             conditions=PropagationConditions(
                 availability_pct=request.propagation.availability_pct,
-                climate_zone=request.propagation.climate_zone.value,
+                climate_zone=(
+                    request.propagation.climate_zone.value
+                    if request.propagation.climate_zone
+                    else None
+                ),
+                rain_rate_001_mm_h=request.propagation.rain_rate_001_mm_h,
+                polarization_tilt_deg=request.propagation.polarization_tilt_deg,
             ),
             propagation_model=self._propagation_model,
             geometry=self._manual_geometry(request),
@@ -137,10 +153,16 @@ class CalculateLinkBudget:
         down: LegResult = result.downlink
         waveform = budget.waveform
         rx_chain = station.receive
+        sky_loss = sky_attenuation_db(down.path_loss)
 
         return LinkBudgetResponse(
             geometry=GeometryResult(
                 elevation_deg=round(result.geometry.elevation.degrees, 2),
+                azimuth_deg=(
+                    None
+                    if result.geometry.azimuth is None
+                    else round(result.geometry.azimuth.degrees, 2)
+                ),
                 slant_range_km=round(result.geometry.slant_range.km, 1),
                 propagation_delay_ms=round(result.geometry.propagation_delay_ms, 2),
             ),
@@ -161,9 +183,15 @@ class CalculateLinkBudget:
                 path=_path_result(down.path_loss),
                 receive=ReceiveResult(
                     antenna_gain_dbi=round(rx_chain.antenna.gain_dbi(down.frequency), 2),
+                    antenna_noise_temp_k=round(
+                        rx_chain.antenna_noise_temperature_at(sky_loss).kelvin, 2
+                    ),
                     receive_noise_temp_k=round(rx_chain.receiver_noise_temperature.kelvin, 2),
-                    system_noise_temp_k=round(rx_chain.system_noise_temperature.kelvin, 2),
+                    system_noise_temp_k=round(
+                        rx_chain.system_noise_temperature_at(sky_loss).kelvin, 2
+                    ),
                     g_over_t_db_k=round(down.g_over_t_db_k, 2),
+                    g_over_t_clear_sky_db_k=round(rx_chain.g_over_t_db_k(down.frequency), 2),
                 ),
                 cn_db=round(down.cn_db, 2),
             ),

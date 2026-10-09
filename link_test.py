@@ -30,7 +30,7 @@ def run_verification():
                 "altitude_km": 35786.0
             },
             "availability_pct": 99.9,
-            "climate_zone": "K"
+            "polarization_tilt_deg": 45.0
         },
         "link_params": {
             "uplink_frequency_ghz": 14.0,
@@ -54,7 +54,7 @@ def run_verification():
         
         # 4. Красивый вывод результатов
         print("\n[ГЕОМЕТРИЯ]")
-        print(f"Угол места:  {response.geometry.elevation_deg}°")
+        print(f"Угол места:  {response.geometry.elevation_deg}°, азимут {response.geometry.azimuth_deg}°")
         print(f"Дистанция:   {response.geometry.slant_range_km} км")
 
         up, down = response.uplink, response.downlink

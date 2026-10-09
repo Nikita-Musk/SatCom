@@ -11,6 +11,9 @@ describe('toRequest', () => {
     expect(r.link_params.bandwidth_hz).toBe(36e6)
     expect(r.link_params.uplink_frequency_ghz).toBe(14)
     expect(r.propagation.elevation_deg).toBeUndefined()
+    expect(r.propagation.climate_zone).toBeUndefined()
+    expect(r.propagation.rain_rate_001_mm_h).toBeUndefined()
+    expect(r.propagation.polarization_tilt_deg).toBe(45)
   })
 
   it('converts hemisphere letters to signed degrees', () => {

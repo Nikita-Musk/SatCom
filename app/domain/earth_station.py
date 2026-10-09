@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from app.calculations.eirp import calculate_eirp
 from app.calculations.gt import calculate_g_over_t
 from app.calculations.noise import (
+    calculate_antenna_noise_under_attenuation,
     calculate_receiver_noise_temperature,
     calculate_system_noise_temperature,
 )
@@ -59,20 +60,33 @@ class ReceiveChain:
     def receiver_noise_temperature(self) -> Temperature:
         return Temperature(calculate_receiver_noise_temperature(self.noise_figure_db))
 
-    @property
-    def system_noise_temperature(self) -> Temperature:
+    def antenna_noise_temperature_at(self, sky_attenuation_db: float = 0.0) -> Temperature:
+        """Antenna noise temperature, raised by rain/cloud attenuation of the path."""
+        return Temperature(
+            calculate_antenna_noise_under_attenuation(
+                self.antenna_noise_temperature.kelvin, sky_attenuation_db
+            )
+        )
+
+    def system_noise_temperature_at(self, sky_attenuation_db: float = 0.0) -> Temperature:
         return Temperature(
             calculate_system_noise_temperature(
-                self.antenna_noise_temperature.kelvin,
+                self.antenna_noise_temperature_at(sky_attenuation_db).kelvin,
                 self.receiver_noise_temperature.kelvin,
                 self.line_loss_db,
             )
         )
 
-    def g_over_t_db_k(self, frequency: Frequency) -> float:
+    @property
+    def system_noise_temperature(self) -> Temperature:
+        """System noise temperature in clear sky."""
+        return self.system_noise_temperature_at(0.0)
+
+    def g_over_t_db_k(self, frequency: Frequency, sky_attenuation_db: float = 0.0) -> float:
+        """G/T; with sky_attenuation_db > 0 the sky noise of the rain/clouds is included."""
         return calculate_g_over_t(
             antenna_gain_dbi=self.antenna.gain_dbi(frequency),
-            system_noise_temp_k=self.system_noise_temperature.kelvin,
+            system_noise_temp_k=self.system_noise_temperature_at(sky_attenuation_db).kelvin,
         )
 
 
