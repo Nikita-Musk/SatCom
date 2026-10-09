@@ -2,9 +2,7 @@ import pytest
 from app.calculations.pointing import (
     calculate_beamwidth_3db,
     calculate_pointing_loss,
-    calculate_pointing_result,
     calculate_max_pointing_error,
-    PointingResult,
 )
 
 

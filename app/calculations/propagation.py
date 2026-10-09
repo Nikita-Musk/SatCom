@@ -157,11 +157,6 @@ def calculate_rain_loss(
         return rain_loss_001
 
     # Scaling formula ITU-R P.618
-    beta = (
-        -0.00022 * abs(0) + 0.05
-        if rain_loss_001 < 10
-        else 0
-    )
     scaling = (
         0.12 * (unavailability_pct / 0.01) ** (-(0.546 + 0.043 * math.log10(unavailability_pct / 0.01)))
     )

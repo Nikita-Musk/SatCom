@@ -1,7 +1,6 @@
 import math
 from dataclasses import dataclass
-from ..validation.validators import validate_range, validate_non_negative
-from app.calculations.constants import TYPICAL_XPI_DB
+from ..validation.validators import validate_range
 
 
 @dataclass(frozen=True)
@@ -98,12 +97,6 @@ def calculate_polarization_result(
         calculate_cross_pol_isolation(polarization_error_deg)
         if polarization_error_deg > 0
         else 999.0   # бесконечность — идеальная изоляция
-    )
-
-    return PolarizationResult(
-        polarization_error_deg=polarization_error_deg,
-        polarization_loss_db=loss,
-        cross_pol_isolation_db=xpi,
     )
 
     return PolarizationResult(

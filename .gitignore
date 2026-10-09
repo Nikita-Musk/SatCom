@@ -161,5 +161,8 @@ cython_debug/
 .idea/
 .env/
 .vscode/
-.link_test.py
-.data/ 
+data/
+
+# Claude Code
+.claude/
+CLAUDE.md

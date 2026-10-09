@@ -28,7 +28,7 @@ from ..schemas.link_budget import (
     ReceiveResult,
     PerformanceResult,
 )
-from app.calculations.constants import LIGHT_SPEED
+from app.calculations.constants import LIGHT_SPEED_KM_S, MIN_ELEVATION_DEG
 from app.calculations.geometry import calculate_link_geometry
 
 def calculate_link_budget(request: LinkBudgetRequest) -> LinkBudgetResponse:
@@ -52,7 +52,7 @@ def calculate_link_budget(request: LinkBudgetRequest) -> LinkBudgetResponse:
         elevation_deg = prop.elevation_deg
         slant_range_km = prop.slant_range_km
         # Рассчитываем задержку на основе ручного ввода дистанции
-        propagation_delay_ms = (slant_range_km / LIGHT_SPEED) * 1000
+        propagation_delay_ms = (slant_range_km / LIGHT_SPEED_KM_S) * 1000
 
     # Проверка видимости спутника (горизонт)
     if elevation_deg <= 0:
@@ -60,6 +60,12 @@ def calculate_link_budget(request: LinkBudgetRequest) -> LinkBudgetResponse:
             f"Satellite is below the horizon for this location "
             f"(elevation = {elevation_deg:.2f}°). "
             f"Check ground station coordinates and satellite position."
+        )
+    # Модели атмосферы и дождя (ITU-R P.676/P.618) применимы от 5°
+    if elevation_deg < MIN_ELEVATION_DEG:
+        raise ValueError(
+            f"Elevation {elevation_deg:.2f}° is below the minimum "
+            f"{MIN_ELEVATION_DEG}° supported by the propagation models."
         )
     
     # --- БЛОК 1: Передатчик ---
@@ -121,7 +127,7 @@ def calculate_link_budget(request: LinkBudgetRequest) -> LinkBudgetResponse:
 
     bit_rate_bps = calculate_bit_rate_bps(
         bandwidth_hz=bandwidth_hz,
-        modulation=request.link_params.modulation,
+        modulation=request.link_params.modulation.value,
         fec_rate=request.link_params.fec_rate.value,
         roll_off_factor=request.link_params.roll_off_factor,
     )
@@ -137,13 +143,14 @@ def calculate_link_budget(request: LinkBudgetRequest) -> LinkBudgetResponse:
     margin = calculate_link_margin_db(
         eb_n0_db=eb_n0,
         required_eb_n0_db=required_eb_n0,
-        implementation_margin_db=request.link_params.implementation_magin_db
+        implementation_margin_db=request.link_params.implementation_margin_db
     )
 
     return LinkBudgetResponse(
         geometry=GeometryResult(
             elevation_deg=elevation_deg,
-            slant_range_km=round(slant_range_km, 1)
+            slant_range_km=round(slant_range_km, 1),
+            propagation_delay_ms=round(propagation_delay_ms, 2),
         ),
         transmit=TransmitResult(
             tx_power_dbw=round(tx_power_dbw, 2),
@@ -167,7 +174,7 @@ def calculate_link_budget(request: LinkBudgetRequest) -> LinkBudgetResponse:
             cn0_db_hz=round(cn0, 2),
             eb_n0_db=round(eb_n0, 2),
             required_eb_n0_db=round(required_eb_n0, 2),
-            implementation_margin_db=request.link_params.implementation_magin_db,
+            implementation_margin_db=request.link_params.implementation_margin_db,
             link_margin_db=round(margin, 2),
             is_viable=margin > 0,
         )

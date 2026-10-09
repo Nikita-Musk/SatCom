@@ -3,7 +3,6 @@ from ..validation.validators import (
     validate_positive_finite,
     validate_non_negative,
     validate_range,
-    validate_finite,
 )
 from dataclasses import dataclass
 from app.calculations.constants import LIGHT_SPEED

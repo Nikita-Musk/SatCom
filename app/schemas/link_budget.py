@@ -1,21 +1,28 @@
-from pydantic import BaseModel, Field
 from enum import Enum
 
+from pydantic import BaseModel, Field, model_validator
+
+from app.calculations.dvbs2 import DVBS2_MODCODS
+
 class ModulationType(str, Enum):
-    BPSK = "BPSK"
     QPSK = "QPSK"
     PSK8 = "8PSK"
     APSK16 = "16APSK"
     APSK32 = "32APSK"
 
 class FecRate(str, Enum):
-    """FEC коды для DVB-S2 (базовый набор)"""
+    """FEC коды DVB-S2 (ETSI EN 302 307-1, нормальный кадр)"""
+    R_1_4 = "1/4"
+    R_1_3 = "1/3"
+    R_2_5 = "2/5"
     R_1_2 = "1/2"
+    R_3_5 = "3/5"
     R_2_3 = "2/3"
     R_3_4 = "3/4"
     R_4_5 = "4/5"
     R_5_6 = "5/6"
-    R_7_8 = "7/8"
+    R_8_9 = "8/9"
+    R_9_10 = "9/10"
 
 class ClimateZone(str, Enum):
     A = "A"
@@ -43,7 +50,7 @@ class TransmitSide(BaseModel):
 class ReceiveSide(BaseModel):
     antenna_diameter_m: float = Field(..., gt=0, description="Antenna diameter in meters")
     antenna_efficiency: float = Field(0.65, gt=0, le=1.0, description="Antenna efficiency 0-1")
-    noise_figure_db: float = Field(..., gt=0, description="LNB noise figure in dB")
+    noise_figure_db: float = Field(..., ge=0, description="LNB noise figure in dB")
     line_loss_db: float = Field(0.0, ge=0, description="Feedline loss antenna→receiver")
     antenna_noise_temp_k: float = Field(35.0, gt=0, description="Antenna noise temperature in K")
 
@@ -61,16 +68,24 @@ class PropagationParams(BaseModel):
     satellite_position: SatellitePositionParams
     availability_pct: float = Field(99.9, gt=0, le=100, description="Link availability percentage")
     climate_zone: ClimateZone = Field(ClimateZone.K, description="Climate zone for rain attenuation")   
-    elevation_deg: float = Field(None, ge=0, le=360, description="Elevation in deg")
-    slant_range_km: float = Field(None, gt=0, description="Slant range in km (calculated or entered manually)")
+    elevation_deg: float | None = Field(None, ge=0, le=90, description="Elevation in deg (optional manual override)")
+    slant_range_km: float | None = Field(None, gt=0, description="Slant range in km (calculated or entered manually)")
 
 class LinkParams(BaseModel):
     frequency_ghz: float = Field(..., gt=0, description="Carrier frequency in GHz")
     bandwidth_hz: float = Field(..., gt=0, description="Signal bandwidth in Hz")
     modulation: ModulationType = Field(..., description="Modulation")
     fec_rate: FecRate = Field(..., description="FEC code rate")
-    implementation_magin_db: float = Field(1.0, gt=0, description="Implementation margin in dB")
-    roll_off_factor: float = Field(0.20, gt=0.05, le=0.35, description="Roll-off factor")
+    implementation_margin_db: float = Field(1.0, ge=0, description="Implementation margin in dB")
+    roll_off_factor: float = Field(0.20, ge=0.05, le=0.35, description="Roll-off factor")
+
+    @model_validator(mode="after")
+    def _check_modcod_exists(self) -> "LinkParams":
+        if (self.modulation.value, self.fec_rate.value) not in DVBS2_MODCODS:
+            raise ValueError(
+                f"{self.modulation.value} {self.fec_rate.value} is not a DVB-S2 ModCod"
+            )
+        return self
 
 class LinkBudgetRequest(BaseModel):
     transmit_side: TransmitSide
@@ -107,6 +122,7 @@ class PerformanceResult(BaseModel):
 class GeometryResult(BaseModel):
     elevation_deg: float
     slant_range_km: float
+    propagation_delay_ms: float
 
 class LinkBudgetResponse(BaseModel):
     transmit: TransmitResult

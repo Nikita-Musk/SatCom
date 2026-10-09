@@ -2,7 +2,7 @@ import math
 from app.validation.validators import validate_finite, validate_range
 from app.calculations.constants import BELINTERSAT_LON_DEG, GEO_ALTITUDE_KM, EARTH_RADIUS_KM
 from typing import NamedTuple
-from app.calculations.constants import LIGHT_SPEED
+from app.calculations.constants import LIGHT_SPEED_KM_S
 
 class SatelliteGeometry(NamedTuple):
     slant_range_km: float
@@ -46,8 +46,8 @@ def calculate_link_geometry(
     elevation_rad = math.asin((satellite_radius_km * cos_gamma - earth_radius_km) / slant_range_km)
     elevation_deg = math.degrees(elevation_rad)
 
-    # Рассчитаем задержку сигнала (скорость света ~299792 км/с)
-    propagation_delay_ms = (slant_range_km / LIGHT_SPEED) * 1000
+    # Задержка сигнала в одну сторону (скорость света ~299792 км/с)
+    propagation_delay_ms = (slant_range_km / LIGHT_SPEED_KM_S) * 1000
     
     return SatelliteGeometry(
         slant_range_km=round(slant_range_km, 3),

@@ -1,8 +1,9 @@
-import math 
-
+import math
 from dataclasses import dataclass
+
+import numpy as np
+
 from app.validation.validators import (
-    validate_range,
     validate_positive_finite,
     validate_non_negative,
 )
@@ -83,22 +84,9 @@ def _interpolate_ibo_obo(ibo_db: float, table: dict[float, float]) -> float:
     Returns:
         Output Back-Off in dB.
     """
-    keys = sorted(table.keys())
-
-    #Граничные случаи
-    if ibo_db <= keys[0]:
-        return table[keys[0]]
-    if ibo_db >= keys[-1]:
-        return table[keys[-1]]
-    
-    # Линейная интерполяция между ближайшими точками
-    for i in range(len(keys) - 1):
-        ibo_low, ibo_high = keys[i], keys[i + 1]
-        if ibo_low <= ibo_db <= ibo_high:
-            t = (ibo_db - ibo_low) / (ibo_high - ibo_low)
-            obo_low = table[ibo_low]
-            obo_high = table[ibo_high]
-            return obo_low + t * (obo_high - obo_low)
+    keys = sorted(table)
+    # np.interp линейно интерполирует и ограничивает значения на границах таблицы
+    return float(np.interp(ibo_db, keys, [table[k] for k in keys]))
 
 def calculate_obo_from_ibo(
     ibo_db: float,

@@ -31,9 +31,9 @@ def calculate_receiver_noise_temperature(
 
     Example:
         >>> calculate_receiver_noise_temperature(3.0)
-        289.6
+        288.6
     """
-    validate_positive_finite(noise_figure_db=noise_figure_db)
+    validate_non_negative(noise_figure_db=noise_figure_db)
 
     noise_figure_linear = 10 ** (noise_figure_db / 10)
     # Reference temperature T0 = 290 K (ITU-R standard)
@@ -64,8 +64,8 @@ def calculate_system_noise_temperature(
         ValueError: If any parameter fails validation.
 
     Example:
-        >>> calculate_system_noise_temperature(35.0, 289.6, 0.5)
-        374.2
+        >>> round(calculate_system_noise_temperature(35.0, 288.6, 0.5), 1)
+        355.2
     """
     validate_positive_finite(
         antenna_noise_temp_k=antenna_noise_temp_k,
