@@ -20,6 +20,12 @@ npm run dev
 
 Фронтенд проксирует запросы `/api` на бэкенд (порт 8000), поэтому оба сервера должны быть запущены.
 
+## Возможности интерфейса
+
+- **Расчёт** — вкладки Uplink и Downlink для ввода и результатов; экспорт результата в CSV (для Excel) и печать / сохранение в PDF средствами браузера.
+- **Анализ** — перебор любого параметра с графиками запаса и C/N; сравнение всех ModCod (какая комбинация самая быстрая при нужном запасе); обратная задача (какой диаметр антенны, мощность или доступность дают заданный запас).
+- **Сценарии** — сохранение и загрузка наборов параметров в базе, сравнение нескольких сценариев в одной таблице.
+
 ## База данных и модемы
 
 БД выбирается переменными окружения: `DATABASE_URL`, иначе `POSTGRES_USER/PASSWORD/HOST/PORT/DB` (PostgreSQL, как в `docker-compose.yaml`), иначе локальный SQLite `data/satcom.db`. Миграции — Alembic (`alembic upgrade head`; в Docker выполняются при старте).
@@ -45,4 +51,6 @@ cd frontend && npm test && npm run build && npm run lint
 
 - `POST /api/v1/link-budget` — расчёт линии (тело — `LinkBudgetRequest`: `transmit_side`, `receive_side`, `satellite` (EIRP, G/T), `propagation`, `link_params`; см. `/docs`). Недопустимый сценарий (спутник за горизонтом, угол места < 5°) → `422` с понятным сообщением.
 - `GET /api/v1/modcods` — ModCod стандарта DVB-S2.
+- `GET/POST /api/v1/scenarios`, `GET/PUT/DELETE /api/v1/scenarios/{id}` — сохранённые сценарии (409 при совпадении названия).
+- `POST /api/v1/analysis/sweep | modcods | solve | parameters` — перебор параметра, таблица ModCod, подбор значения под целевой запас.
 - `GET /api/v1/modems` — каталог модемов; `GET /api/v1/modems/{id}/modcods` — ModCod и пороги конкретного модема (передаётся в расчёт как `link_params.modem_id`).

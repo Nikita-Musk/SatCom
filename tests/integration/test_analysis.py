@@ -200,3 +200,10 @@ class TestAnalysisApi:
         result = client.post("/api/v1/analysis/solve", json=body).json()
         assert result["status"] == "solved"
         assert result["link_margin_db"] == pytest.approx(3.0, abs=0.01)
+
+    def test_parameters_report_current_values(self, client, request_data):
+        items = {i["key"]: i for i in client.post("/api/v1/analysis/parameters", json=request_data).json()}
+        assert items["tx_power_w"]["current_value"] == 100.0
+        assert items["bandwidth_mhz"]["current_value"] == 36.0
+        assert items["rx_antenna_diameter_m"]["current_value"] == 1.8
+        assert items["availability_pct"]["current_value"] == 99.9

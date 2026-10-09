@@ -160,3 +160,66 @@ export interface ModemInfo {
   min_symbol_rate_msps: number | null
   max_symbol_rate_msps: number | null
 }
+
+export interface ScenarioSummary {
+  id: number
+  name: string
+  description: string
+  updated_at: string
+}
+
+export interface ScenarioOut extends ScenarioSummary {
+  created_at: string
+  request: LinkBudgetRequest
+}
+
+export interface SweepParameterInfo {
+  key: string
+  label: string
+  unit: string
+  current_value: number | null
+}
+
+export interface SweepPoint {
+  value: number
+  link_margin_db: number | null
+  cn_db: number | null
+  cn_uplink_db: number | null
+  cn_downlink_db: number | null
+  eb_n0_db: number | null
+  bit_rate_mbps: number | null
+  is_viable: boolean | null
+  error: string | null
+}
+
+export interface SweepResult {
+  parameter: SweepParameterInfo
+  points: SweepPoint[]
+}
+
+export interface ModCodRow {
+  modulation: string
+  fec_rate: string
+  spectral_efficiency: number
+  required_eb_n0_db: number | null
+  bit_rate_mbps: number | null
+  link_margin_db: number | null
+  is_viable: boolean | null
+  error: string | null
+}
+
+export interface ModCodTable {
+  target_margin_db: number
+  rows: ModCodRow[]
+  best_index: number | null
+}
+
+export interface SolveResult {
+  parameter: SweepParameterInfo
+  status: 'solved' | 'not_bracketed' | 'error'
+  value: number | null
+  link_margin_db: number | null
+  margin_at_low_db: number | null
+  margin_at_high_db: number | null
+  message: string
+}

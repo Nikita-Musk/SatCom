@@ -72,3 +72,9 @@ export function describeCoordinate(value: number, axis: Axis): string {
     axis === 'lat' ? (value >= 0 ? 'с. ш.' : 'ю. ш.') : value >= 0 ? 'в. д.' : 'з. д.'
   return `${Number(Math.abs(value).toFixed(4))}° ${names}`
 }
+
+/** Запись для поля ввода: 55.75 → "55.75N", -60 → "60W". Обратна parseCoordinate. */
+export function formatCoordinate(value: number, axis: Axis): string {
+  const letter = axis === 'lat' ? (value >= 0 ? 'N' : 'S') : value >= 0 ? 'E' : 'W'
+  return `${Number(Math.abs(value).toFixed(6))}${letter}`
+}

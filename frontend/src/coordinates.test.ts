@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeCoordinate, parseCoordinate } from './coordinates'
+import { describeCoordinate, formatCoordinate, parseCoordinate } from './coordinates'
 
 const value = (input: string, axis: 'lat' | 'lon') => {
   const r = parseCoordinate(input, axis)
@@ -62,5 +62,21 @@ describe('describeCoordinate', () => {
   it('describes both hemispheres', () => {
     expect(describeCoordinate(55.75, 'lat')).toBe('55.75° с. ш.')
     expect(describeCoordinate(-60, 'lon')).toBe('60° з. д.')
+  })
+})
+
+describe('formatCoordinate', () => {
+  it('writes the hemisphere letter', () => {
+    expect(formatCoordinate(55.75, 'lat')).toBe('55.75N')
+    expect(formatCoordinate(-33.9, 'lat')).toBe('33.9S')
+    expect(formatCoordinate(-60, 'lon')).toBe('60W')
+    expect(formatCoordinate(37.62, 'lon')).toBe('37.62E')
+  })
+
+  it('is the inverse of parseCoordinate', () => {
+    for (const [value, axis] of [[55.75, 'lat'], [-33.9, 'lat'], [-60, 'lon'], [179.999, 'lon'], [0, 'lat']] as const) {
+      const parsed = parseCoordinate(formatCoordinate(value, axis), axis)
+      expect(parsed.ok && parsed.value).toBe(value)
+    }
   })
 })

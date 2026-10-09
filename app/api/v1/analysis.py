@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.dependencies import get_analysis
 from app.application.analysis import LinkAnalysis
+from app.schemas.link_budget import LinkBudgetRequest
 from app.schemas.analysis import (
     ModCodTable,
     ModCodTableRequest,
@@ -19,6 +20,14 @@ router = APIRouter(prefix="/analysis", tags=["analysis"])
 def list_parameters(analysis: LinkAnalysis = Depends(get_analysis)) -> list[SweepParameterInfo]:
     """Parameters that can be swept or solved for."""
     return analysis.parameters()
+
+
+@router.post("/parameters", response_model=list[SweepParameterInfo])
+def parameters_for_scenario(
+    request: LinkBudgetRequest, analysis: LinkAnalysis = Depends(get_analysis)
+) -> list[SweepParameterInfo]:
+    """The same parameters with their current values in the given scenario (to suggest ranges)."""
+    return analysis.parameters(request)
 
 
 @router.post("/sweep", response_model=SweepResult)

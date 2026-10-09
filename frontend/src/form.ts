@@ -1,4 +1,4 @@
-import { parseCoordinate, type Axis } from './coordinates'
+import { formatCoordinate, parseCoordinate, type Axis } from './coordinates'
 import type { LinkBudgetRequest } from './types'
 
 export interface InterferenceRow {
@@ -208,5 +208,69 @@ export function toRequest(f: FormState): LinkBudgetRequest {
         }
       : undefined,
     antenna_pattern: f.antenna_pattern,
+  }
+}
+
+const text = (value: number | undefined): string => (value === undefined || value === null ? '' : String(value))
+const offsetText = (value: number): string => (value === 0 ? '' : String(value))
+
+/** Обратное к toRequest: поля формы из сохранённого запроса (загрузка сценария). */
+export function fromRequest(r: LinkBudgetRequest): FormState {
+  const { transmit_side: tx, receive_side: rx, propagation: prop, link_params: link } = r
+  return {
+    gs_latitude: formatCoordinate(prop.ground_station.latitude_deg, 'lat'),
+    gs_longitude: formatCoordinate(prop.ground_station.longitude_deg, 'lon'),
+    gs_altitude_m: text(prop.ground_station.altitude_m),
+    sat_longitude: formatCoordinate(prop.satellite_position.longitude_deg, 'lon'),
+    availability_pct: text(prop.availability_pct),
+    polarization_tilt_deg: text(prop.polarization_tilt_deg),
+
+    bandwidth_mhz: text(link.bandwidth_hz / 1e6),
+    modem_id: text(link.modem_id),
+    modulation: link.modulation,
+    fec_rate: link.fec_rate,
+    roll_off: text(link.roll_off_factor),
+    implementation_margin_db: text(link.implementation_margin_db),
+
+    uplink_frequency_ghz: text(link.uplink_frequency_ghz),
+    tx_power_w: text(tx.tx_power_w),
+    amplifier_enabled: tx.amplifier !== undefined && tx.amplifier !== null,
+    amplifier_type: tx.amplifier?.type ?? defaultForm.amplifier_type,
+    amplifier_ibo_db: text(tx.amplifier?.ibo_db ?? undefined),
+    tx_losses_db: text(tx.tx_losses_db),
+    tx_diameter_m: text(tx.antenna_diameter_m),
+    tx_efficiency: text(tx.antenna_efficiency),
+    tx_pointing_error_deg: text(tx.pointing_error_deg),
+    tx_polarization_error_deg: text(tx.polarization_error_deg),
+    sat_g_over_t_db_k: text(r.satellite.g_over_t_db_k),
+
+    downlink_frequency_ghz: text(link.downlink_frequency_ghz),
+    sat_eirp_dbw: text(r.satellite.eirp_dbw),
+    rx_diameter_m: text(rx.antenna_diameter_m),
+    rx_efficiency: text(rx.antenna_efficiency),
+    noise_figure_db: text(rx.noise_figure_db),
+    line_loss_db: text(rx.line_loss_db),
+    antenna_noise_temp_k: text(rx.antenna_noise_temp_k),
+    rx_pointing_error_deg: text(rx.pointing_error_deg),
+    rx_polarization_error_deg: text(rx.polarization_error_deg),
+
+    antenna_pattern: r.antenna_pattern,
+    adjacent_satellites: r.adjacent_satellites.map((a) => ({
+      name: a.name ?? '',
+      longitude: formatCoordinate(a.longitude_deg, 'lon'),
+      eirp_dbw: text(a.eirp_dbw),
+      bandwidth_mhz: text(a.bandwidth_mhz ?? undefined),
+      center_offset_mhz: offsetText(a.center_offset_mhz),
+      orthogonal_polarization: a.orthogonal_polarization,
+    })),
+    reuse_enabled: r.frequency_reuse !== undefined && r.frequency_reuse !== null,
+    station_xpd_db: text(r.frequency_reuse?.station_xpd_db ?? undefined) || defaultForm.station_xpd_db,
+    satellite_xpd_db: text(r.frequency_reuse?.satellite_xpd_db ?? undefined) || defaultForm.satellite_xpd_db,
+    interference: r.interference.map((i) => ({
+      name: i.name,
+      c_over_i_db: text(i.c_over_i_db),
+      bandwidth_mhz: text(i.bandwidth_mhz ?? undefined),
+      center_offset_mhz: offsetText(i.center_offset_mhz),
+    })),
   }
 }

@@ -9,6 +9,9 @@
   --ok-bg: #e4f5ec;
   --bad: #b42318;
   --bad-bg: #fde8e6;
+  --series-up: #d9822b;
+  --series-down: #2a9d8f;
+  --best-bg: #e4f5ec;
   color-scheme: light dark;
 }
 
@@ -24,6 +27,9 @@
     --ok-bg: #12301f;
     --bad: #ff8a80;
     --bad-bg: #3a1815;
+    --series-up: #f0a45a;
+    --series-down: #55c4b6;
+    --best-bg: #12301f;
   }
 }
 
@@ -146,3 +152,40 @@ td.unit-cell { color: var(--muted); padding-left: 8px; width: 4.5em; }
 fieldset h4 { margin: 16px 0 6px; font-size: 14px; }
 .results { margin-top: 8px; }
 .card + .card, .grid + .grid { margin-top: 0; }
+
+.nav .tabs { margin-top: 0; }
+
+.chart { margin: 12px 0; }
+.chart svg { width: 100%; height: auto; max-width: 720px; display: block; }
+.chart .grid-line { stroke: var(--border); stroke-width: 1; }
+.chart .axis { stroke: var(--muted); stroke-width: 1; }
+.chart .reference-line { stroke: var(--bad); stroke-width: 1; stroke-dasharray: 5 4; }
+.chart .tick { fill: var(--muted); font-size: 11px; }
+.chart .axis-label { fill: var(--text); font-size: 12px; }
+.chart .legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); }
+.chart .legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; border-radius: 2px; }
+
+.verdict-line { padding: 10px 14px; border-radius: 8px; margin: 12px 0; }
+.verdict-line.ok { background: var(--ok-bg); color: var(--ok); }
+.verdict-line.bad { background: var(--bad-bg); color: var(--bad); }
+
+th { text-align: left; font-weight: 600; font-size: 13px; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); }
+.modcod-table td, .modcod-table th, .compare-table td, .compare-table th { padding-right: 14px; }
+.modcod-table tr.best td { background: var(--best-bg); font-weight: 600; }
+.modcod-table tr.muted td { color: var(--muted); }
+.compare-table .best-cell { background: var(--best-bg); font-weight: 700; }
+.cell-ok { color: var(--ok); font-weight: 600; }
+.cell-bad { color: var(--bad); font-weight: 600; }
+.row-actions { white-space: nowrap; text-align: right; }
+.row-actions button { padding: 5px 12px; margin-left: 6px; }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--muted); }
+
+.print-only { display: none; }
+@media print {
+  .no-print, nav, form, header p, .tabs, .actions { display: none !important; }
+  .print-only { display: block; }
+  body { background: #fff; color: #000; }
+  .card { break-inside: avoid; border-color: #bbb; }
+  main { max-width: none; padding: 0; }
+}

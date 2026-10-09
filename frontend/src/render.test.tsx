@@ -1,8 +1,11 @@
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { Analysis } from './Analysis'
 import App from './App'
+import { Chart } from './Chart'
+import { Scenarios } from './Scenarios'
 import response from './fixtures/response.json'
-import { defaultForm } from './form'
+import { defaultForm, toRequest } from './form'
 import { DownlinkInputs, GeneralInputs, InterferenceEditor, UplinkInputs } from './Inputs'
 import { DownlinkResults, Summary, UplinkResults } from './Results'
 import type { LinkBudgetResponse } from './types'
@@ -96,5 +99,55 @@ describe('rendering', () => {
     expect(off).not.toContain('XPD антенны станции')
     expect(on).toContain('XPD антенны станции')
     expect(on).toContain('P.618')
+  })
+
+  it('shows the three sections in the navigation', () => {
+    const html = renderToString(<App />)
+    for (const name of ['Расчёт', 'Анализ', 'Сценарии']) expect(html).toContain(name)
+  })
+
+  it('renders a chart with lines, ticks, a reference line and a legend', () => {
+    const html = renderToString(
+      <Chart
+        xLabel="Диаметр, м"
+        yLabel="Запас, дБ"
+        referenceY={0}
+        series={[{ name: 'Запас', color: 'red', points: [{ x: 1, y: -2 }, { x: 2, y: 1 }, { x: 3, y: 4 }] }]}
+      />,
+    )
+    expect(html).toContain('<polyline')
+    expect(html).toContain('reference-line')
+    expect(html).toContain('Диаметр, м')
+    expect(html).toContain('Запас')
+    expect((html.match(/<circle/g) ?? []).length).toBe(3)
+  })
+
+  it('renders an empty chart message instead of crashing', () => {
+    expect(renderToString(<Chart xLabel="x" yLabel="y" series={[]} />)).toContain('Нет точек')
+  })
+
+  it('renders a chart whose values are all equal', () => {
+    const html = renderToString(
+      <Chart xLabel="x" yLabel="y" series={[{ name: 'a', color: 'red', points: [{ x: 1, y: 5 }, { x: 2, y: 5 }] }]} />,
+    )
+    expect(html).toContain('<polyline')
+    expect(html).not.toContain('NaN')
+  })
+
+  it('renders the analysis tools', () => {
+    const html = renderToString(<Analysis buildRequest={() => toRequest(defaultForm)} />)
+    for (const name of ['Перебор параметра', 'Сравнение ModCod', 'Подбор значения']) expect(html).toContain(name)
+    expect(html).toContain('Построить')
+  })
+
+  it('renders the scenario manager and offers to update the open scenario', () => {
+    const request = () => toRequest(defaultForm)
+    const empty = renderToString(<Scenarios buildRequest={request} onLoad={noop} active={null} />)
+    expect(empty).toContain('Сохранить как новый')
+    expect(empty).not.toContain('Обновить «')
+    const active = { id: 1, name: 'Москва', description: '', updated_at: '2026-10-09T12:00:00Z' }
+    const open = renderToString(<Scenarios buildRequest={request} onLoad={noop} active={active} />)
+    expect(open).toContain('Обновить «')
+    expect(open).toContain('Москва')
   })
 })

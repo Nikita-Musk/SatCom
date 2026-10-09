@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultForm, toRequest } from './form'
+import { defaultForm, fromRequest, toRequest, type FormState } from './form'
 
 describe('toRequest', () => {
   it('maps the default form to an API request', () => {
@@ -84,5 +84,66 @@ describe('toRequest', () => {
     const r = toRequest({ ...defaultForm, reuse_enabled: true, station_xpd_db: '28', antenna_pattern: 'ITU-R S.465-6' })
     expect(r.frequency_reuse).toEqual({ station_xpd_db: 28, satellite_xpd_db: 30 })
     expect(r.antenna_pattern).toBe('ITU-R S.465-6')
+  })
+})
+
+const richForm: FormState = {
+  ...defaultForm,
+  gs_latitude: '33.9S',
+  gs_longitude: '60W',
+  sat_longitude: '30W',
+  modem_id: '3',
+  amplifier_enabled: true,
+  amplifier_type: 'SSPA',
+  amplifier_ibo_db: '3',
+  tx_pointing_error_deg: '0.1',
+  rx_polarization_error_deg: '5',
+  antenna_pattern: 'ITU-R S.465-6',
+  reuse_enabled: true,
+  station_xpd_db: '28',
+  adjacent_satellites: [
+    { name: 'Сосед', longitude: '28W', eirp_dbw: '48.5', bandwidth_mhz: '72', center_offset_mhz: '5', orthogonal_polarization: true },
+  ],
+  interference: [{ name: 'Интермод', c_over_i_db: '24,5', bandwidth_mhz: '10', center_offset_mhz: '-3' }],
+}
+
+describe('fromRequest', () => {
+  it('is the inverse of toRequest for the default form', () => {
+    const request = toRequest(defaultForm)
+    expect(toRequest(fromRequest(request))).toEqual(request)
+  })
+
+  it('is the inverse of toRequest for a form with every optional block', () => {
+    const request = toRequest(richForm)
+    expect(toRequest(fromRequest(request))).toEqual(request)
+  })
+
+  it('survives a JSON roundtrip like the one through the API', () => {
+    const request = JSON.parse(JSON.stringify(toRequest(richForm)))
+    expect(toRequest(fromRequest(request))).toEqual(toRequest(richForm))
+  })
+
+  it('shows coordinates with hemisphere letters', () => {
+    const form = fromRequest(toRequest(richForm))
+    expect(form.gs_latitude).toBe('33.9S')
+    expect(form.gs_longitude).toBe('60W')
+    expect(form.adjacent_satellites[0].longitude).toBe('28W')
+  })
+
+  it('restores the optional blocks and leaves empty strings for missing values', () => {
+    const plain = fromRequest(toRequest(defaultForm))
+    expect(plain.amplifier_enabled).toBe(false)
+    expect(plain.reuse_enabled).toBe(false)
+    expect(plain.modem_id).toBe('')
+    expect(plain.amplifier_ibo_db).toBe('')
+    const rich = fromRequest(toRequest(richForm))
+    expect(rich.amplifier_enabled).toBe(true)
+    expect(rich.amplifier_ibo_db).toBe('3')
+    expect(rich.station_xpd_db).toBe('28')
+    expect(rich.modem_id).toBe('3')
+  })
+
+  it('converts bandwidth back to MHz', () => {
+    expect(fromRequest(toRequest(defaultForm)).bandwidth_mhz).toBe('36')
   })
 })
