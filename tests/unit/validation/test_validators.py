@@ -104,6 +104,13 @@ class TestValidateRange:
         with pytest.raises(ValueError):
             validate_range(math.inf, 0.0001, 1.0, "efficiency")
 
+    def test_validate_range_directly(self):
+        with pytest.raises(ValueError):
+            validate_range(-1.0, 0.01, 89.9, "test")
+    
+        with pytest.raises(ValueError):
+            validate_range(90.0, 0.01, 89.9, "test")
+
 class TestValidateFinite:
     def test_accepts_negative(self):
         validate_finite(gain_db=-3.0)
