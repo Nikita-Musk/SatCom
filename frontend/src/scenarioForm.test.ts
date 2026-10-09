@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultBudgetForm, fromBudgetRequest, toBudgetRequest, type BudgetForm } from './budgetForm'
+import { defaultBudgetForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetRequest } from './budgetTypes'
 import { bestIndex, COMPARISON_METRICS } from './compare'
 import budgetResponse from './fixtures/budget-response.json'
@@ -23,6 +23,14 @@ const filled: BudgetForm = {
   uplink_availability_pct: '99.7',
   rainfall_map: 'ITU-R P.837-6',
   solve_for: 'downlink_antenna_diameter',
+  neighbours: [
+    { longitude: '45E', name: 'Соседний', power_offset_db: '-2', bandwidth_mhz: '', center_offset_mhz: '5', orthogonal: false },
+    { longitude: '39.5E', name: '', power_offset_db: '', bandwidth_mhz: '27', center_offset_mhz: '', orthogonal: true },
+  ],
+  antenna_pattern: 'ITU-R S.465-6',
+  reuse: true,
+  station_xpd_db: '32',
+  satellite_xpd_db: '',
 }
 
 /** Как приходит с сервера: пропущенные необязательные поля — null. */
@@ -72,6 +80,48 @@ describe('fromBudgetRequest', () => {
     const form = fromBudgetRequest(request)
     expect(form.rate_value).toBe('')
     expect(form.solve_for).toBe('information_rate')
+  })
+})
+
+describe('neighbours and reuse in the form', () => {
+  it('are left out of the request when not used (AUTO)', () => {
+    const request = toBudgetRequest(defaultBudgetForm)
+    expect(request.adjacent_satellites).toBeUndefined()
+    expect(request.antenna_pattern).toBeUndefined()
+    expect(request.frequency_reuse).toBeUndefined()
+  })
+
+  it('are sent with their own fields and read back', () => {
+    const request = toBudgetRequest(filled)
+    expect(request.adjacent_satellites).toEqual([
+      { longitude_deg: 45, name: 'Соседний', power_offset_db: -2, bandwidth_mhz: undefined, center_offset_mhz: 5, orthogonal_polarization: undefined },
+      { longitude_deg: 39.5, name: undefined, power_offset_db: undefined, bandwidth_mhz: 27, center_offset_mhz: undefined, orthogonal_polarization: true },
+    ])
+    expect(request.antenna_pattern).toBe('ITU-R S.465-6')
+    expect(request.frequency_reuse).toEqual({ station_xpd_db: 32, satellite_xpd_db: undefined })
+    const form = fromBudgetRequest(request)
+    expect(form.neighbours.map((n) => n.longitude)).toEqual(['45E', '39.5E'])
+    expect(form.neighbours[1].orthogonal).toBe(true)
+    expect(form.reuse).toBe(true)
+    expect(form.station_xpd_db).toBe('32')
+  })
+
+  it('does not send the pattern without neighbours', () => {
+    expect(toBudgetRequest({ ...defaultBudgetForm, antenna_pattern: 'ITU-R S.465-6' }).antenna_pattern).toBeUndefined()
+  })
+
+  it('reuse without numbers is the AUTO isolation, an empty object', () => {
+    expect(toBudgetRequest({ ...defaultBudgetForm, reuse: true }).frequency_reuse).toEqual({ station_xpd_db: undefined, satellite_xpd_db: undefined })
+  })
+
+  it('a neighbour without a longitude is a missing required field, with its number', () => {
+    const form = { ...defaultBudgetForm, neighbours: [emptyNeighbour(), { ...emptyNeighbour(), longitude: '45E' }, emptyNeighbour()] }
+    expect(missingRequired(form)).toEqual(['Долгота соседнего спутника 1', 'Долгота соседнего спутника 3'])
+    expect(() => toBudgetRequest(form)).toThrow(/Долгота \(сосед 1\)/)
+  })
+
+  it('a neighbour with a letter-less number in the wrong hemisphere range is rejected by name', () => {
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, neighbours: [{ ...emptyNeighbour(), longitude: '200E' }] })).toThrow(/сосед 1/)
   })
 })
 

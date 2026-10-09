@@ -288,3 +288,32 @@ describe('catalog pickers', () => {
     expect(text(renderToString(<SatellitePicker label="Сосед" onPick={noop} />))).toContain('включая дрейфующие')
   })
 })
+
+describe('neighbour satellites and reuse in the inputs', () => {
+  const withNeighbour: BudgetForm = { ...defaultBudgetForm, neighbours: [{ longitude: '45E', name: '', power_offset_db: '', bandwidth_mhz: '', center_offset_mhz: '', orthogonal: false }], reuse: true }
+
+  it('the full form offers adding a neighbour and the reuse switch; the quick form does not', () => {
+    const full = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    expect(full).toContain('Добавить соседний спутник')
+    expect(full).toContain('кросс-поляризационная помеха')
+    expect(full).not.toContain('Сосед 1')
+    const quick = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    expect(quick).not.toContain('Добавить соседний спутник')
+  })
+
+  it('a neighbour row has its picker, a required longitude and AUTO hints', () => {
+    const html = text(renderToString(<BudgetGeneralInputs form={withNeighbour} update={noop} modems={[]} modcods={[]} />))
+    expect(html).toContain('Сосед 1')
+    expect(html).toContain('Долгота соседнего спутника')
+    expect(html).toContain('AUTO (ITU-R S.580-6)')
+    expect(html).toContain('AUTO: 0 (сеть того же класса)')
+    expect(html).toContain('Убрать соседа 1')
+    expect(html).toContain('Изоляция по кросс-поляризации антенны станции')
+  })
+
+  it('the report shows the neighbour table', () => {
+    const html = text(renderToString(<BudgetReportView response={response} />))
+    expect(html).toContain('Соседние спутники (интерференция по диаграммам направленности)')
+    expect(html).toContain('NEIGHBOUR-A')
+  })
+})

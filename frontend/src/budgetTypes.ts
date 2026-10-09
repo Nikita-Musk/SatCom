@@ -29,6 +29,22 @@ export interface InterferenceDensities {
   co_channel_dbhz?: number
 }
 
+export interface AdjacentSatelliteParams {
+  longitude_deg: number
+  name?: string
+  power_offset_db?: number
+  bandwidth_mhz?: number
+  center_offset_mhz?: number
+  orthogonal_polarization?: boolean
+}
+
+export interface FrequencyReuseParams {
+  station_xpd_db?: number
+  satellite_xpd_db?: number
+}
+
+export type AntennaPattern = 'ITU-R S.580-6' | 'ITU-R S.465-6'
+
 export interface BudgetRequest {
   uplink: {
     site: BudgetSite
@@ -81,6 +97,9 @@ export interface BudgetRequest {
     system_margin_db?: number
   }
   availability: { overall_pct: number; uplink_pct?: number }
+  adjacent_satellites?: AdjacentSatelliteParams[]
+  antenna_pattern?: AntennaPattern
+  frequency_reuse?: FrequencyReuseParams
   rainfall_map: string
   solve_for?: SolveFor
 }
@@ -115,6 +134,7 @@ export interface InterferenceBreakdown {
   adjacent_satellite_db: number | null
   co_channel_db: number | null
   intermodulation_db: number | null
+  cross_polar_db: number | null
 }
 
 export interface UplinkCase {
@@ -190,10 +210,28 @@ export interface LegGeneral {
   xpd_rain_db: number | null
 }
 
+export interface AdjacentLeg {
+  visible: boolean
+  separation_deg: number
+  discrimination_db: number | null
+  overlap_pct: number
+  csat_over_asio_dbhz: number | null
+}
+
+export interface AdjacentSatelliteResult {
+  name: string
+  longitude_deg: number
+  pattern: string
+  orthogonal_polarization: boolean
+  uplink: AdjacentLeg
+  downlink: AdjacentLeg
+}
+
 export interface BudgetResponse {
   mode: 'sized' | 'eirp' | 'hpa_power'
   solution: Solution | null
   assumptions: Assumption[]
+  adjacent_satellites: AdjacentSatelliteResult[]
   derived: {
     effective_sfd_dbw_m2: number
     antenna_noise_k: number

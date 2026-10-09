@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BACKOFF_SOURCE, budgetToCsv, buildReport, describeSolution, formatReportCell } from './budgetReport'
+import { BACKOFF_SOURCE, budgetToCsv, buildReport, describeAssumption, describeSolution, formatReportCell } from './budgetReport'
 import response from './fixtures/budget-response.json'
 import solutionFixture from './fixtures/budget-solution.json'
 import type { BudgetResponse, Solution } from './budgetTypes'
@@ -14,6 +14,7 @@ describe('buildReport', () => {
   it('has the sections of the SatMaster report in order', () => {
     expect(sections.map((s) => s.title)).toEqual([
       'Вычисленные исходные данные',
+      'Соседние спутники (интерференция по диаграммам направленности)',
       'Calculations at Saturation',
       'General Calculations',
       'Uplink Calculation',
@@ -174,5 +175,43 @@ describe('describeSolution', () => {
     const rate = describeSolution(solution({ target: 'information_rate', unit: 'Мбит/с', status: 'not_reachable', value: 0.001, range_low: 0.001, margin_db: -1 }), found)
     expect(rate.detail).toContain('минимальная скорость')
     expect(rate.detail).toContain('0,001 Мбит/с')
+  })
+})
+
+
+describe('neighbours and cross-polar reuse in the report', () => {
+  const sections = buildReport(r)
+  const neighbours = sections.find((s) => s.title.startsWith('Соседние спутники'))!
+
+  it('lists angle, discrimination, overlap and density for every leg of the neighbour', () => {
+    expect(neighbours.columns).toEqual(['Uplink', 'Downlink'])
+    expect(neighbours.rows).toHaveLength(4)
+    const density = neighbours.rows.find((x) => x.label.endsWith('Csat/ASIo'))!
+    expect(density.label).toContain('NEIGHBOUR-A')
+    expect(density.values).toEqual([r.adjacent_satellites[0].uplink.csat_over_asio_dbhz, r.adjacent_satellites[0].downlink.csat_over_asio_dbhz])
+    expect(neighbours.rows[0].values).toEqual([r.adjacent_satellites[0].uplink.separation_deg, r.adjacent_satellites[0].downlink.separation_deg])
+  })
+
+  it('has no neighbour section when there are no neighbours', () => {
+    const without = buildReport({ ...r, adjacent_satellites: [] })
+    expect(without.some((s) => s.title.startsWith('Соседние спутники'))).toBe(false)
+  })
+
+  it('shows the cross-polar C/XPI of every leg and of the total', () => {
+    for (const title of ['Uplink Calculation', 'Downlink Calculation', 'Totals per Carrier (End-to-End)']) {
+      const row = sections.find((s) => s.title === title)!.rows.find((x) => x.label.startsWith('C/XPI'))!
+      expect(row.values.every((v) => typeof v === 'number'), title).toBe(true)
+    }
+    const up = sections.find((s) => s.title === 'Uplink Calculation')!.rows.find((x) => x.label.startsWith('C/XPI'))!
+    expect((up.values[1] as number) < (up.values[0] as number)).toBe(true) // дождь на uplink ухудшает развязку
+  })
+
+  it('names the automatic choices made for neighbours and reuse', () => {
+    const find = (key: string) => describeAssumption(r.assumptions.find((a) => a.key === key)!)
+    expect(find('antenna_pattern').label).toContain('Диаграмма направленности')
+    expect(find('antenna_pattern').value).toBe('ITU-R S.580-6')
+    expect(find('adjacent_satellites[0].power_offset_db').label).toBe('Сосед 1: превышение мощности над нашей несущей')
+    expect(find('frequency_reuse.station_xpd_db').label).toContain('Повторное использование частот')
+    expect(find('frequency_reuse.station_xpd_db').value).toContain('30')
   })
 })

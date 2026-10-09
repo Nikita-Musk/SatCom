@@ -3,12 +3,15 @@ from collections.abc import Callable
 from app.application.auto_inputs import (
     TYPICAL_ALLOCATION_STEP_MHZ,
     TYPICAL_ANTENNA_EFFICIENCY,
+    TYPICAL_ANTENNA_PATTERN,
     TYPICAL_COUPLING_LOSS_DB,
     TYPICAL_HPA_TYPE,
     TYPICAL_MISPOINT_LOSS_DB,
     TYPICAL_POLARIZATION_TILT_DEG,
     TYPICAL_ROLL_OFF,
+    TYPICAL_SATELLITE_XPD_DB,
     TYPICAL_SPACING_FACTOR,
+    TYPICAL_STATION_XPD_DB,
     TYPICAL_TRANSPONDER_TYPE,
     Assumption,
     AutoInputs,
@@ -16,8 +19,16 @@ from app.application.auto_inputs import (
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
 from app.calculations.constants import DEFAULT_LNB_NOISE_FIGURE_DB
+from app.domain.adjacent_satellite import (
+    AdjacentLegAssessment,
+    AdjacentSatellite,
+    AdjacentSatelliteAssessment,
+    assess,
+    combined_density_dbhz,
+)
 from app.domain.antenna import Antenna
 from app.domain.carrier_budget import (
+    FrequencyReuse,
     Attenuation,
     AvailabilityTarget,
     BudgetPropagation,
@@ -42,6 +53,8 @@ from app.domain.modem import Modem, ModemRepository
 from app.domain.units import Distance, Frequency
 from app.domain.waveform import ModCod, ModCodCatalog
 from app.schemas.budget import (
+    AdjacentLegDto,
+    AdjacentSatelliteResult,
     AssumptionDto,
     AttenuationResult,
     BudgetRequest,
@@ -89,6 +102,7 @@ def _interference(i: InterferenceBreakdown) -> InterferenceResult:
         adjacent_satellite_db=_finite(i.adjacent_satellite_db),
         co_channel_db=_finite(i.co_channel_db),
         intermodulation_db=_finite(i.intermodulation_db),
+        cross_polar_db=_finite(i.cross_polar_db),
     )
 
 
@@ -118,17 +132,20 @@ class CalculateCarrierBudget:
 
     def run(self, request: BudgetRequest) -> BudgetRun:
         """One calculation, ignoring `solve_for` (the solver calls this repeatedly)."""
-        budget, assumptions = self._build(request)
+        budget, assumptions, adjacent = self._build(request)
         up = request.uplink
         if up.eirp_dbw is None and up.hpa_power_w is None:
-            return BudgetRun("sized", budget, budget.sized(), assumptions)
+            return BudgetRun("sized", budget, budget.sized(), assumptions, adjacent)
         if up.eirp_dbw is not None:
-            return self._evaluated("eirp", budget, up.eirp_dbw, assumptions)
+            return self._evaluated("eirp", budget, up.eirp_dbw, assumptions, adjacent)
         assert up.hpa_power_w is not None
-        return self._evaluated("hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w), assumptions)
+        return self._evaluated(
+            "hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w), assumptions, adjacent
+        )
 
     def response_of(self, run: BudgetRun) -> BudgetResponse:
         response = self._to_response(run.mode, run.budget, run.result)
+        response.adjacent_satellites = [self._adjacent(a) for a in run.adjacent]
         notes = list(run.assumptions)
         if run.result.antenna_noise_is_automatic:
             notes.append(Assumption("downlink.antenna_noise_temperature_k", _r(run.result.antenna_noise_k), "К", "computed"))
@@ -140,8 +157,14 @@ class CalculateCarrierBudget:
         return response
 
     @staticmethod
-    def _evaluated(mode: Mode, budget: CarrierBudget, eirp_dbw: float, assumptions: tuple[Assumption, ...]) -> BudgetRun:
-        return BudgetRun(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)), assumptions)
+    def _evaluated(
+        mode: Mode,
+        budget: CarrierBudget,
+        eirp_dbw: float,
+        assumptions: tuple[Assumption, ...],
+        adjacent: tuple[AdjacentSatelliteAssessment, ...],
+    ) -> BudgetRun:
+        return BudgetRun(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)), assumptions, adjacent)
 
     # --- DTO → domain -------------------------------------------------------------------
 
@@ -188,12 +211,17 @@ class CalculateCarrierBudget:
         )
 
     @staticmethod
-    def _densities(p: InterferenceDensityParams | None, leg: str, auto: AutoInputs) -> InterferenceDensities:
+    def _densities(
+        p: InterferenceDensityParams | None, leg: str, auto: AutoInputs, neighbours_dbhz: list[float] | None = None
+    ) -> InterferenceDensities:
         kinds = {
             "adjacent_channel": None if p is None else p.adjacent_channel_dbhz,
             "adjacent_satellite": None if p is None else p.adjacent_satellite_dbhz,
             "co_channel": None if p is None else p.co_channel_dbhz,
         }
+        manual = kinds["adjacent_satellite"]
+        if neighbours_dbhz:
+            kinds["adjacent_satellite"] = 0.0  # учтено расчётом по списку соседних спутников: «не учитывается» не пишем
         missing = [name for name, value in kinds.items() if value is None]
         if len(missing) == len(kinds):
             auto.note(f"{leg}.interference", None, "дБ·Гц", "not_accounted")
@@ -201,10 +229,67 @@ class CalculateCarrierBudget:
             for name in missing:
                 auto.note(f"{leg}.interference.{name}", None, "дБ·Гц", "not_accounted")
         inf = math.inf
+        # Соседние спутники из списка и введённая вручную плотность складываются как независимые помехи
+        satellites = combined_density_dbhz(([] if manual is None else [manual]) + [d for d in neighbours_dbhz or [] if math.isfinite(d)])
         return InterferenceDensities(
             inf if kinds["adjacent_channel"] is None else kinds["adjacent_channel"],
-            inf if kinds["adjacent_satellite"] is None else kinds["adjacent_satellite"],
+            satellites,
             inf if kinds["co_channel"] is None else kinds["co_channel"],
+        )
+
+    @staticmethod
+    def _adjacent_satellites(
+        request: BudgetRequest, uplink_site: StationSite, downlink_site: StationSite, auto: AutoInputs
+    ) -> tuple[AdjacentSatelliteAssessment, ...]:
+        """Interference of the listed neighbours from the station antenna patterns (empty list: none)."""
+        if not request.adjacent_satellites:
+            return ()
+        pattern = auto.pick_text("antenna_pattern", request.antenna_pattern, TYPICAL_ANTENNA_PATTERN)
+        own_bandwidth = Frequency.from_mhz(request.satellite.transponder.bandwidth_mhz)
+        result = []
+        for index, p in enumerate(request.adjacent_satellites):
+            key = f"adjacent_satellites[{index}]"
+            neighbour = AdjacentSatellite(
+                name=p.name or f"{abs(p.longitude_deg):g}°{'E' if p.longitude_deg >= 0 else 'W'}",
+                longitude_deg=p.longitude_deg,
+                power_offset_db=auto.pick(f"{key}.power_offset_db", p.power_offset_db, 0.0, "дБ"),
+                bandwidth=None if p.bandwidth_mhz is None else Frequency.from_mhz(p.bandwidth_mhz),
+                center_offset_hz=auto.pick(f"{key}.center_offset_mhz", p.center_offset_mhz, 0.0, "МГц", record=False) * 1e6,
+                orthogonal_polarization=bool(p.orthogonal_polarization),
+            )
+            if p.bandwidth_mhz is None:
+                auto.note(f"{key}.bandwidth_mhz", request.satellite.transponder.bandwidth_mhz, "МГц", "typical")
+            result.append(assess(neighbour, uplink_site, downlink_site, request.satellite.longitude_deg, own_bandwidth, pattern))
+        return tuple(result)
+
+    @staticmethod
+    def _frequency_reuse(request: BudgetRequest, auto: AutoInputs) -> FrequencyReuse | None:
+        reuse = request.frequency_reuse
+        if reuse is None:
+            return None
+        return FrequencyReuse(
+            station_xpd_db=auto.pick("frequency_reuse.station_xpd_db", reuse.station_xpd_db, TYPICAL_STATION_XPD_DB, "дБ"),
+            satellite_xpd_db=auto.pick("frequency_reuse.satellite_xpd_db", reuse.satellite_xpd_db, TYPICAL_SATELLITE_XPD_DB, "дБ"),
+        )
+
+    @staticmethod
+    def _adjacent(a: AdjacentSatelliteAssessment) -> AdjacentSatelliteResult:
+        def leg(x: AdjacentLegAssessment) -> AdjacentLegDto:
+            return AdjacentLegDto(
+                visible=x.visible,
+                separation_deg=_r(x.separation_deg, 3),
+                discrimination_db=_finite(x.discrimination_db),
+                overlap_pct=_r(x.overlap_fraction * 100, 1),
+                csat_over_asio_dbhz=_finite(x.density_dbhz),
+            )
+
+        return AdjacentSatelliteResult(
+            name=a.satellite.name,
+            longitude_deg=a.satellite.longitude_deg,
+            pattern=a.pattern,
+            orthogonal_polarization=a.satellite.orthogonal_polarization,
+            uplink=leg(a.uplink),
+            downlink=leg(a.downlink),
         )
 
     def _carrier(self, request: BudgetRequest, modcod: ModCod, auto: AutoInputs) -> CarrierSpec:
@@ -229,7 +314,9 @@ class CalculateCarrierBudget:
         rate_mbps = c.information_rate_mbps if c.information_rate_mbps is not None else 1.0
         return CarrierSpec(modcod, rate_mbps * 1e6, overhead, roll_off, **options)
 
-    def _build(self, request: BudgetRequest) -> tuple[CarrierBudget, tuple[Assumption, ...]]:
+    def _build(
+        self, request: BudgetRequest
+    ) -> tuple[CarrierBudget, tuple[Assumption, ...], tuple[AdjacentSatelliteAssessment, ...]]:
         auto = AutoInputs()
         up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
         propagation = self._propagation_factory(int(request.rainfall_map[-1]))
@@ -241,6 +328,7 @@ class CalculateCarrierBudget:
 
         uplink_site = self._site(up.site, "uplink", auto, propagation)
         downlink_site = self._site(down.site, "downlink", auto, propagation)
+        adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
         if up.hpa_c_over_imo_dbhz is None:
             auto.note("uplink.hpa_c_over_imo_dbhz", None, "дБ·Гц", "not_accounted")
         if tp.c_over_im_db is None:
@@ -248,7 +336,7 @@ class CalculateCarrierBudget:
         budget = CarrierBudget(
             uplink=UplinkSpec(
                 site=uplink_site,
-                interference=self._densities(up.interference, "uplink", auto),
+                interference=self._densities(up.interference, "uplink", auto, [a.uplink.density_dbhz for a in adjacent]),
                 hpa_c_over_imo_dbhz=math.inf if up.hpa_c_over_imo_dbhz is None else up.hpa_c_over_imo_dbhz,
                 hpa_output_backoff_db=up.hpa_output_backoff_db,
                 power_control_db=auto.pick("uplink.power_control_db", up.power_control_db, 0.0, "дБ", record=False),
@@ -257,7 +345,7 @@ class CalculateCarrierBudget:
             ),
             downlink=DownlinkSpec(
                 site=downlink_site,
-                interference=self._densities(down.interference, "downlink", auto),
+                interference=self._densities(down.interference, "downlink", auto, [a.downlink.density_dbhz for a in adjacent]),
                 antenna_noise_temperature_k=down.antenna_noise_temperature_k,
                 lnb_noise_figure_db=down.lnb_noise_figure_db,
                 lnb_temperature_k=down.lnb_temperature_k,
@@ -282,8 +370,9 @@ class CalculateCarrierBudget:
             carrier=carrier,
             availability=AvailabilityTarget(request.availability.overall_pct, request.availability.uplink_pct),
             propagation=propagation,
+            frequency_reuse=self._frequency_reuse(request, auto),
         )
-        return budget, tuple(auto.items)
+        return budget, tuple(auto.items), adjacent
 
     # --- domain → DTO -------------------------------------------------------------------
 

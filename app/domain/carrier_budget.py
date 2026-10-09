@@ -96,6 +96,21 @@ class InterferenceDensities:
 
 
 @dataclass(frozen=True)
+class FrequencyReuse:
+    """
+    The wanted satellite reuses the frequencies on the opposite polarization with a carrier of the
+    same level and bandwidth. The cross-polar interference of a leg is then its total cross-polar
+    discrimination:  1/XPD = 1/XPD_station + 1/XPD_satellite + 1/XPD_rain  (rain per ITU-R P.618).
+    """
+
+    station_xpd_db: float
+    satellite_xpd_db: float
+
+    def __post_init__(self) -> None:
+        validate_finite(station_xpd_db=self.station_xpd_db, satellite_xpd_db=self.satellite_xpd_db)
+
+
+@dataclass(frozen=True)
 class StationSite:
     """One earth station seen from one leg: place, frequency, antenna and its losses."""
 
@@ -353,11 +368,16 @@ class InterferenceBreakdown:
     adjacent_satellite_db: float
     co_channel_db: float
     intermodulation_db: float
+    cross_polar_db: float = math.inf  # повторное использование частот; inf — не используется
 
     @property
     def total_db(self) -> float:
         return combine_cn_db(
-            self.adjacent_channel_db, self.adjacent_satellite_db, self.co_channel_db, self.intermodulation_db
+            self.adjacent_channel_db,
+            self.adjacent_satellite_db,
+            self.co_channel_db,
+            self.intermodulation_db,
+            self.cross_polar_db,
         )
 
 
@@ -536,7 +556,9 @@ class CarrierBudget:
         carrier: CarrierSpec,
         availability: AvailabilityTarget,
         propagation: BudgetPropagation,
+        frequency_reuse: FrequencyReuse | None = None,
     ) -> None:
+        self.frequency_reuse = frequency_reuse
         self.uplink = uplink
         self.downlink = downlink
         self.transponder = transponder
@@ -592,6 +614,21 @@ class CarrierBudget:
             )
         return self._cache[key]
 
+    def _cross_polar_c_over_i_db(
+        self, site: StationSite, geometry: LinkGeometry, faded: Attenuation, unavailability_pct: float
+    ) -> float:
+        """C/I of the cross-polar carrier on one leg; +inf without frequency reuse."""
+        reuse = self.frequency_reuse
+        if reuse is None:
+            return math.inf
+        rain_xpd = self.propagation.rain_cross_polar_discrimination_db(
+            site.frequency,
+            geometry,
+            PropagationConditions(100.0 - unavailability_pct, polarization_tilt_deg=site.polarization_tilt_deg),
+            faded.rain_db,
+        )
+        return combine_cn_db(reuse.station_xpd_db, reuse.satellite_xpd_db, rain_xpd)
+
     def _fspl(self, site: StationSite, geometry: LinkGeometry) -> float:
         return calculate_fspl(site.frequency.ghz, geometry.slant_range.km)
 
@@ -637,7 +674,18 @@ class CarrierBudget:
         }
         t_clear = self._system_noise_k(0.0, surface_k)
         cases = tuple(
-            self._case(name, eirp_up_dbw, att_up, att_down, t_clear, surface_k)
+            self._case(
+                name,
+                eirp_up_dbw,
+                att_up,
+                att_down,
+                t_clear,
+                surface_k,
+                (
+                    self._cross_polar_c_over_i_db(self.uplink.site, self.uplink_geometry, att_up, p_up),
+                    self._cross_polar_c_over_i_db(self.downlink.site, self.downlink_geometry, att_down, p_down),
+                ),
+            )
             for name, (att_up, att_down) in situations.items()
         )
         clear = cases[0]
@@ -680,6 +728,7 @@ class CarrierBudget:
         att_down: Attenuation,
         t_clear: float,
         surface_k: float,
+        cross_polar_db: tuple[float, float] = (math.inf, math.inf),
     ) -> CaseResult:
         up_site, down_site = self.uplink.site, self.downlink.site
         carrier, tp = self.carrier, self.transponder
@@ -703,6 +752,7 @@ class CarrierBudget:
             # Совместно-канальная помеха идёт тем же путём, что и несущая, и замирает вместе с ней
             interference_c_over_i_db(self.uplink.interference.co_channel_dbhz, nb, ibo_pc_clear),
             self.uplink.hpa_c_over_imo_dbhz - nb,
+            cross_polar_db[0],
         )
         c_n_up = c_no_up - nb
         c_ni_up = combine_cn_db(c_n_up, up_interference.total_db)
@@ -728,6 +778,7 @@ class CarrierBudget:
                 self.downlink.interference.co_channel_dbhz, nb, self._obo_total_db + (ibo_pc_clear - self._ibo_total_db)
             ),
             math.inf if tp.c_over_im_db is None else tp.c_over_im_db,
+            cross_polar_db[1],
         )
         c_n_down = c_no_down - nb
         c_ni_down = combine_cn_db(c_n_down, down_interference.total_db)
@@ -738,6 +789,7 @@ class CarrierBudget:
             combine_cn_db(up_interference.adjacent_satellite_db, down_interference.adjacent_satellite_db),
             combine_cn_db(up_interference.co_channel_db, down_interference.co_channel_db),
             combine_cn_db(up_interference.intermodulation_db, down_interference.intermodulation_db),
+            combine_cn_db(up_interference.cross_polar_db, down_interference.cross_polar_db),
         )
         c_no_total = combine_cn_db(c_no_up, c_no_down)
         c_n_total = c_no_total - nb

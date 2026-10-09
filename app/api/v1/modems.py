@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.dependencies import get_modem_repository
-from app.api.v1.link_budget import ModCodInfo
+from app.api.v1.modcods import ModCodInfo
 from app.domain.modem import ModemRepository
 
 router = APIRouter(tags=["modems"])

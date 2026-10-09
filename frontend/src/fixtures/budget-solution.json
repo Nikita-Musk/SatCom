@@ -221,7 +221,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_ni_db": 10.91,
     "eb_over_nio_db": 9.18
@@ -251,7 +252,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_ni_db": 10.44,
     "eb_over_nio_db": 8.72
@@ -263,7 +265,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_i_db": null,
     "c_over_n0io_dbhz": 75.44,
@@ -304,7 +307,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_ni_db": 7.28,
     "eb_over_nio_db": 5.55
@@ -334,7 +338,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_ni_db": 6.82,
     "eb_over_nio_db": 5.09
@@ -346,7 +351,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_i_db": null,
     "c_over_n0io_dbhz": 71.81,
@@ -387,7 +393,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_ni_db": 10.91,
     "eb_over_nio_db": 9.18
@@ -417,7 +424,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_ni_db": 5.03,
     "eb_over_nio_db": 3.3
@@ -429,7 +437,8 @@
      "adjacent_channel_db": null,
      "adjacent_satellite_db": null,
      "co_channel_db": null,
-     "intermodulation_db": null
+     "intermodulation_db": null,
+     "cross_polar_db": null
     },
     "c_over_i_db": null,
     "c_over_n0io_dbhz": 71.81,
@@ -478,5 +487,6 @@
   "limited_by": "Bandwidth",
   "power_equivalent_bandwidth_mhz": 0.4124
  },
- "link_works": true
+ "link_works": true,
+ "adjacent_satellites": []
 }

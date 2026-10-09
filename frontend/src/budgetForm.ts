@@ -1,5 +1,5 @@
 import { formatCoordinate, parseCoordinate, type Axis } from './coordinates'
-import type { BudgetRequest, BudgetSite, InterferenceDensities, SolveFor } from './budgetTypes'
+import type { AntennaPattern, BudgetRequest, BudgetSite, InterferenceDensities, SolveFor } from './budgetTypes'
 
 export type PowerMode = 'sized' | 'eirp' | 'hpa_power'
 export type RateKind = 'information_rate' | 'symbol_rate' | 'occupied_bandwidth'
@@ -30,6 +30,27 @@ export interface DensityForm {
   adjacent_satellite_dbhz: string
   co_channel_dbhz: string
 }
+
+/** Соседний спутник; обязательна только долгота, остальное — AUTO. */
+export interface NeighbourForm {
+  longitude: string // обязательно, с буквой полушария
+  name: string // AUTO: позиция
+  power_offset_db: string // AUTO: 0 (сеть того же класса)
+  bandwidth_mhz: string // AUTO: как у транспондера
+  center_offset_mhz: string // AUTO: 0
+  orthogonal: boolean // противоположная поляризация
+}
+
+export const emptyNeighbour = (): NeighbourForm => ({
+  longitude: '',
+  name: '',
+  power_offset_db: '',
+  bandwidth_mhz: '',
+  center_offset_mhz: '',
+  orthogonal: false,
+})
+
+export const ANTENNA_PATTERNS: AntennaPattern[] = ['ITU-R S.580-6', 'ITU-R S.465-6']
 
 export interface BudgetForm {
   uplink: SiteForm
@@ -78,6 +99,12 @@ export interface BudgetForm {
   overall_availability_pct: string // обязательно
   uplink_availability_pct: string // AUTO: подбирается
   rainfall_map: string
+
+  neighbours: NeighbourForm[]
+  antenna_pattern: string // AUTO: ITU-R S.580-6
+  reuse: boolean // повторное использование частот на другой поляризации
+  station_xpd_db: string // AUTO: 30
+  satellite_xpd_db: string // AUTO: 30
 
   solve_for: SolveChoice
 }
@@ -150,6 +177,12 @@ export const defaultBudgetForm: BudgetForm = {
   overall_availability_pct: '99.5',
   uplink_availability_pct: '',
   rainfall_map: 'ITU-R P.837-7',
+
+  neighbours: [],
+  antenna_pattern: '',
+  reuse: false,
+  station_xpd_db: '',
+  satellite_xpd_db: '',
 
   solve_for: 'none',
 }
@@ -257,8 +290,21 @@ export function missingRequired(f: BudgetForm): string[] {
   need(f.bandwidth_mhz, 'Полоса транспондера')
   if (!(f.solve_for === 'information_rate')) need(f.rate_value, RATE_LABELS[f.rate_kind])
   need(f.overall_availability_pct, 'Общая доступность')
+  f.neighbours.forEach((n, i) => need(n.longitude, `Долгота соседнего спутника ${i + 1}`))
   if (f.power_mode !== 'sized' && f.solve_for !== 'uplink_power') need(f.power_value, f.power_mode === 'eirp' ? 'EIRP несущей' : 'Мощность HPA')
   return missing
+}
+
+function neighbour(n: NeighbourForm, index: number) {
+  const label = (text: string) => `${text} (сосед ${index + 1})`
+  return {
+    longitude_deg: coordinate(n.longitude, 'lon', label('Долгота')),
+    name: n.name.trim() === '' ? undefined : n.name.trim(),
+    power_offset_db: optional(n.power_offset_db, label('Превышение мощности')),
+    bandwidth_mhz: optional(n.bandwidth_mhz, label('Полоса')),
+    center_offset_mhz: optional(n.center_offset_mhz, label('Смещение центра')),
+    orthogonal_polarization: n.orthogonal ? true : undefined,
+  }
 }
 
 /** Собирает запрос к /api/v1/budget. Бросает Error с названием поля, если обязательное пусто или значение не число. */
@@ -330,6 +376,14 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       overall_pct: required(f.overall_availability_pct, 'Общая доступность'),
       uplink_pct: optional(f.uplink_availability_pct, 'Доступность uplink'),
     },
+    adjacent_satellites: f.neighbours.length === 0 ? undefined : f.neighbours.map(neighbour),
+    antenna_pattern: f.neighbours.length === 0 || f.antenna_pattern === '' ? undefined : (f.antenna_pattern as AntennaPattern),
+    frequency_reuse: f.reuse
+      ? {
+          station_xpd_db: optional(f.station_xpd_db, 'XPD антенны станции'),
+          satellite_xpd_db: optional(f.satellite_xpd_db, 'XPD антенны спутника'),
+        }
+      : undefined,
     rainfall_map: f.rainfall_map,
     solve_for: f.solve_for === 'none' ? undefined : f.solve_for,
   }
@@ -421,6 +475,19 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     overall_availability_pct: text(r.availability.overall_pct),
     uplink_availability_pct: text(r.availability.uplink_pct),
     rainfall_map: r.rainfall_map,
+
+    neighbours: (r.adjacent_satellites ?? []).map((n) => ({
+      longitude: formatCoordinate(n.longitude_deg, 'lon'),
+      name: text(n.name),
+      power_offset_db: text(n.power_offset_db),
+      bandwidth_mhz: text(n.bandwidth_mhz),
+      center_offset_mhz: text(n.center_offset_mhz),
+      orthogonal: n.orthogonal_polarization === true,
+    })),
+    antenna_pattern: text(r.antenna_pattern),
+    reuse: r.frequency_reuse != null,
+    station_xpd_db: text(r.frequency_reuse?.station_xpd_db),
+    satellite_xpd_db: text(r.frequency_reuse?.satellite_xpd_db),
 
     solve_for: r.solve_for ?? 'none',
   }

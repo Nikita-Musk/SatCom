@@ -1,4 +1,4 @@
-import type { Assumption, BackoffSource, BudgetCase, BudgetResponse, Solution, UplinkCase } from './budgetTypes'
+import type { AdjacentLeg, Assumption, BackoffSource, BudgetCase, BudgetResponse, Solution, UplinkCase } from './budgetTypes'
 import { toCsv } from './exportCsv'
 
 export type Cell = number | string | null
@@ -63,6 +63,7 @@ function uplinkRows(r: BudgetResponse): ReportRow[] {
     row('C/ASI', 'дБ', u((c) => c.interference.adjacent_satellite_db)),
     row('C/CCI', 'дБ', u((c) => c.interference.co_channel_db)),
     row('C/IM', 'дБ', u((c) => c.interference.intermodulation_db)),
+    row('C/XPI (кросс-поляризация)', 'дБ', u((c) => c.interference.cross_polar_db)),
     row('C/(N+I) [ = Es/(No+Io) ]', 'дБ', u((c) => c.c_over_ni_db)),
     row('Eb/(No+Io)', 'дБ', u((c) => c.eb_over_nio_db)),
   ]
@@ -93,6 +94,7 @@ function downlinkRows(r: BudgetResponse): ReportRow[] {
     row('C/ASI', 'дБ', d((c) => c.interference.adjacent_satellite_db)),
     row('C/CCI', 'дБ', d((c) => c.interference.co_channel_db)),
     row('C/IM', 'дБ', d((c) => c.interference.intermodulation_db)),
+    row('C/XPI (кросс-поляризация)', 'дБ', d((c) => c.interference.cross_polar_db)),
     row('C/(N+I) [ = Es/(No+Io) ]', 'дБ', d((c) => c.c_over_ni_db)),
     row('Eb/(No+Io)', 'дБ', d((c) => c.eb_over_nio_db)),
   ]
@@ -107,6 +109,7 @@ function totalRows(r: BudgetResponse): ReportRow[] {
     row('C/ASI', 'дБ', t((c) => c.interference.adjacent_satellite_db)),
     row('C/CCI', 'дБ', t((c) => c.interference.co_channel_db)),
     row('C/IM', 'дБ', t((c) => c.interference.intermodulation_db)),
+    row('C/XPI (кросс-поляризация)', 'дБ', t((c) => c.interference.cross_polar_db)),
     row('C/I (total)', 'дБ', t((c) => c.c_over_i_db)),
     row('C/(No+Io)', 'дБ·Гц', t((c) => c.c_over_n0io_dbhz)),
     row('C/(N+I) [ = Es/(No+Io) ]', 'дБ', t((c) => c.c_over_ni_db)),
@@ -120,6 +123,27 @@ function totalRows(r: BudgetResponse): ReportRow[] {
 }
 
 /** Все таблицы отчёта в порядке SatMaster Pro. */
+function neighbourSections(r: BudgetResponse): ReportSection[] {
+  if (r.adjacent_satellites.length === 0) return []
+  const slot = (lon: number) => `${Number(Math.abs(lon).toFixed(2))}°${lon >= 0 ? 'E' : 'W'}`
+  return [
+    {
+      title: 'Соседние спутники (интерференция по диаграммам направленности)',
+      columns: ['Uplink', 'Downlink'],
+      rows: r.adjacent_satellites.flatMap((n) => {
+        const who = `${n.name} (${slot(n.longitude_deg)}${n.orthogonal_polarization ? ', ортогональная поляризация' : ''})`
+        const both = (pick: (leg: AdjacentLeg) => Cell) => [pick(n.uplink), pick(n.downlink)]
+        return [
+          row(`${who}: угол между спутниками со станции`, '°', both((l) => l.separation_deg), { digits: 3 }),
+          row(`${who}: подавление антенной (${n.pattern})`, 'дБ', both((l) => l.discrimination_db)),
+          row(`${who}: доля спектра в полосе несущей`, '%', both((l) => l.overlap_pct), { digits: 1 }),
+          row(`${who}: Csat/ASIo`, 'дБ·Гц', both((l) => l.csat_over_asio_dbhz)),
+        ]
+      }),
+    },
+  ]
+}
+
 export function buildReport(r: BudgetResponse): ReportSection[] {
   const sat = r.saturation
   const up = r.uplink_general
@@ -146,6 +170,7 @@ export function buildReport(r: BudgetResponse): ReportSection[] {
         row('Availability downlink', '%', [d.downlink_availability_pct], { digits: 4 }),
       ],
     },
+    ...neighbourSections(r),
     {
       title: 'Calculations at Saturation',
       columns: ['Значение'],
@@ -309,6 +334,16 @@ export function describeSolution(solution: Solution, response: BudgetResponse): 
 }
 
 
+const NEIGHBOUR_LABELS: Record<string, string> = {
+  power_offset_db: 'превышение мощности над нашей несущей',
+  bandwidth_mhz: 'полоса (как у нашего транспондера)',
+}
+
+function assumptionValue(a: Assumption): string {
+  if (a.source === 'not_accounted' || a.value === null) return '—'
+  return typeof a.value === 'number' ? `${number(a.value, 2)}${a.unit ? ` ${a.unit}` : ''}` : a.value
+}
+
 /** Русские названия автоматически выбранных данных (по ключу вида «uplink.coupling_loss_db»). */
 const ASSUMPTION_LABELS: Record<string, string> = {
   altitude_m: 'Высота над уровнем моря',
@@ -325,6 +360,8 @@ const ASSUMPTION_LABELS: Record<string, string> = {
   antenna_noise_temperature_k: 'Шумовая температура антенны (ясное небо)',
   lnb_noise_figure_db: 'Шум-фактор LNB',
   type: 'Усилитель транспондера',
+  station_xpd_db: 'XPD антенны станции (повторное использование частот)',
+  satellite_xpd_db: 'XPD антенны спутника (повторное использование частот)',
   c_over_im_db: 'C/IM транспондера (интермодуляция)',
   roll_off: 'Roll-off',
   spacing_factor: 'Carrier spacing factor',
@@ -333,7 +370,7 @@ const ASSUMPTION_LABELS: Record<string, string> = {
   system_margin_db: 'System margin',
 }
 
-const LEG_LABELS: Record<string, string> = { uplink: 'Uplink', downlink: 'Downlink', transponder: 'Транспондер', carrier: 'Несущая' }
+const LEG_LABELS: Record<string, string> = { uplink: 'Uplink', downlink: 'Downlink', transponder: 'Транспондер', carrier: 'Несущая', frequency_reuse: 'Повторное использование частот' }
 
 export const SOURCE_TEXT: Record<Assumption['source'], string> = {
   typical: 'типовое значение',
@@ -344,8 +381,15 @@ export const SOURCE_TEXT: Record<Assumption['source'], string> = {
 
 /** Строка раздела «Принято автоматически»: название, что принято и почему. */
 export function describeAssumption(a: Assumption): { label: string; value: string; source: string } {
+  const value = assumptionValue(a)
+  const neighbour = /^adjacent_satellites\[(\d+)\]\.(.+)$/.exec(a.key)
+  if (neighbour) {
+    return { label: `Сосед ${Number(neighbour[1]) + 1}: ${NEIGHBOUR_LABELS[neighbour[2]] ?? neighbour[2]}`, value, source: SOURCE_TEXT[a.source] }
+  }
+  if (a.key === 'antenna_pattern') {
+    return { label: 'Диаграмма направленности антенн станций (соседние спутники)', value, source: SOURCE_TEXT[a.source] }
+  }
   const [leg, ...rest] = a.key.split('.')
   const name = ASSUMPTION_LABELS[rest.join('.')] ?? rest.join('.')
-  const value = a.source === 'not_accounted' || a.value === null ? '—' : typeof a.value === 'number' ? `${number(a.value, 2)}${a.unit ? ` ${a.unit}` : ''}` : a.value
   return { label: `${LEG_LABELS[leg] ?? leg}: ${name}`, value, source: SOURCE_TEXT[a.source] }
 }

@@ -41,6 +41,28 @@ class InterferenceDensityParams(BaseModel):
     co_channel_dbhz: float | None = None
 
 
+class AdjacentSatelliteParams(BaseModel):
+    """A neighbouring GEO satellite network that interferes through the sidelobes of the station antennas."""
+
+    longitude_deg: float = Field(..., ge=-180, le=180)
+    name: str | None = Field(None, max_length=100, description="AUTO: the slot, e.g. 49.0°E")
+    power_offset_db: float | None = Field(
+        None, description="How much stronger the neighbour's saturated carrier is than the wanted one, dB; AUTO: 0 (same class)"
+    )
+    bandwidth_mhz: float | None = Field(None, gt=0, description="AUTO: the bandwidth of the wanted transponder")
+    center_offset_mhz: float | None = Field(None, description="Neighbour's centre frequency minus ours; AUTO: 0")
+    orthogonal_polarization: bool | None = Field(
+        None, description="The neighbour uses the opposite polarization (cross-polar pattern S.731-1); AUTO: false"
+    )
+
+
+class FrequencyReuseParams(BaseModel):
+    """The wanted satellite reuses the frequencies on the opposite polarization (cross-polar interference)."""
+
+    station_xpd_db: float | None = Field(None, gt=0, description="Cross-polar isolation of the station antenna, dB; AUTO: 30")
+    satellite_xpd_db: float | None = Field(None, gt=0, description="Cross-polar isolation of the satellite antenna, dB; AUTO: 30")
+
+
 class UplinkParams(BaseModel):
     site: StationSiteParams
     interference: InterferenceDensityParams | None = Field(None, description="AUTO: interference is not accounted for")
@@ -139,6 +161,16 @@ class BudgetRequest(BaseModel):
     satellite: SatelliteBudgetParams
     carrier: CarrierParams
     availability: AvailabilityParams
+    adjacent_satellites: list[AdjacentSatelliteParams] = Field(
+        default_factory=list,
+        description="Neighbouring satellites: their interference is calculated from the station antenna patterns",
+    )
+    antenna_pattern: Literal["ITU-R S.580-6", "ITU-R S.465-6"] | None = Field(
+        None, description="Station antenna sidelobe envelope used for the neighbours; AUTO: ITU-R S.580-6"
+    )
+    frequency_reuse: FrequencyReuseParams | None = Field(
+        None, description="Set when the wanted satellite reuses the frequencies on the other polarization; AUTO: no reuse"
+    )
     rainfall_map: Literal["ITU-R P.837-7", "ITU-R P.837-6"] = Field(
         "ITU-R P.837-7", description="Version of the rain rate map; P.837-6 reproduces SatMaster Pro"
     )
@@ -201,6 +233,7 @@ class InterferenceResult(BaseModel):
     adjacent_satellite_db: float | None
     co_channel_db: float | None
     intermodulation_db: float | None
+    cross_polar_db: float | None = Field(None, description="Cross-polar reuse (XPD of antennas and rain); null without reuse")
 
 
 class UplinkCaseResult(BaseModel):
@@ -369,6 +402,23 @@ class AssumptionDto(BaseModel):
     )
 
 
+class AdjacentLegDto(BaseModel):
+    visible: bool = Field(description="False: the neighbour is below the station's horizon, no interference")
+    separation_deg: float
+    discrimination_db: float | None = Field(description="Antenna gain on the axis minus gain towards the neighbour")
+    overlap_pct: float
+    csat_over_asio_dbhz: float | None
+
+
+class AdjacentSatelliteResult(BaseModel):
+    name: str
+    longitude_deg: float
+    pattern: str
+    orthogonal_polarization: bool
+    uplink: AdjacentLegDto
+    downlink: AdjacentLegDto
+
+
 class BudgetResponse(BaseModel):
     mode: Literal["sized", "eirp", "hpa_power"]
     solution: SolutionDto | None = None
@@ -380,4 +430,5 @@ class BudgetResponse(BaseModel):
     cases: list[CaseResultDto]
     station_power: StationPowerDto
     space_segment: SpaceSegmentDto
+    adjacent_satellites: list[AdjacentSatelliteResult] = Field(default_factory=list)
     link_works: bool = Field(description="Excess margin is non-negative in both rain situations")

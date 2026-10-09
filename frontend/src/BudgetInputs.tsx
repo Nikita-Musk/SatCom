@@ -1,12 +1,15 @@
 import { PlacePicker, SatellitePicker } from './CatalogPickers'
-import { ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
+import { CheckboxField, ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
+  ANTENNA_PATTERNS,
+  emptyNeighbour,
   RAINFALL_MAPS,
   SOLVE_CHOICES,
   solveProblem,
   type BudgetForm,
   type DensityForm,
+  type NeighbourForm,
   type PowerMode,
   type RateKind,
   type SiteForm,
@@ -104,6 +107,60 @@ function DensityFields({ title, value, onChange }: { title: string; value: Densi
       <NumberField label="Csat/ACIo (соседний канал)" unit="дБ·Гц" {...text('adjacent_channel_dbhz')} />
       <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" {...text('adjacent_satellite_dbhz')} />
       <NumberField label="Csat/CCIo (совмещённый канал)" unit="дБ·Гц" {...text('co_channel_dbhz')} />
+    </fieldset>
+  )
+}
+
+
+/** Соседние спутники: помеха считается по диаграммам направленности антенн станций (ITU-R S.580 / S.465 / S.731). */
+function NeighbourFields(props: BaseProps) {
+  const { form, update } = props
+  const change = (index: number, patch: Partial<NeighbourForm>) =>
+    update({ neighbours: form.neighbours.map((n, i) => (i === index ? { ...n, ...patch } : n)) })
+  return (
+    <fieldset className="card">
+      <legend>Соседние спутники и повторное использование частот</legend>
+      <p className="hint">
+        Пусто — AUTO: помехи от соседей не учитываются. Для каждого соседа программа сама находит угол между спутниками со станции,
+        подавление антенной станции (Uplink и Downlink отдельно) и добавляет Csat/ASIo в бюджет. Сеть соседа по умолчанию считается
+        такого же класса, как наша (та же мощность и полоса).
+      </p>
+      {form.neighbours.map((n, index) => (
+        <div key={index} className="neighbour">
+          <h4>Сосед {index + 1}</h4>
+          <SatellitePicker
+            label="Спутник (из каталога)"
+            onPick={(longitude, satellite) => change(index, { longitude, name: satellite.name })}
+          />
+          <CoordinateField label="Долгота соседнего спутника" axis="lon" required value={n.longitude} onChange={(longitude) => change(index, { longitude })} />
+          <label className="field">
+            <span className="field-label">Название</span>
+            <input type="text" value={n.name} placeholder="AUTO: позиция" onChange={(e) => change(index, { name: e.target.value })} />
+          </label>
+          <NumberField label="Мощность соседа выше нашей" unit="дБ" hint="AUTO: 0 (сеть того же класса). Отрицательное — слабее" value={n.power_offset_db} onChange={(power_offset_db) => change(index, { power_offset_db })} />
+          <NumberField label="Полоса соседа" unit="МГц" hint="AUTO: как у нашего транспондера" value={n.bandwidth_mhz} onChange={(bandwidth_mhz) => change(index, { bandwidth_mhz })} />
+          <NumberField label="Смещение центра частоты соседа" unit="МГц" hint="AUTO: 0 (полосы совпадают)" value={n.center_offset_mhz} onChange={(center_offset_mhz) => change(index, { center_offset_mhz })} />
+          <CheckboxField label="Сосед работает на противоположной поляризации (диаграмма S.731-1)" checked={n.orthogonal} onChange={(orthogonal) => change(index, { orthogonal })} />
+          <button type="button" className="secondary" onClick={() => update({ neighbours: form.neighbours.filter((_, i) => i !== index) })}>
+            Убрать соседа {index + 1}
+          </button>
+        </div>
+      ))}
+      <div className="actions">
+        <button type="button" className="secondary" onClick={() => update({ neighbours: [...form.neighbours, emptyNeighbour()] })}>
+          Добавить соседний спутник
+        </button>
+      </div>
+      {form.neighbours.length > 0 && (
+        <SelectField label="Огибающая боковых лепестков антенн" value={form.antenna_pattern} options={ANTENNA_PATTERNS} autoLabel="AUTO (ITU-R S.580-6)" onChange={(antenna_pattern) => update({ antenna_pattern })} />
+      )}
+      <CheckboxField label="Наш спутник повторно использует частоты на другой поляризации (кросс-поляризационная помеха)" checked={form.reuse} onChange={(reuse) => update({ reuse })} />
+      {form.reuse && (
+        <>
+          <NumberField label="Изоляция по кросс-поляризации антенны станции (XPD)" unit="дБ" hint="AUTO: 30" {...flat(props, 'station_xpd_db')} />
+          <NumberField label="Изоляция по кросс-поляризации антенны спутника (XPD)" unit="дБ" hint="AUTO: 30. Дождь добавляется автоматически по ITU-R P.618" {...flat(props, 'satellite_xpd_db')} />
+        </>
+      )}
     </fieldset>
   )
 }
@@ -328,6 +385,7 @@ export function BudgetGeneralInputs(props: BaseProps & { modems: ModemInfo[]; mo
         <SatelliteFields {...props} full />
         <CarrierFields {...props} full />
         <AvailabilityFields {...props} full />
+        <NeighbourFields {...props} />
       </div>
     </div>
   )

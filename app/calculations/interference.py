@@ -49,3 +49,41 @@ def in_band_c_over_i_db(total_c_over_i_db: float, overlap_fraction: float) -> fl
     if overlap_fraction == 0.0:
         return None
     return total_c_over_i_db - 10 * math.log10(overlap_fraction)
+
+
+def adjacent_satellite_density_dbhz(
+    neighbour_bandwidth_hz: float,
+    discrimination_db: float,
+    path_difference_db: float = 0.0,
+    power_offset_db: float = 0.0,
+    overlap_fraction: float = 1.0,
+) -> float:
+    """
+    Csat/ASIo (dB·Hz) of one neighbouring satellite network.
+
+    The neighbour's carrier spreads its power evenly over its band, so against the wanted
+    transponder's saturated carrier the interference density is
+        Csat/Io = 10·log10(B_neighbour) + discrimination + path_difference − power_offset − 10·log10(share)
+    where the discrimination is the station antenna's boresight gain minus its gain towards the
+    neighbour (co- or cross-polar pattern), the path difference is the neighbour's free-space loss
+    minus the wanted one (downlink; zero on the uplink, where the interferer's signal travels the
+    same path to the wanted satellite), and the power offset is how much stronger the neighbour's
+    saturated carrier is than the wanted one (negative = weaker). Atmosphere, pointing and
+    coupling losses act on both signals alike and cancel. With no spectral overlap there is no
+    interference (+inf).
+    """
+    validate_positive_finite(neighbour_bandwidth_hz=neighbour_bandwidth_hz)
+    validate_finite(
+        discrimination_db=discrimination_db, path_difference_db=path_difference_db, power_offset_db=power_offset_db
+    )
+    if not 0.0 <= overlap_fraction <= 1.0:
+        raise ValueError(f"overlap_fraction must be in [0, 1], got {overlap_fraction}")
+    if overlap_fraction == 0.0:
+        return math.inf
+    return (
+        10 * math.log10(neighbour_bandwidth_hz)
+        + discrimination_db
+        + path_difference_db
+        - power_offset_db
+        - 10 * math.log10(overlap_fraction)
+    )
