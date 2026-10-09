@@ -17,15 +17,15 @@ app.include_router(link_budget_router, prefix="/api/v1")
 
 
 @app.get("/")
-def root():
+def root() -> dict[str, str]:
     return {"message": "SatCom API is running successfully!"}
 
 
 @app.get("/health")
-def health():
+def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 @app.get("/satellites")
-def list_satellites():
+def list_satellites() -> dict[str, list[object]]:
     return {"satellites": []}  # потом добавите данные

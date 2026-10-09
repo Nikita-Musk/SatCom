@@ -50,9 +50,9 @@ def calculate_link_geometry(
     propagation_delay_ms = (slant_range_km / LIGHT_SPEED_KM_S) * 1000
     
     return SatelliteGeometry(
-        slant_range_km=round(slant_range_km, 3),
-        elevation_deg=round(elevation_deg, 2),
-        propagation_delay_ms=round(propagation_delay_ms, 2)
+        slant_range_km=slant_range_km,
+        elevation_deg=elevation_deg,
+        propagation_delay_ms=propagation_delay_ms,
     )
 
 

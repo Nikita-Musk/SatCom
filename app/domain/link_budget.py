@@ -1,0 +1,141 @@
+import math
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+from app.calculations.cn import calculate_cn, combine_cn_db
+from app.domain.earth_station import EarthStation
+from app.domain.propagation import (
+    LinkGeometry,
+    PathLoss,
+    PropagationConditions,
+    PropagationModel,
+)
+from app.domain.satellite import Satellite
+from app.domain.units import Frequency
+from app.domain.waveform import Waveform
+
+
+@dataclass(frozen=True)
+class LegResult:
+    """Result of one direction of the link."""
+
+    frequency: Frequency
+    eirp_dbw: float
+    g_over_t_db_k: float
+    path_loss: PathLoss
+    cn_db: float
+
+
+class LinkLeg(ABC):
+    """One direction of a bent-pipe link (template method: subclasses supply EIRP and G/T)."""
+
+    def __init__(self, station: EarthStation, satellite: Satellite, frequency: Frequency) -> None:
+        self.station = station
+        self.satellite = satellite
+        self.frequency = frequency
+
+    @abstractmethod
+    def eirp_dbw(self) -> float: ...
+
+    @abstractmethod
+    def g_over_t_db_k(self) -> float: ...
+
+    def calculate(
+        self,
+        geometry: LinkGeometry,
+        waveform: Waveform,
+        conditions: PropagationConditions,
+        model: PropagationModel,
+    ) -> LegResult:
+        path_loss = model.path_loss(self.frequency, geometry, self.station.location, conditions)
+        eirp = self.eirp_dbw()
+        g_over_t = self.g_over_t_db_k()
+        cn = calculate_cn(
+            eirp_dbw=eirp,
+            fspl_db=path_loss.total_db,
+            g_over_t_db_k=g_over_t,
+            bandwidth_hz=waveform.bandwidth.hz,
+        )
+        return LegResult(self.frequency, eirp, g_over_t, path_loss, cn)
+
+
+class Uplink(LinkLeg):
+    """Earth station → satellite."""
+
+    def eirp_dbw(self) -> float:
+        return self.station.transmit.eirp_dbw(self.frequency)
+
+    def g_over_t_db_k(self) -> float:
+        return self.satellite.g_over_t_db_k
+
+
+class Downlink(LinkLeg):
+    """Satellite → earth station."""
+
+    def eirp_dbw(self) -> float:
+        return self.satellite.eirp_dbw
+
+    def g_over_t_db_k(self) -> float:
+        return self.station.receive.g_over_t_db_k(self.frequency)
+
+
+@dataclass(frozen=True)
+class LinkBudgetResult:
+    geometry: LinkGeometry
+    uplink: LegResult
+    downlink: LegResult
+    cn_db: float
+    cn0_dbhz: float
+    eb_n0_db: float
+    required_eb_n0_db: float
+    link_margin_db: float
+
+    @property
+    def is_viable(self) -> bool:
+        return self.link_margin_db > 0
+
+
+class LinkBudget:
+    """Bent-pipe link budget: uplink + downlink combined into one carrier-to-noise ratio."""
+
+    def __init__(
+        self,
+        uplink: Uplink,
+        downlink: Downlink,
+        waveform: Waveform,
+        conditions: PropagationConditions,
+        propagation_model: PropagationModel,
+        geometry: LinkGeometry | None = None,
+    ) -> None:
+        self.uplink = uplink
+        self.downlink = downlink
+        self.waveform = waveform
+        self.conditions = conditions
+        self.propagation_model = propagation_model
+        self.geometry = geometry or LinkGeometry.between(
+            uplink.station.location, uplink.satellite
+        )
+
+    def calculate(self) -> LinkBudgetResult:
+        self.geometry.ensure_usable()
+        up = self.uplink.calculate(
+            self.geometry, self.waveform, self.conditions, self.propagation_model
+        )
+        down = self.downlink.calculate(
+            self.geometry, self.waveform, self.conditions, self.propagation_model
+        )
+
+        cn = combine_cn_db(up.cn_db, down.cn_db)
+        cn0 = cn + 10 * math.log10(self.waveform.bandwidth.hz)
+        eb_n0 = self.waveform.eb_n0_db(cn0)
+
+        return LinkBudgetResult(
+            geometry=self.geometry,
+            uplink=up,
+            downlink=down,
+            cn_db=cn,
+            cn0_dbhz=cn0,
+            eb_n0_db=eb_n0,
+            required_eb_n0_db=self.waveform.modcod.required_eb_n0_db,
+            link_margin_db=self.waveform.link_margin_db(eb_n0),
+        )

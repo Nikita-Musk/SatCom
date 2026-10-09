@@ -140,7 +140,7 @@ def calculate_rain_loss(
 
     # Step 4: специфическое затухание γ_R = k * R^alpha
     k, alpha = _get_itu_coefficients(frequency_ghz)
-    gamma_r = k * (rain_rate ** alpha)
+    gamma_r = k * math.pow(rain_rate, alpha)
 
     # Step 5: коэффициент сокращения пути
     r_factor = 1 / (1 + horizontal_path_km / 35 * math.exp(-0.015 * rain_rate))
@@ -158,7 +158,7 @@ def calculate_rain_loss(
 
     # Scaling formula ITU-R P.618
     scaling = (
-        0.12 * (unavailability_pct / 0.01) ** (-(0.546 + 0.043 * math.log10(unavailability_pct / 0.01)))
+        0.12 * math.pow(unavailability_pct / 0.01, -(0.546 + 0.043 * math.log10(unavailability_pct / 0.01)))
     )
     return rain_loss_001 * scaling
 

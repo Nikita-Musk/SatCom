@@ -5,11 +5,11 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas.link_budget import LinkBudgetRequest
-from app.services.link_budget_service import calculate_link_budget
+from app.api.dependencies import get_use_case
 
 
 def run(data):
-    return calculate_link_budget(LinkBudgetRequest(**data))
+    return get_use_case().execute(LinkBudgetRequest(**data))
 
 
 class TestLinkBudgetService:

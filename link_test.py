@@ -1,5 +1,5 @@
 from app.schemas.link_budget import LinkBudgetRequest 
-from app.services.link_budget_service import calculate_link_budget 
+from app.api.dependencies import get_use_case 
 
 def run_verification():
     # 1. Ваш JSON для проверки
@@ -50,7 +50,7 @@ def run_verification():
         request_obj = LinkBudgetRequest(**input_data)
         
         # 3. Вызов вашей математической функции
-        response = calculate_link_budget(request_obj)
+        response = get_use_case().execute(request_obj)
         
         # 4. Красивый вывод результатов
         print("\n[ГЕОМЕТРИЯ]")

@@ -1,0 +1,163 @@
+from app.domain.antenna import Antenna
+from app.domain.earth_station import EarthStation, GroundLocation, ReceiveChain, TransmitChain
+from app.domain.link_budget import Downlink, LegResult, LinkBudget, LinkBudgetResult, Uplink
+from app.domain.propagation import (
+    LinkGeometry,
+    PathLoss,
+    PropagationConditions,
+    PropagationModel,
+)
+from app.domain.satellite import Satellite
+from app.domain.units import Angle, Distance, Frequency, Power, Temperature
+from app.domain.waveform import ModCodCatalog, Waveform
+from app.schemas.link_budget import (
+    DownlinkResult,
+    GeometryResult,
+    LinkBudgetRequest,
+    LinkBudgetResponse,
+    PathResult,
+    PerformanceResult,
+    ReceiveResult,
+    TransmitResult,
+    UplinkResult,
+)
+
+
+def _path_result(path: PathLoss) -> PathResult:
+    return PathResult(
+        fspl_db=round(path.fspl_db, 2),
+        atmospheric_loss_db=round(path.atmospheric_db, 2),
+        rain_loss_db=round(path.rain_db, 2),
+        total_path_loss_db=round(path.total_db, 2),
+    )
+
+
+class CalculateLinkBudget:
+    """
+    Use case: build the domain model from an API request, run the calculation and
+    map the result back. All dependencies (propagation model, ModCod catalog) are injected.
+    """
+
+    def __init__(self, propagation_model: PropagationModel, catalog: ModCodCatalog) -> None:
+        self._propagation_model = propagation_model
+        self._catalog = catalog
+
+    def execute(self, request: LinkBudgetRequest) -> LinkBudgetResponse:
+        station = self._build_station(request)
+        satellite = self._build_satellite(request)
+        link = request.link_params
+
+        budget = LinkBudget(
+            uplink=Uplink(station, satellite, Frequency.from_ghz(link.uplink_frequency_ghz)),
+            downlink=Downlink(station, satellite, Frequency.from_ghz(link.downlink_frequency_ghz)),
+            waveform=Waveform(
+                modcod=self._catalog.get(link.modulation.value, link.fec_rate.value),
+                bandwidth=Frequency(link.bandwidth_hz),
+                roll_off=link.roll_off_factor,
+                implementation_margin_db=link.implementation_margin_db,
+            ),
+            conditions=PropagationConditions(
+                availability_pct=request.propagation.availability_pct,
+                climate_zone=request.propagation.climate_zone.value,
+            ),
+            propagation_model=self._propagation_model,
+            geometry=self._manual_geometry(request),
+        )
+        result = budget.calculate()
+        return self._to_response(request, budget, station, result)
+
+    # --- DTO → domain -------------------------------------------------------------------
+
+    @staticmethod
+    def _build_station(request: LinkBudgetRequest) -> EarthStation:
+        tx, rx, gs = request.transmit_side, request.receive_side, request.propagation.ground_station
+        return EarthStation(
+            location=GroundLocation(gs.latitude_deg, gs.longitude_deg, Distance(gs.altitude_m)),
+            transmit=TransmitChain(
+                power=Power(tx.tx_power_w),
+                feed_loss_db=tx.tx_losses_db,
+                antenna=Antenna(Distance(tx.antenna_diameter_m), tx.antenna_efficiency),
+            ),
+            receive=ReceiveChain(
+                antenna=Antenna(Distance(rx.antenna_diameter_m), rx.antenna_efficiency),
+                noise_figure_db=rx.noise_figure_db,
+                line_loss_db=rx.line_loss_db,
+                antenna_noise_temperature=Temperature(rx.antenna_noise_temp_k),
+            ),
+        )
+
+    @staticmethod
+    def _build_satellite(request: LinkBudgetRequest) -> Satellite:
+        position = request.propagation.satellite_position
+        return Satellite(
+            longitude_deg=position.longitude_deg,
+            altitude=Distance.from_km(position.altitude_km),
+            eirp_dbw=request.satellite.eirp_dbw,
+            g_over_t_db_k=request.satellite.g_over_t_db_k,
+        )
+
+    @staticmethod
+    def _manual_geometry(request: LinkBudgetRequest) -> LinkGeometry | None:
+        """Geometry entered by the user overrides the computed one (both values required)."""
+        prop = request.propagation
+        if prop.elevation_deg is None or prop.slant_range_km is None:
+            return None
+        return LinkGeometry(Angle(prop.elevation_deg), Distance.from_km(prop.slant_range_km))
+
+    # --- domain → DTO -------------------------------------------------------------------
+
+    @staticmethod
+    def _to_response(
+        request: LinkBudgetRequest,
+        budget: LinkBudget,
+        station: EarthStation,
+        result: LinkBudgetResult,
+    ) -> LinkBudgetResponse:
+        up: LegResult = result.uplink
+        down: LegResult = result.downlink
+        waveform = budget.waveform
+        rx_chain = station.receive
+
+        return LinkBudgetResponse(
+            geometry=GeometryResult(
+                elevation_deg=round(result.geometry.elevation.degrees, 2),
+                slant_range_km=round(result.geometry.slant_range.km, 1),
+                propagation_delay_ms=round(result.geometry.propagation_delay_ms, 2),
+            ),
+            uplink=UplinkResult(
+                frequency_ghz=up.frequency.ghz,
+                transmit=TransmitResult(
+                    tx_power_dbw=round(station.transmit.power.dbw, 2),
+                    antenna_gain_dbi=round(station.transmit.antenna.gain_dbi(up.frequency), 2),
+                    eirp_dbw=round(up.eirp_dbw, 2),
+                ),
+                path=_path_result(up.path_loss),
+                satellite_g_over_t_db_k=up.g_over_t_db_k,
+                cn_db=round(up.cn_db, 2),
+            ),
+            downlink=DownlinkResult(
+                frequency_ghz=down.frequency.ghz,
+                satellite_eirp_dbw=down.eirp_dbw,
+                path=_path_result(down.path_loss),
+                receive=ReceiveResult(
+                    antenna_gain_dbi=round(rx_chain.antenna.gain_dbi(down.frequency), 2),
+                    receive_noise_temp_k=round(rx_chain.receiver_noise_temperature.kelvin, 2),
+                    system_noise_temp_k=round(rx_chain.system_noise_temperature.kelvin, 2),
+                    g_over_t_db_k=round(down.g_over_t_db_k, 2),
+                ),
+                cn_db=round(down.cn_db, 2),
+            ),
+            performance=PerformanceResult(
+                cn_uplink_db=round(up.cn_db, 2),
+                cn_downlink_db=round(down.cn_db, 2),
+                cn_db=round(result.cn_db, 2),
+                cn0_db_hz=round(result.cn0_dbhz, 2),
+                symbol_rate_msps=round(waveform.symbol_rate_sps / 1e6, 3),
+                bit_rate_mbps=round(waveform.bit_rate_bps / 1e6, 3),
+                eb_n0_db=round(result.eb_n0_db, 2),
+                required_eb_n0_db=round(result.required_eb_n0_db, 2),
+                implementation_margin_db=request.link_params.implementation_margin_db,
+                link_margin_db=round(result.link_margin_db, 2),
+                is_viable=result.is_viable,
+            ),
+        )

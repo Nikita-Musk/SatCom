@@ -1,9 +1,10 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.calculations.dvbs2 import DVBS2_MODCODS
+from app.api.dependencies import get_catalog, get_use_case
+from app.application.calculate_link_budget import CalculateLinkBudget
+from app.domain.waveform import ModCodCatalog
 from app.schemas.link_budget import LinkBudgetRequest, LinkBudgetResponse
-from app.services.link_budget_service import calculate_link_budget
 
 router = APIRouter(tags=["link-budget"])
 
@@ -16,24 +17,27 @@ class ModCodInfo(BaseModel):
 
 
 @router.post("/link-budget", response_model=LinkBudgetResponse)
-def post_link_budget(request: LinkBudgetRequest) -> LinkBudgetResponse:
-    """Calculate a satellite downlink budget."""
+def post_link_budget(
+    request: LinkBudgetRequest,
+    use_case: CalculateLinkBudget = Depends(get_use_case),
+) -> LinkBudgetResponse:
+    """Calculate an end-to-end (uplink + downlink) satellite link budget."""
     try:
-        return calculate_link_budget(request)
+        return use_case.execute(request)
     except ValueError as exc:
         # Физически недопустимый сценарий (спутник за горизонтом, угол < 5° и т.п.)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/modcods", response_model=list[ModCodInfo])
-def list_modcods() -> list[ModCodInfo]:
-    """List supported DVB-S2 ModCods (ETSI EN 302 307-1)."""
+def list_modcods(catalog: ModCodCatalog = Depends(get_catalog)) -> list[ModCodInfo]:
+    """List available ModCods (currently the DVB-S2 standard, ETSI EN 302 307-1)."""
     return [
         ModCodInfo(
-            modulation=modulation,
-            fec_rate=fec_rate,
-            spectral_efficiency=spec.spectral_efficiency,
-            ideal_es_n0_db=spec.ideal_es_n0_db,
+            modulation=m.modulation,
+            fec_rate=m.fec_rate,
+            spectral_efficiency=m.spectral_efficiency,
+            ideal_es_n0_db=m.ideal_es_n0_db,
         )
-        for (modulation, fec_rate), spec in DVBS2_MODCODS.items()
+        for m in catalog.all()
     ]

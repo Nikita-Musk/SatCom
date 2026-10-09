@@ -89,7 +89,7 @@ class TestValidateRange:
         validate_range(0.65, 0.0001, 1.0, "efficiency")
 
     def test_rejects_below_min(self):
-        with pytest.raises(ValueError, match="\[0.0001, 1.0\]"):
+        with pytest.raises(ValueError, match=r"\[0.0001, 1.0\]"):
             validate_range(0.000009, 0.0001, 1.0, "efficiency")
 
     def test_rejects_above_max(self):
