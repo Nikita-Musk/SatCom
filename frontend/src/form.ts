@@ -1,78 +1,99 @@
 import { parseCoordinate, type Axis } from './coordinates'
 import type { LinkBudgetRequest } from './types'
 
-/** Все поля формы — строки (см. NumberField). Значения по умолчанию = пример из link_test.py. */
+export interface InterferenceRow {
+  name: string
+  c_over_i_db: string
+}
+
+/**
+ * Поля формы. Числа хранятся строками (см. NumberField), чтобы можно было печатать "1." и "-".
+ * Значения по умолчанию — пример из link_test.py.
+ */
 export interface FormState {
-  tx_power_w: string
-  tx_losses_db: string
-  tx_diameter_m: string
-  tx_efficiency: string
-
-  rx_diameter_m: string
-  rx_efficiency: string
-  noise_figure_db: string
-  line_loss_db: string
-  antenna_noise_temp_k: string
-
+  // Общие: станция и спутник
   gs_latitude: string
   gs_longitude: string
   gs_altitude_m: string
   sat_longitude: string
-  sat_eirp_dbw: string
-  sat_g_over_t_db_k: string
   availability_pct: string
-  climate_zone: string // '' — авто, по картам ITU-R P.837
-  rain_rate_001: string // '' — из карт ITU-R P.837
   polarization_tilt_deg: string
-  elevation_deg: string
-  slant_range_km: string
-
-  uplink_frequency_ghz: string
-  downlink_frequency_ghz: string
+  // Общие: сигнал
   bandwidth_mhz: string
   modem_id: string // '' — стандарт DVB-S2
   modulation: string
   fec_rate: string
   roll_off: string
   implementation_margin_db: string
+  // Uplink
+  uplink_frequency_ghz: string
+  tx_power_w: string
+  amplifier_enabled: boolean
+  amplifier_type: string
+  amplifier_ibo_db: string // '' — рекомендованный для ModCod
+  tx_losses_db: string
+  tx_diameter_m: string
+  tx_efficiency: string
+  tx_pointing_error_deg: string
+  tx_polarization_error_deg: string
+  sat_g_over_t_db_k: string
+  // Downlink
+  downlink_frequency_ghz: string
+  sat_eirp_dbw: string
+  rx_diameter_m: string
+  rx_efficiency: string
+  noise_figure_db: string
+  line_loss_db: string
+  antenna_noise_temp_k: string
+  rx_pointing_error_deg: string
+  rx_polarization_error_deg: string
+  // Помехи
+  interference: InterferenceRow[]
 }
 
-export const CLIMATE_ZONES = 'A B C D E F G H J K L M N P Q'.split(' ')
+export type StringField = {
+  [K in keyof FormState]: FormState[K] extends string ? K : never
+}[keyof FormState]
 
 export const defaultForm: FormState = {
-  tx_power_w: '100',
-  tx_losses_db: '1.5',
-  tx_diameter_m: '3.7',
-  tx_efficiency: '0.65',
-
-  rx_diameter_m: '1.8',
-  rx_efficiency: '0.65',
-  noise_figure_db: '1.2',
-  line_loss_db: '0.5',
-  antenna_noise_temp_k: '35',
-
   gs_latitude: '55.75N',
   gs_longitude: '37.62E',
   gs_altitude_m: '200',
   sat_longitude: '51.5E',
-  // Значения-заглушки: реальные EIRP и G/T в точке станции вводятся вручную
-  sat_eirp_dbw: '50',
-  sat_g_over_t_db_k: '3',
   availability_pct: '99.9',
-  climate_zone: '',
-  rain_rate_001: '',
   polarization_tilt_deg: '45',
-  elevation_deg: '',
-  slant_range_km: '',
 
-  uplink_frequency_ghz: '14',
-  downlink_frequency_ghz: '12',
   bandwidth_mhz: '36',
   modem_id: '',
   modulation: 'QPSK',
   fec_rate: '3/4',
   roll_off: '0.2',
   implementation_margin_db: '1',
+
+  uplink_frequency_ghz: '14',
+  tx_power_w: '100',
+  amplifier_enabled: false,
+  amplifier_type: 'TWTA',
+  amplifier_ibo_db: '',
+  tx_losses_db: '1.5',
+  tx_diameter_m: '3.7',
+  tx_efficiency: '0.65',
+  tx_pointing_error_deg: '0',
+  tx_polarization_error_deg: '0',
+  // Значения-заглушки: реальные EIRP и G/T в точке станции вводятся вручную
+  sat_g_over_t_db_k: '3',
+
+  downlink_frequency_ghz: '12',
+  sat_eirp_dbw: '50',
+  rx_diameter_m: '1.8',
+  rx_efficiency: '0.65',
+  noise_figure_db: '1.2',
+  line_loss_db: '0.5',
+  antenna_noise_temp_k: '35',
+  rx_pointing_error_deg: '0',
+  rx_polarization_error_deg: '0',
+
+  interference: [],
 }
 
 function num(value: string, label: string): number {
@@ -83,31 +104,38 @@ function num(value: string, label: string): number {
   return parsed
 }
 
+function optionalNum(value: string, label: string): number | undefined {
+  return value.trim() === '' ? undefined : num(value, label)
+}
+
 function coordinate(value: string, axis: Axis, label: string): number {
   const result = parseCoordinate(value, axis)
   if (!result.ok) throw new Error(`Поле «${label}»: ${result.error}`)
   return result.value
 }
 
-function optionalNum(value: string, label: string): number | undefined {
-  return value.trim() === '' ? undefined : num(value, label)
-}
-
 /** Собирает запрос к API из строк формы. Бросает Error с понятным текстом, если поле не число. */
 export function toRequest(f: FormState): LinkBudgetRequest {
   return {
     transmit_side: {
-      tx_power_w: num(f.tx_power_w, 'Мощность передатчика'),
+      tx_power_w: num(f.tx_power_w, f.amplifier_enabled ? 'Насыщенная мощность усилителя' : 'Мощность передатчика'),
       tx_losses_db: num(f.tx_losses_db, 'Потери в тракте передачи'),
-      antenna_diameter_m: num(f.tx_diameter_m, 'Диаметр антенны (Tx)'),
-      antenna_efficiency: num(f.tx_efficiency, 'КПД антенны (Tx)'),
+      antenna_diameter_m: num(f.tx_diameter_m, 'Диаметр антенны (Uplink)'),
+      antenna_efficiency: num(f.tx_efficiency, 'КПД антенны (Uplink)'),
+      pointing_error_deg: num(f.tx_pointing_error_deg, 'Ошибка наведения (Uplink)'),
+      polarization_error_deg: num(f.tx_polarization_error_deg, 'Ошибка поляризации (Uplink)'),
+      amplifier: f.amplifier_enabled
+        ? { type: f.amplifier_type, ibo_db: optionalNum(f.amplifier_ibo_db, 'IBO усилителя') }
+        : undefined,
     },
     receive_side: {
-      antenna_diameter_m: num(f.rx_diameter_m, 'Диаметр антенны (Rx)'),
-      antenna_efficiency: num(f.rx_efficiency, 'КПД антенны (Rx)'),
+      antenna_diameter_m: num(f.rx_diameter_m, 'Диаметр антенны (Downlink)'),
+      antenna_efficiency: num(f.rx_efficiency, 'КПД антенны (Downlink)'),
       noise_figure_db: num(f.noise_figure_db, 'Шум-фактор LNB'),
-      line_loss_db: num(f.line_loss_db, 'Потери в фидере (Rx)'),
+      line_loss_db: num(f.line_loss_db, 'Потери в фидере (Downlink)'),
       antenna_noise_temp_k: num(f.antenna_noise_temp_k, 'Шумовая температура антенны'),
+      pointing_error_deg: num(f.rx_pointing_error_deg, 'Ошибка наведения (Downlink)'),
+      polarization_error_deg: num(f.rx_polarization_error_deg, 'Ошибка поляризации (Downlink)'),
     },
     satellite: {
       eirp_dbw: num(f.sat_eirp_dbw, 'EIRP спутника'),
@@ -123,15 +151,11 @@ export function toRequest(f: FormState): LinkBudgetRequest {
         longitude_deg: coordinate(f.sat_longitude, 'lon', 'Долгота спутника'),
       },
       availability_pct: num(f.availability_pct, 'Доступность'),
-      climate_zone: f.climate_zone === '' ? undefined : f.climate_zone,
-      rain_rate_001_mm_h: optionalNum(f.rain_rate_001, 'Интенсивность дождя R0.01'),
-      polarization_tilt_deg: num(f.polarization_tilt_deg, 'Наклон поляризации'),
-      elevation_deg: optionalNum(f.elevation_deg, 'Угол места'),
-      slant_range_km: optionalNum(f.slant_range_km, 'Наклонная дальность'),
+      polarization_tilt_deg: num(f.polarization_tilt_deg, 'Поляризация'),
     },
     link_params: {
-      uplink_frequency_ghz: num(f.uplink_frequency_ghz, 'Частота uplink'),
-      downlink_frequency_ghz: num(f.downlink_frequency_ghz, 'Частота downlink'),
+      uplink_frequency_ghz: num(f.uplink_frequency_ghz, 'Частота Uplink'),
+      downlink_frequency_ghz: num(f.downlink_frequency_ghz, 'Частота Downlink'),
       bandwidth_hz: num(f.bandwidth_mhz, 'Полоса') * 1e6,
       modem_id: f.modem_id === '' ? undefined : Number(f.modem_id),
       modulation: f.modulation,
@@ -139,5 +163,9 @@ export function toRequest(f: FormState): LinkBudgetRequest {
       roll_off_factor: num(f.roll_off, 'Roll-off'),
       implementation_margin_db: num(f.implementation_margin_db, 'Запас на реализацию'),
     },
+    interference: f.interference.map((row, index) => ({
+      name: row.name.trim() || `Помеха ${index + 1}`,
+      c_over_i_db: num(row.c_over_i_db, `C/I помехи ${index + 1}`),
+    })),
   }
 }

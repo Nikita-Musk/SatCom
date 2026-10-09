@@ -1,8 +1,16 @@
+export interface AmplifierParams {
+  type: string
+  ibo_db?: number
+}
+
 export interface TransmitSide {
   tx_power_w: number
   tx_losses_db: number
   antenna_diameter_m: number
   antenna_efficiency: number
+  pointing_error_deg: number
+  polarization_error_deg: number
+  amplifier?: AmplifierParams
 }
 
 export interface ReceiveSide {
@@ -11,6 +19,8 @@ export interface ReceiveSide {
   noise_figure_db: number
   line_loss_db: number
   antenna_noise_temp_k: number
+  pointing_error_deg: number
+  polarization_error_deg: number
 }
 
 export interface SatelliteParams {
@@ -22,11 +32,7 @@ export interface PropagationParams {
   ground_station: { latitude_deg: number; longitude_deg: number; altitude_m: number }
   satellite_position: { longitude_deg: number; altitude_km?: number }
   availability_pct: number
-  climate_zone?: string
-  rain_rate_001_mm_h?: number
   polarization_tilt_deg: number
-  elevation_deg?: number
-  slant_range_km?: number
 }
 
 export interface LinkParams {
@@ -46,6 +52,20 @@ export interface LinkBudgetRequest {
   satellite: SatelliteParams
   propagation: PropagationParams
   link_params: LinkParams
+  interference: { name: string; c_over_i_db: number }[]
+}
+
+export interface StationLosses {
+  pointing_db: number
+  polarization_db: number
+}
+
+export interface AmplifierResult {
+  type: string
+  saturated_power_dbw: number
+  ibo_db: number
+  obo_db: number
+  output_power_dbw: number
 }
 
 export interface PathResult {
@@ -67,8 +87,14 @@ export interface LinkBudgetResponse {
   }
   uplink: {
     frequency_ghz: number
-    transmit: { tx_power_dbw: number; antenna_gain_dbi: number; eirp_dbw: number }
+    transmit: {
+      tx_power_dbw: number
+      antenna_gain_dbi: number
+      eirp_dbw: number
+      amplifier: AmplifierResult | null
+    }
     path: PathResult
+    losses: StationLosses
     satellite_g_over_t_db_k: number
     cn_db: number
   }
@@ -76,6 +102,7 @@ export interface LinkBudgetResponse {
     frequency_ghz: number
     satellite_eirp_dbw: number
     path: PathResult
+    losses: StationLosses
     receive: {
       antenna_gain_dbi: number
       antenna_noise_temp_k: number
@@ -89,6 +116,7 @@ export interface LinkBudgetResponse {
   performance: {
     cn_uplink_db: number
     cn_downlink_db: number
+    contributions: { name: string; cn_db: number }[]
     cn_db: number
     cn0_db_hz: number
     symbol_rate_msps: number

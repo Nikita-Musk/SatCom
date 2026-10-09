@@ -1,0 +1,95 @@
+{
+ "geometry": {
+  "elevation_deg": 25.29,
+  "azimuth_deg": 163.35,
+  "slant_range_km": 39035.4,
+  "propagation_delay_ms": 130.21
+ },
+ "uplink": {
+  "frequency_ghz": 14.0,
+  "transmit": {
+   "tx_power_dbw": 19.5,
+   "antenna_gain_dbi": 52.82,
+   "eirp_dbw": 70.82,
+   "amplifier": {
+    "type": "TWTA",
+    "saturated_power_dbw": 20.0,
+    "ibo_db": 1.0,
+    "obo_db": 0.5,
+    "output_power_dbw": 19.5
+   }
+  },
+  "path": {
+   "fspl_db": 207.2,
+   "atmospheric_loss_db": 0.27,
+   "rain_loss_db": 2.39,
+   "cloud_loss_db": 0.51,
+   "scintillation_loss_db": 0.38,
+   "atmospheric_total_db": 3.2,
+   "total_path_loss_db": 210.4
+  },
+  "losses": {
+   "pointing_db": 0.731,
+   "polarization_db": 0.005
+  },
+  "satellite_g_over_t_db_k": 3.0,
+  "cn_db": 15.72
+ },
+ "downlink": {
+  "frequency_ghz": 12.0,
+  "satellite_eirp_dbw": 50.0,
+  "path": {
+   "fspl_db": 205.86,
+   "atmospheric_loss_db": 0.2,
+   "rain_loss_db": 1.66,
+   "cloud_loss_db": 0.38,
+   "scintillation_loss_db": 0.38,
+   "atmospheric_total_db": 2.28,
+   "total_path_loss_db": 208.14
+  },
+  "losses": {
+   "pointing_db": 0.032,
+   "polarization_db": 0.001
+  },
+  "receive": {
+   "antenna_gain_dbi": 45.22,
+   "antenna_noise_temp_k": 125.11,
+   "receive_noise_temp_k": 92.29,
+   "system_noise_temp_k": 239.19,
+   "g_over_t_db_k": 21.43,
+   "g_over_t_clear_sky_db_k": 23.21
+  },
+  "cn_db": 16.29
+ },
+ "performance": {
+  "cn_uplink_db": 15.72,
+  "cn_downlink_db": 16.29,
+  "contributions": [
+   {
+    "name": "Uplink",
+    "cn_db": 15.72
+   },
+   {
+    "name": "Downlink",
+    "cn_db": 16.29
+   },
+   {
+    "name": "Соседний спутник",
+    "cn_db": 28.0
+   },
+   {
+    "name": "Интермодуляция",
+    "cn_db": 24.0
+   }
+  ],
+  "cn_db": 12.53,
+  "cn0_db_hz": 88.09,
+  "symbol_rate_msps": 30.0,
+  "bit_rate_mbps": 44.624,
+  "eb_n0_db": 11.6,
+  "required_eb_n0_db": 2.31,
+  "implementation_margin_db": 1.0,
+  "link_margin_db": 8.29,
+  "is_viable": true
+ }
+}
