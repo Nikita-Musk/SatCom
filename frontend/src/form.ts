@@ -28,6 +28,7 @@ export interface FormState {
   uplink_frequency_ghz: string
   downlink_frequency_ghz: string
   bandwidth_mhz: string
+  modem_id: string // '' — стандарт DVB-S2
   modulation: string
   fec_rate: string
   roll_off: string
@@ -63,6 +64,7 @@ export const defaultForm: FormState = {
   uplink_frequency_ghz: '14',
   downlink_frequency_ghz: '12',
   bandwidth_mhz: '36',
+  modem_id: '',
   modulation: 'QPSK',
   fec_rate: '3/4',
   roll_off: '0.2',
@@ -125,6 +127,7 @@ export function toRequest(f: FormState): LinkBudgetRequest {
       uplink_frequency_ghz: num(f.uplink_frequency_ghz, 'Частота uplink'),
       downlink_frequency_ghz: num(f.downlink_frequency_ghz, 'Частота downlink'),
       bandwidth_hz: num(f.bandwidth_mhz, 'Полоса') * 1e6,
+      modem_id: f.modem_id === '' ? undefined : Number(f.modem_id),
       modulation: f.modulation,
       fec_rate: f.fec_rate,
       roll_off_factor: num(f.roll_off, 'Roll-off'),

@@ -1,4 +1,9 @@
-import pytest 
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.infrastructure.db.models import Base
 
 @pytest.fixture
 def typical_c_antenna():
@@ -70,3 +75,34 @@ def request_data():
             "implementation_margin_db": 1.0,
         },
     }
+
+
+@pytest.fixture
+def db_session():
+    """In-memory SQLite database with the real schema (production uses PostgreSQL)."""
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as session:
+        yield session
+    engine.dispose()
+
+
+@pytest.fixture
+def synthetic_modem():
+    """A made-up modem for tests — not real vendor data."""
+    from app.domain.modem import Modem
+    from app.domain.waveform import ModCod
+
+    return Modem(
+        name="Test Modem",
+        manufacturer="Acme",
+        source="synthetic test data",
+        min_symbol_rate_sps=1e6,
+        max_symbol_rate_sps=40e6,
+        modcods=(
+            ModCod("QPSK", "3/4", 1.45, 6.0),
+            ModCod("8PSK", "2/3", 1.90, 9.0),
+        ),
+    )

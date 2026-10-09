@@ -158,8 +158,8 @@ class TestRequestValidation:
     def test_rejects_non_dvbs2_modcod(self, request_data, modulation, fec):
         request_data["link_params"]["modulation"] = modulation
         request_data["link_params"]["fec_rate"] = fec
-        with pytest.raises(ValidationError):
-            LinkBudgetRequest(**request_data)
+        with pytest.raises(ValueError, match="Unknown modulation/FEC"):
+            run(request_data)
 
     def test_zero_implementation_margin_allowed(self, request_data):
         request_data["link_params"]["implementation_margin_db"] = 0.0

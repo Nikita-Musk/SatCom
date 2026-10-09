@@ -1,8 +1,14 @@
 from functools import lru_cache
 
+from fastapi import Depends
+from sqlalchemy.orm import Session
+
 from app.application.calculate_link_budget import CalculateLinkBudget
+from app.domain.modem import ModemRepository
 from app.domain.propagation import SimplifiedItuModel
 from app.domain.waveform import Dvbs2Catalog, ModCodCatalog
+from app.infrastructure.db.repository import SqlAlchemyModemRepository
+from app.infrastructure.db.session import get_session
 
 
 @lru_cache
@@ -10,5 +16,13 @@ def get_catalog() -> ModCodCatalog:
     return Dvbs2Catalog()
 
 
-def get_use_case() -> CalculateLinkBudget:
-    return CalculateLinkBudget(propagation_model=SimplifiedItuModel(), catalog=get_catalog())
+def get_modem_repository(session: Session = Depends(get_session)) -> ModemRepository:
+    return SqlAlchemyModemRepository(session)
+
+
+def get_use_case(
+    modems: ModemRepository = Depends(get_modem_repository),
+) -> CalculateLinkBudget:
+    return CalculateLinkBudget(
+        propagation_model=SimplifiedItuModel(), default_catalog=get_catalog(), modems=modems
+    )

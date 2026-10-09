@@ -1,4 +1,4 @@
-import type { LinkBudgetRequest, LinkBudgetResponse, ModCodInfo } from './types'
+import type { LinkBudgetRequest, LinkBudgetResponse, ModCodInfo, ModemInfo } from './types'
 
 interface FieldError {
   loc: (string | number)[]
@@ -16,8 +16,16 @@ function formatError(detail: unknown): string {
   return 'Неизвестная ошибка'
 }
 
-export async function fetchModCods(): Promise<ModCodInfo[]> {
-  const response = await fetch('/api/v1/modcods')
+export async function fetchModems(): Promise<ModemInfo[]> {
+  const response = await fetch('/api/v1/modems')
+  if (!response.ok) throw new Error('Не удалось загрузить список модемов')
+  return response.json()
+}
+
+/** ModCod выбранного модема; без modemId — стандарт DVB-S2. */
+export async function fetchModCods(modemId?: number): Promise<ModCodInfo[]> {
+  const url = modemId === undefined ? '/api/v1/modcods' : `/api/v1/modems/${modemId}/modcods`
+  const response = await fetch(url)
   if (!response.ok) throw new Error('Не удалось загрузить список ModCod')
   return response.json()
 }

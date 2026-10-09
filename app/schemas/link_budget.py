@@ -1,28 +1,6 @@
 from enum import Enum
 
-from pydantic import BaseModel, Field, model_validator
-
-from app.calculations.dvbs2 import DVBS2_MODCODS
-
-class ModulationType(str, Enum):
-    QPSK = "QPSK"
-    PSK8 = "8PSK"
-    APSK16 = "16APSK"
-    APSK32 = "32APSK"
-
-class FecRate(str, Enum):
-    """FEC коды DVB-S2 (ETSI EN 302 307-1, нормальный кадр)"""
-    R_1_4 = "1/4"
-    R_1_3 = "1/3"
-    R_2_5 = "2/5"
-    R_1_2 = "1/2"
-    R_3_5 = "3/5"
-    R_2_3 = "2/3"
-    R_3_4 = "3/4"
-    R_4_5 = "4/5"
-    R_5_6 = "5/6"
-    R_8_9 = "8/9"
-    R_9_10 = "9/10"
+from pydantic import BaseModel, Field
 
 class ClimateZone(str, Enum):
     A = "A"
@@ -80,18 +58,11 @@ class LinkParams(BaseModel):
     uplink_frequency_ghz: float = Field(..., gt=0, description="Uplink carrier frequency in GHz")
     downlink_frequency_ghz: float = Field(..., gt=0, description="Downlink carrier frequency in GHz")
     bandwidth_hz: float = Field(..., gt=0, description="Signal bandwidth in Hz")
-    modulation: ModulationType = Field(..., description="Modulation")
-    fec_rate: FecRate = Field(..., description="FEC code rate")
+    modem_id: int | None = Field(None, description="Modem whose ModCod table is used; DVB-S2 standard if omitted")
+    modulation: str = Field(..., description="Modulation, e.g. QPSK, 8PSK, 16APSK (checked against the ModCod catalog)")
+    fec_rate: str = Field(..., description="FEC code rate, e.g. 3/4")
     implementation_margin_db: float = Field(1.0, ge=0, description="Implementation margin in dB")
     roll_off_factor: float = Field(0.20, ge=0.05, le=0.35, description="Roll-off factor")
-
-    @model_validator(mode="after")
-    def _check_modcod_exists(self) -> "LinkParams":
-        if (self.modulation.value, self.fec_rate.value) not in DVBS2_MODCODS:
-            raise ValueError(
-                f"{self.modulation.value} {self.fec_rate.value} is not a DVB-S2 ModCod"
-            )
-        return self
 
 class LinkBudgetRequest(BaseModel):
     transmit_side: TransmitSide

@@ -28,6 +28,7 @@ export interface PropagationParams {
 }
 
 export interface LinkParams {
+  modem_id?: number
   uplink_frequency_ghz: number
   downlink_frequency_ghz: number
   bandwidth_hz: number
@@ -93,4 +94,14 @@ export interface ModCodInfo {
   fec_rate: string
   spectral_efficiency: number
   ideal_es_n0_db: number
+}
+
+export interface ModemInfo {
+  id: number
+  name: string
+  manufacturer: string
+  source: string
+  modcod_count: number
+  min_symbol_rate_msps: number | null
+  max_symbol_rate_msps: number | null
 }

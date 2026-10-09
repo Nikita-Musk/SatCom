@@ -1,22 +1,43 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { calculateLinkBudget, fetchModCods } from './api'
+import { calculateLinkBudget, fetchModCods, fetchModems } from './api'
 import { CoordinateField, NumberField, SelectField } from './Field'
 import { CLIMATE_ZONES, defaultForm, toRequest, type FormState } from './form'
 import { Results } from './Results'
-import type { LinkBudgetResponse, ModCodInfo } from './types'
+import type { LinkBudgetResponse, ModCodInfo, ModemInfo } from './types'
 
 export default function App() {
   const [form, setForm] = useState<FormState>(defaultForm)
   const [modcods, setModcods] = useState<ModCodInfo[]>([])
+  const [modems, setModems] = useState<ModemInfo[]>([])
   const [result, setResult] = useState<LinkBudgetResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
-    fetchModCods()
-      .then(setModcods)
+    fetchModems()
+      .then(setModems)
       .catch((e: Error) => setError(e.message))
   }, [])
+
+  // ModCod зависят от выбранного модема (пустой выбор — стандарт DVB-S2)
+  useEffect(() => {
+    const modemId = form.modem_id === '' ? undefined : Number(form.modem_id)
+    fetchModCods(modemId)
+      .then((list) => {
+        setModcods(list)
+        // Если текущая пара модуляция/FEC не поддерживается — выбираем первую доступную
+        setForm((prev) => {
+          if (list.some((m) => m.modulation === prev.modulation && m.fec_rate === prev.fec_rate)) {
+            return prev
+          }
+          const sameModulation = list.find((m) => m.modulation === prev.modulation) ?? list[0]
+          return sameModulation
+            ? { ...prev, modulation: sameModulation.modulation, fec_rate: sameModulation.fec_rate }
+            : prev
+        })
+      })
+      .catch((e: Error) => setError(e.message))
+  }, [form.modem_id])
 
   const set = (key: keyof FormState) => (value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }))
@@ -104,6 +125,18 @@ export default function App() {
             <NumberField label="Частота uplink" unit="ГГц" value={form.uplink_frequency_ghz} onChange={set('uplink_frequency_ghz')} />
             <NumberField label="Частота downlink" unit="ГГц" value={form.downlink_frequency_ghz} onChange={set('downlink_frequency_ghz')} />
             <NumberField label="Полоса" unit="МГц" value={form.bandwidth_mhz} onChange={set('bandwidth_mhz')} />
+            <label className="field">
+              <span className="field-label">Модем</span>
+              <select value={form.modem_id} onChange={(e) => set('modem_id')(e.target.value)}>
+                <option value="">Стандарт DVB-S2 (идеальные пороги)</option>
+                {modems.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              <span className="hint">Пороги и набор ModCod берутся у выбранного модема</span>
+            </label>
             <SelectField label="Модуляция" value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
             <SelectField label="Код FEC" value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={set('fec_rate')} />
             <NumberField label="Roll-off" unit="0.05–0.35" value={form.roll_off} onChange={set('roll_off')} />

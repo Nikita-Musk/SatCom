@@ -9,6 +9,7 @@
 ```bash
 # 1. Бэкенд (FastAPI) — http://localhost:8000, документация API: /docs
 poetry install
+poetry run alembic upgrade head          # создать таблицы (по умолчанию локальный SQLite в data/satcom.db)
 poetry run uvicorn app.main:app --reload
 
 # 2. Фронтенд (React + Vite) — http://localhost:5173, в другом терминале
@@ -19,16 +20,29 @@ npm run dev
 
 Фронтенд проксирует запросы `/api` на бэкенд (порт 8000), поэтому оба сервера должны быть запущены.
 
+## База данных и модемы
+
+БД выбирается переменными окружения: `DATABASE_URL`, иначе `POSTGRES_USER/PASSWORD/HOST/PORT/DB` (PostgreSQL, как в `docker-compose.yaml`), иначе локальный SQLite `data/satcom.db`. Миграции — Alembic (`alembic upgrade head`; в Docker выполняются при старте).
+
+Модемы (со своими ModCod и порогами) загружаются из JSON-файлов; формат описан в `app/infrastructure/modem_import.py`:
+
+```bash
+poetry run python -m app.infrastructure.modem_import data/modems/uhp-200.json
+```
+
+Папка `data/` не попадает в git. Без выбранного модема используется стандарт DVB-S2 (ETSI EN 302 307-1, идеальные пороги).
+
 ## Проверки
 
 ```bash
 poetry run pytest          # тесты + покрытие
 poetry run ruff check .    # линтер
-poetry run mypy app        # типы
+poetry run mypy               # типы (strict)
 cd frontend && npm test && npm run build && npm run lint
 ```
 
 ## API
 
 - `POST /api/v1/link-budget` — расчёт линии (тело — `LinkBudgetRequest`: `transmit_side`, `receive_side`, `satellite` (EIRP, G/T), `propagation`, `link_params`; см. `/docs`). Недопустимый сценарий (спутник за горизонтом, угол места < 5°) → `422` с понятным сообщением.
-- `GET /api/v1/modcods` — список поддерживаемых ModCod DVB-S2.
+- `GET /api/v1/modcods` — ModCod стандарта DVB-S2.
+- `GET /api/v1/modems` — каталог модемов; `GET /api/v1/modems/{id}/modcods` — ModCod и пороги конкретного модема (передаётся в расчёт как `link_params.modem_id`).

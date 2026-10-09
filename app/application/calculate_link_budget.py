@@ -7,6 +7,7 @@ from app.domain.propagation import (
     PropagationConditions,
     PropagationModel,
 )
+from app.domain.modem import Modem, ModemRepository
 from app.domain.satellite import Satellite
 from app.domain.units import Angle, Distance, Frequency, Power, Temperature
 from app.domain.waveform import ModCodCatalog, Waveform
@@ -38,24 +39,43 @@ class CalculateLinkBudget:
     map the result back. All dependencies (propagation model, ModCod catalog) are injected.
     """
 
-    def __init__(self, propagation_model: PropagationModel, catalog: ModCodCatalog) -> None:
+    def __init__(
+        self,
+        propagation_model: PropagationModel,
+        default_catalog: ModCodCatalog,
+        modems: ModemRepository | None = None,
+    ) -> None:
         self._propagation_model = propagation_model
-        self._catalog = catalog
+        self._default_catalog = default_catalog
+        self._modems = modems
+
+    def _resolve_catalog(self, modem_id: int | None) -> ModCodCatalog:
+        """The DVB-S2 standard by default, or the ModCod table of the selected modem."""
+        if modem_id is None:
+            return self._default_catalog
+        modem = self._modems.get(modem_id) if self._modems else None
+        if modem is None:
+            raise ValueError(f"Modem with id {modem_id} not found")
+        return modem
 
     def execute(self, request: LinkBudgetRequest) -> LinkBudgetResponse:
         station = self._build_station(request)
         satellite = self._build_satellite(request)
         link = request.link_params
+        catalog = self._resolve_catalog(link.modem_id)
+        waveform = Waveform(
+            modcod=catalog.get(link.modulation, link.fec_rate),
+            bandwidth=Frequency(link.bandwidth_hz),
+            roll_off=link.roll_off_factor,
+            implementation_margin_db=link.implementation_margin_db,
+        )
+        if isinstance(catalog, Modem):
+            catalog.check_symbol_rate(waveform.symbol_rate_sps)
 
         budget = LinkBudget(
             uplink=Uplink(station, satellite, Frequency.from_ghz(link.uplink_frequency_ghz)),
             downlink=Downlink(station, satellite, Frequency.from_ghz(link.downlink_frequency_ghz)),
-            waveform=Waveform(
-                modcod=self._catalog.get(link.modulation.value, link.fec_rate.value),
-                bandwidth=Frequency(link.bandwidth_hz),
-                roll_off=link.roll_off_factor,
-                implementation_margin_db=link.implementation_margin_db,
-            ),
+            waveform=waveform,
             conditions=PropagationConditions(
                 availability_pct=request.propagation.availability_pct,
                 climate_zone=request.propagation.climate_zone.value,
