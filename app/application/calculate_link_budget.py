@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from app.domain.amplifier import Amplifier, AmplifierOperatingPoint
 from app.domain.antenna import Antenna
 from app.domain.antenna_pattern import AntennaPattern, ItuS465Pattern, ItuS580Pattern
@@ -84,6 +86,16 @@ def _amplifier_result(point: AmplifierOperatingPoint | None) -> AmplifierResult 
     )
 
 
+@dataclass(frozen=True)
+class Calculation:
+    """Domain-level outcome of one calculation, before it is rounded for the API."""
+
+    budget: LinkBudget
+    station: EarthStation
+    amplifier_point: AmplifierOperatingPoint | None
+    result: LinkBudgetResult
+
+
 class CalculateLinkBudget:
     """
     Use case: build the domain model from an API request, run the calculation and
@@ -100,6 +112,10 @@ class CalculateLinkBudget:
         self._default_catalog = default_catalog
         self._modems = modems
 
+    def modcods_for(self, modem_id: int | None) -> list[ModCod]:
+        """ModCods available with the given modem (the DVB-S2 standard if None)."""
+        return self._resolve_catalog(modem_id).all()
+
     def _resolve_catalog(self, modem_id: int | None) -> ModCodCatalog:
         """The DVB-S2 standard by default, or the ModCod table of the selected modem."""
         if modem_id is None:
@@ -110,6 +126,17 @@ class CalculateLinkBudget:
         return modem
 
     def execute(self, request: LinkBudgetRequest) -> LinkBudgetResponse:
+        calculation = self.run(request)
+        return self._to_response(
+            request,
+            calculation.budget,
+            calculation.station,
+            calculation.amplifier_point,
+            calculation.result,
+        )
+
+    def run(self, request: LinkBudgetRequest) -> "Calculation":
+        """Calculate and return the unrounded domain objects (used by the analysis tools)."""
         link = request.link_params
         catalog = self._resolve_catalog(link.modem_id)
         modcod = catalog.get(link.modulation, link.fec_rate)
@@ -137,8 +164,7 @@ class CalculateLinkBudget:
             interference_sources=self._interference_sources(request),
             antenna_pattern=_PATTERNS[request.antenna_pattern],
         )
-        result = budget.calculate()
-        return self._to_response(request, budget, station, amplifier_point, result)
+        return Calculation(budget, station, amplifier_point, budget.calculate())
 
     # --- DTO → domain -------------------------------------------------------------------
 

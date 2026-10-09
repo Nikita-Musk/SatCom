@@ -3,6 +3,7 @@ from functools import lru_cache
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
+from app.application.analysis import LinkAnalysis
 from app.application.calculate_link_budget import CalculateLinkBudget
 from app.domain.modem import ModemRepository
 from app.domain.scenario import ScenarioRepository
@@ -31,3 +32,7 @@ def get_use_case(
     return CalculateLinkBudget(
         propagation_model=ItuPropagationModel(), default_catalog=get_catalog(), modems=modems
     )
+
+
+def get_analysis(use_case: CalculateLinkBudget = Depends(get_use_case)) -> LinkAnalysis:
+    return LinkAnalysis(use_case)
