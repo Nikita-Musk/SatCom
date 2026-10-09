@@ -622,3 +622,39 @@ class TestRainXpd:
         light = budget.evaluate(EIRP_UP, 0.4).uplink_general.xpd_rain_db
         heavy = budget.evaluate(EIRP_UP, 0.05).uplink_general.xpd_rain_db
         assert heavy < light
+
+
+class TestCarrierFromOtherRates:
+    modcod = Dvbs2Catalog().get("QPSK", "3/4")
+
+    def test_symbol_rate_and_information_rate_describe_the_same_carrier(self):
+        by_info = CarrierSpec(self.modcod, 20e6)
+        by_symbols = CarrierSpec.from_symbol_rate(self.modcod, by_info.symbol_rate_sps)
+        assert by_symbols.information_rate_bps == pytest.approx(20e6)
+        assert by_symbols.symbol_rate_sps == pytest.approx(by_info.symbol_rate_sps)
+
+    def test_overhead_is_taken_into_account(self):
+        by_info = CarrierSpec(self.modcod, 20e6, overhead_pct=10.0)
+        by_symbols = CarrierSpec.from_symbol_rate(self.modcod, by_info.symbol_rate_sps, overhead_pct=10.0)
+        assert by_symbols.information_rate_bps == pytest.approx(20e6)
+
+    def test_occupied_bandwidth(self):
+        by_bandwidth = CarrierSpec.from_occupied_bandwidth(self.modcod, 18e6, roll_off=0.25)
+        assert by_bandwidth.symbol_rate_sps == pytest.approx(14.4e6)
+        assert by_bandwidth.occupied_bandwidth_hz == pytest.approx(18e6)
+        assert by_bandwidth.roll_off == 0.25
+
+    def test_symbol_rate_times_efficiency_is_the_information_rate(self):
+        carrier = CarrierSpec.from_symbol_rate(self.modcod, 10e6)
+        assert carrier.information_rate_bps == pytest.approx(10e6 * self.modcod.spectral_efficiency)
+
+    def test_other_options_are_passed_through(self):
+        carrier = CarrierSpec.from_symbol_rate(self.modcod, 10e6, system_margin_db=1.5, spacing_factor=1.4)
+        assert carrier.system_margin_db == 1.5 and carrier.spacing_factor == 1.4
+
+    @pytest.mark.parametrize("bad", [0.0, -1.0])
+    def test_invalid(self, bad):
+        with pytest.raises(ValueError):
+            CarrierSpec.from_symbol_rate(self.modcod, bad)
+        with pytest.raises(ValueError):
+            CarrierSpec.from_occupied_bandwidth(self.modcod, bad)

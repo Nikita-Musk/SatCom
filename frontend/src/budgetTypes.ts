@@ -60,7 +60,9 @@ export interface BudgetRequest {
     modem_id?: number
     modulation: string
     fec_rate: string
-    information_rate_mbps: number
+    information_rate_mbps?: number
+    symbol_rate_msps?: number
+    occupied_bandwidth_mhz?: number
     overhead_pct: number
     spreading_gain_db: number
     roll_off: number
@@ -71,6 +73,24 @@ export interface BudgetRequest {
   }
   availability: { overall_pct: number; uplink_pct?: number }
   rainfall_map: string
+  solve_for?: SolveFor
+}
+
+export type SolveFor =
+  | 'uplink_power'
+  | 'uplink_antenna_diameter'
+  | 'downlink_antenna_diameter'
+  | 'information_rate'
+  | 'availability'
+
+export interface Solution {
+  target: SolveFor
+  unit: string
+  value: number
+  status: 'solved' | 'at_limit' | 'not_reachable'
+  margin_db: number
+  range_low: number | null
+  range_high: number | null
 }
 
 export interface Attenuation {
@@ -163,6 +183,7 @@ export interface LegGeneral {
 
 export interface BudgetResponse {
   mode: 'sized' | 'eirp' | 'hpa_power'
+  solution: Solution | null
   derived: {
     effective_sfd_dbw_m2: number
     transponder_ibo_db: number

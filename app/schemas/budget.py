@@ -91,7 +91,9 @@ class CarrierParams(BaseModel):
     modem_id: int | None = None
     modulation: str
     fec_rate: str
-    information_rate_mbps: float = Field(..., gt=0)
+    information_rate_mbps: float | None = Field(None, gt=0, description="Useful bit rate, Mbit/s")
+    symbol_rate_msps: float | None = Field(None, gt=0, description="Symbol rate, Msym/s")
+    occupied_bandwidth_mhz: float | None = Field(None, gt=0, description="Occupied bandwidth (symbol rate · (1 + roll-off)), MHz")
     overhead_pct: float = Field(0.0, ge=0)
     spreading_gain_db: float = Field(0.0, ge=0)
     roll_off: float = Field(0.20, ge=0, le=1)
@@ -106,6 +108,15 @@ class AvailabilityParams(BaseModel):
     uplink_pct: float | None = Field(None, ge=95, le=99.999, description="Uplink share; found automatically if omitted")
 
 
+SolveFor = Literal[
+    "uplink_power",
+    "uplink_antenna_diameter",
+    "downlink_antenna_diameter",
+    "information_rate",
+    "availability",
+]
+
+
 class BudgetRequest(BaseModel):
     uplink: UplinkParams
     downlink: DownlinkParams
@@ -115,11 +126,44 @@ class BudgetRequest(BaseModel):
     rainfall_map: Literal["ITU-R P.837-7", "ITU-R P.837-6"] = Field(
         "ITU-R P.837-7", description="Version of the rain rate map; P.837-6 reproduces SatMaster Pro"
     )
+    solve_for: SolveFor | None = Field(
+        None,
+        description=(
+            "Find this quantity instead of calculating the margin: the minimal uplink power, the minimal "
+            "antenna diameter (uplink needs hpa_power_w; downlink needs the uplink power), the maximal "
+            "information rate or the maximal availability (the last two need the uplink power too)"
+        ),
+    )
 
     @model_validator(mode="after")
-    def _one_power_input(self) -> "BudgetRequest":
-        if self.uplink.eirp_dbw is not None and self.uplink.hpa_power_w is not None:
+    def _consistent_inputs(self) -> "BudgetRequest":
+        up, carrier = self.uplink, self.carrier
+        if up.eirp_dbw is not None and up.hpa_power_w is not None:
             raise ValueError("Give either the uplink EIRP or the HPA power, not both")
+
+        rates = [carrier.information_rate_mbps, carrier.symbol_rate_msps, carrier.occupied_bandwidth_mhz]
+        given = sum(r is not None for r in rates)
+        if self.solve_for == "information_rate":
+            if given > 1:
+                raise ValueError("Give at most one of information_rate_mbps, symbol_rate_msps, occupied_bandwidth_mhz")
+        elif given != 1:
+            raise ValueError(
+                "Give exactly one of information_rate_mbps, symbol_rate_msps, occupied_bandwidth_mhz"
+            )
+
+        has_power = up.eirp_dbw is not None or up.hpa_power_w is not None
+        if self.solve_for == "uplink_antenna_diameter":
+            if up.hpa_power_w is None:
+                raise ValueError("To find the uplink antenna diameter give the HPA power (uplink.hpa_power_w)")
+            if up.site.antenna_gain_dbi is not None:
+                raise ValueError("The uplink antenna gain is fixed; remove antenna_gain_dbi to find the diameter")
+        if self.solve_for == "downlink_antenna_diameter":
+            if not has_power:
+                raise ValueError("To find the downlink antenna diameter give the uplink power (EIRP or HPA power)")
+            if self.downlink.site.antenna_gain_dbi is not None:
+                raise ValueError("The downlink antenna gain is fixed; remove antenna_gain_dbi to find the diameter")
+        if self.solve_for in ("information_rate", "availability") and not has_power:
+            raise ValueError("Give the uplink power (EIRP or HPA power): it is fixed while this quantity is found")
         return self
 
 
@@ -277,8 +321,27 @@ class DerivedInputsDto(BaseModel):
     downlink_availability_pct: float
 
 
+class SolutionDto(BaseModel):
+    """
+    What was found when `solve_for` is used.
+
+    status: solved — the value is the exact limit; at_limit — the search range ended before the limit
+    was reached (e.g. the carrier already fills the transponder); not_reachable — even the best value
+    in the range leaves the link short of the requirement.
+    """
+
+    target: SolveFor
+    unit: str
+    value: float
+    status: Literal["solved", "at_limit", "not_reachable"]
+    margin_db: float = Field(description="Worst excess margin of the two rain situations at `value`")
+    range_low: float | None = Field(None, description="Lower end of the searched range")
+    range_high: float | None = Field(None, description="Upper end of the searched range")
+
+
 class BudgetResponse(BaseModel):
     mode: Literal["sized", "eirp", "hpa_power"]
+    solution: SolutionDto | None = None
     derived: DerivedInputsDto
     saturation: SaturationDto
     uplink_general: LegGeneralDto

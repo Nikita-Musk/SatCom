@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { BACKOFF_SOURCE, budgetToCsv, buildReport, formatReportCell } from './budgetReport'
+import { BACKOFF_SOURCE, budgetToCsv, buildReport, describeSolution, formatReportCell } from './budgetReport'
 import response from './fixtures/budget-response.json'
-import type { BudgetResponse } from './budgetTypes'
+import solutionFixture from './fixtures/budget-solution.json'
+import type { BudgetResponse, Solution } from './budgetTypes'
 
 const r = response as BudgetResponse
 
@@ -111,5 +112,67 @@ describe('automatic back-off in the report', () => {
 
   it('has readable names for every source', () => {
     expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['curve', 'input', 'modcod'])
+  })
+})
+
+describe('describeSolution', () => {
+  const found = solutionFixture as BudgetResponse
+  const solution = (change: Partial<Solution>): Solution => ({ ...(found.solution as Solution), ...change })
+
+  it('reads the real solved antenna diameter', () => {
+    const text = describeSolution(found.solution as Solution, found)
+    expect(text.ok).toBe(true)
+    expect(text.title).toBe('Минимальный диаметр антенны uplink')
+    expect(text.detail).toContain('0,985 м')
+    expect(text.detail).toContain('мощность HPA 40 Вт')
+  })
+
+  it('has a title and a number for every task', () => {
+    const cases: [Solution['target'], string, string][] = [
+      ['uplink_power', 'Вт', 'Минимальная мощность BUC / HPA'],
+      ['downlink_antenna_diameter', 'м', 'Минимальный диаметр антенны downlink'],
+      ['information_rate', 'Мбит/с', 'Максимальная информационная скорость'],
+      ['availability', '%', 'Максимальная общая доступность'],
+    ]
+    for (const [target, unit, title] of cases) {
+      const text = describeSolution(solution({ target, unit, value: 12.5 }), found)
+      expect(text.title).toBe(title)
+      expect(text.detail).toContain(unit)
+      expect(text.ok).toBe(true)
+    }
+  })
+
+  it('mentions the symbol rate and bandwidth for a found rate', () => {
+    const text = describeSolution(solution({ target: 'information_rate', unit: 'Мбит/с', value: 20 }), found)
+    expect(text.detail).toContain('Мбод')
+    expect(text.detail).toContain('МГц')
+  })
+
+  it('mentions both availabilities for a found availability', () => {
+    const text = describeSolution(solution({ target: 'availability', unit: '%', value: 99.7 }), found)
+    expect(text.detail).toContain('uplink')
+    expect(text.detail).toContain('downlink')
+  })
+
+  it('explains a limit reached by the search range', () => {
+    const smallest = describeSolution(solution({ status: 'at_limit', value: 0.3 }), found)
+    expect(smallest.ok).toBe(true)
+    expect(smallest.detail).toContain('самой маленькой антенны')
+    expect(smallest.detail).toContain('0,3 м')
+    const transponder = describeSolution(solution({ target: 'information_rate', unit: 'Мбит/с', status: 'at_limit', range_high: 44.6, value: 44.6 }), found)
+    expect(transponder.detail).toContain('ограничена транспондером')
+    const ceiling = describeSolution(solution({ target: 'availability', unit: '%', status: 'at_limit', range_high: 99.99, value: 99.99 }), found)
+    expect(ceiling.detail).toContain('99,99 %')
+  })
+
+  it('says that the requirement is not reachable, naming the end of the range', () => {
+    const dish = describeSolution(solution({ status: 'not_reachable', value: 25, margin_db: -3.2 }), found)
+    expect(dish.ok).toBe(false)
+    expect(dish.detail).toContain('Не достижимо')
+    expect(dish.detail).toContain('25 м')
+    expect(dish.detail).toContain('-3,2')
+    const rate = describeSolution(solution({ target: 'information_rate', unit: 'Мбит/с', status: 'not_reachable', value: 0.001, range_low: 0.001, margin_db: -1 }), found)
+    expect(rate.detail).toContain('минимальная скорость')
+    expect(rate.detail).toContain('0,001 Мбит/с')
   })
 })

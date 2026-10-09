@@ -1,4 +1,4 @@
-import type { BackoffSource, BudgetCase, BudgetResponse, UplinkCase } from './budgetTypes'
+import type { BackoffSource, BudgetCase, BudgetResponse, Solution, UplinkCase } from './budgetTypes'
 import { toCsv } from './exportCsv'
 
 export type Cell = number | string | null
@@ -244,4 +244,66 @@ export function budgetToCsv(r: BudgetResponse): string {
     for (const line of section.rows) rows.push(['', line.label, ...padValues(line.values), line.unit])
   }
   return toCsv(['Раздел', 'Параметр', 'Значение 1', 'Значение 2', 'Значение 3', 'Единица'], rows)
+}
+
+
+export interface SolutionText {
+  title: string
+  detail: string
+  ok: boolean
+}
+
+const number = (value: number, digits = 2) => value.toLocaleString('ru-RU', { maximumFractionDigits: digits })
+
+const SOLUTION_TITLES: Record<Solution['target'], string> = {
+  uplink_power: 'Минимальная мощность BUC / HPA',
+  uplink_antenna_diameter: 'Минимальный диаметр антенны uplink',
+  downlink_antenna_diameter: 'Минимальный диаметр антенны downlink',
+  information_rate: 'Максимальная информационная скорость',
+  availability: 'Максимальная общая доступность',
+}
+
+/** Текст результата подбора по-русски: что найдено и чем ограничено. */
+export function describeSolution(solution: Solution, response: BudgetResponse): SolutionText {
+  const value = `${number(solution.value, solution.unit === '%' ? 4 : 3)} ${solution.unit}`
+  const title = SOLUTION_TITLES[solution.target]
+  const margin = number(solution.margin_db, 2)
+  // Диаметр растёт навстречу запасу, скорость и доступность — против: поэтому «лучший» край диапазона разный
+  const decreasing = solution.target === 'information_rate' || solution.target === 'availability'
+  const reachedUpperEnd = decreasing ? solution.status === 'at_limit' : solution.status === 'not_reachable'
+  const bound = reachedUpperEnd ? solution.range_high : solution.range_low
+  const boundText = bound === null ? '' : `${number(bound, solution.unit === '%' ? 2 : 3)} ${solution.unit}`
+  const extra = {
+    uplink_power: `EIRP несущей ${number(response.station_power.eirp_per_carrier_dbw)} дБВт`,
+    uplink_antenna_diameter: `мощность HPA ${number(response.station_power.hpa_power_w)} Вт`,
+    downlink_antenna_diameter: `EIRP несущей ${number(response.station_power.eirp_per_carrier_dbw)} дБВт`,
+    information_rate: `символьная скорость ${number(response.space_segment.symbol_rate_msps, 3)} Мбод, полоса ${number(response.space_segment.occupied_bandwidth_mhz, 3)} МГц`,
+    availability: `uplink ${number(response.derived.uplink_availability_pct, 4)} %, downlink ${number(response.derived.downlink_availability_pct, 4)} %`,
+  }[solution.target]
+
+  if (solution.status === 'solved') {
+    return { title, ok: true, detail: `${value} (${extra}). Запас при этом значении: ${margin} дБ.` }
+  }
+  if (solution.status === 'at_limit') {
+    const reason = {
+      uplink_power: '',
+      uplink_antenna_diameter: `Хватает даже самой маленькой антенны из диапазона поиска (${boundText}).`,
+      downlink_antenna_diameter: `Хватает даже самой маленькой антенны из диапазона поиска (${boundText}).`,
+      information_rate: 'Скорость ограничена транспондером: несущая занимает всю его полосу, а мощности ещё хватает.',
+      availability: `Достигнут верхний предел модели ITU-R (${boundText}), мощности хватает.`,
+    }[solution.target]
+    return { title, ok: true, detail: `${value} (${extra}). ${reason}` }
+  }
+  const reason = {
+    uplink_power: '',
+    uplink_antenna_diameter: `Даже антенна ${boundText} не даёт нужного запаса при этом BUC.`,
+    downlink_antenna_diameter: `Даже антенна ${boundText} не даёт нужного запаса при такой мощности uplink.`,
+    information_rate: `Даже минимальная скорость ${boundText} не проходит по запасу.`,
+    availability: `Даже при доступности ${boundText} запас отрицателен.`,
+  }[solution.target]
+  return {
+    title,
+    ok: false,
+    detail: `Не достижимо. ${reason} Запас в лучшем случае ${margin} дБ: увеличьте мощность, антенны или ослабьте требования.`,
+  }
 }

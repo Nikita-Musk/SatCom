@@ -295,3 +295,250 @@ class TestRainXpd:
         circular = post(client, budget_data)["downlink_general"]["xpd_rain_db"]
         budget_data["downlink"]["site"]["polarization_tilt_deg"] = 0.0
         assert post(client, budget_data)["downlink_general"]["xpd_rain_db"] > circular
+
+
+def worst_margin(body):
+    return min(c["end_to_end"]["excess_margin_db"] for c in body["cases"] if c["name"] != "Clear")
+
+
+class TestRateInput:
+    def test_symbol_rate_describes_the_same_carrier_as_the_information_rate(self, client, budget_data):
+        by_info = post(client, copy.deepcopy(budget_data))
+        eta = by_info["derived"]["spectral_efficiency"]
+        budget_data["carrier"].update(information_rate_mbps=None, symbol_rate_msps=10.0 / eta)
+        by_symbols = post(client, budget_data)
+        assert by_symbols["space_segment"]["information_rate_mbps"] == pytest.approx(10.0, abs=1e-3)
+        assert by_symbols["space_segment"]["symbol_rate_msps"] == pytest.approx(by_info["space_segment"]["symbol_rate_msps"], abs=1e-3)
+        assert by_symbols["station_power"]["hpa_power_w"] == pytest.approx(by_info["station_power"]["hpa_power_w"], rel=1e-3)
+
+    def test_occupied_bandwidth(self, client, budget_data):
+        budget_data["carrier"].update(information_rate_mbps=None, occupied_bandwidth_mhz=12.0, roll_off=0.2)
+        s = post(client, budget_data)["space_segment"]
+        assert s["symbol_rate_msps"] == pytest.approx(10.0)
+        assert s["occupied_bandwidth_mhz"] == pytest.approx(12.0)
+        assert s["information_rate_mbps"] == pytest.approx(10.0 * 1.487473, abs=1e-3)
+
+    def test_overhead_is_included_in_the_conversion(self, client, budget_data):
+        budget_data["carrier"].update(information_rate_mbps=None, symbol_rate_msps=10.0, overhead_pct=10.0)
+        s = post(client, budget_data)["space_segment"]
+        assert s["information_rate_with_overhead_mbps"] == pytest.approx(10.0 * 1.487473, abs=1e-3)
+        assert s["information_rate_mbps"] == pytest.approx(10.0 * 1.487473 / 1.1, abs=1e-3)
+
+    def test_a_higher_rate_needs_more_power(self, client, budget_data):
+        low = post(client, budget_data)["station_power"]["hpa_power_w"]
+        budget_data["carrier"]["information_rate_mbps"] = 20.0
+        assert post(client, budget_data)["station_power"]["hpa_power_w"] > low
+
+    def test_exactly_one_rate_is_required(self, client, budget_data):
+        none = copy.deepcopy(budget_data)
+        none["carrier"]["information_rate_mbps"] = None
+        assert client.post("/api/v1/budget", json=none).status_code == 422
+        two = copy.deepcopy(budget_data)
+        two["carrier"]["symbol_rate_msps"] = 5.0
+        assert client.post("/api/v1/budget", json=two).status_code == 422
+
+
+def given_power(budget_data, hpa_w=60.0):
+    budget_data["uplink"]["hpa_power_w"] = hpa_w
+    return budget_data
+
+
+class TestSolveForUplinkPower:
+    def test_it_is_the_minimal_power_of_the_report(self, client, budget_data):
+        plain = post(client, copy.deepcopy(budget_data))
+        budget_data["solve_for"] = "uplink_power"
+        body = post(client, budget_data)
+        assert body["mode"] == "sized"
+        sol = body["solution"]
+        assert (sol["target"], sol["unit"], sol["status"]) == ("uplink_power", "Вт", "solved")
+        assert sol["value"] == pytest.approx(body["station_power"]["hpa_power_w"])
+        assert sol["value"] == pytest.approx(plain["station_power"]["hpa_power_w"], rel=1e-3)
+        assert sol["margin_db"] == pytest.approx(0.0, abs=0.01)
+
+    def test_a_given_power_is_ignored_when_it_is_the_unknown(self, client, budget_data):
+        budget_data["uplink"]["hpa_power_w"] = 5000.0
+        budget_data["solve_for"] = "uplink_power"
+        assert post(client, budget_data)["solution"]["value"] < 100.0
+
+
+class TestSolveForAntennaDiameter:
+    def test_uplink_diameter_for_a_given_buc(self, client, budget_data):
+        budget_data["solve_for"] = "uplink_antenna_diameter"
+        body = post(client, given_power(budget_data, 40.0))
+        sol = body["solution"]
+        assert sol["status"] == "solved" and sol["unit"] == "м"
+        assert 0.3 < sol["value"] < 25.0
+        assert sol["margin_db"] == pytest.approx(0.0, abs=0.02)
+        assert body["link_works"] is True
+
+    def test_the_answer_is_the_exact_limit(self, client, budget_data):
+        budget_data["solve_for"] = "uplink_antenna_diameter"
+        found = post(client, given_power(budget_data, 40.0))["solution"]["value"]
+        check = copy.deepcopy(budget_data)
+        check.pop("solve_for")
+        check["uplink"]["site"]["antenna_diameter_m"] = found
+        assert worst_margin(post(client, check)) >= -0.005
+        check["uplink"]["site"]["antenna_diameter_m"] = found * 0.97
+        assert worst_margin(post(client, check)) < 0
+
+    def test_a_more_powerful_buc_allows_a_smaller_dish(self, client, budget_data):
+        budget_data["solve_for"] = "uplink_antenna_diameter"
+        small = post(client, given_power(copy.deepcopy(budget_data), 10.0))["solution"]["value"]
+        large = post(client, given_power(copy.deepcopy(budget_data), 200.0))["solution"]["value"]
+        assert large < small
+
+    def test_downlink_diameter_for_a_given_uplink_power(self, client, budget_data):
+        budget_data["solve_for"] = "downlink_antenna_diameter"
+        budget_data["uplink"]["eirp_dbw"] = 66.0
+        sol = post(client, budget_data)["solution"]
+        assert sol["status"] == "solved" and sol["margin_db"] == pytest.approx(0.0, abs=0.02)
+        check = copy.deepcopy(budget_data)
+        check.pop("solve_for")
+        check["downlink"]["site"]["antenna_diameter_m"] = sol["value"]
+        assert worst_margin(post(client, check)) >= -0.005
+
+    def test_more_uplink_power_allows_a_smaller_downlink_dish(self, client, budget_data):
+        budget_data["solve_for"] = "downlink_antenna_diameter"
+        budget_data["uplink"]["eirp_dbw"] = 64.0
+        weak = post(client, copy.deepcopy(budget_data))["solution"]["value"]
+        budget_data["uplink"]["eirp_dbw"] = 72.0
+        strong = post(client, budget_data)["solution"]["value"]
+        assert strong < weak
+
+    def test_a_buc_that_is_too_weak_cannot_be_helped_by_the_dish(self, client, budget_data):
+        budget_data["solve_for"] = "uplink_antenna_diameter"
+        sol = post(client, given_power(budget_data, 0.01))["solution"]
+        assert sol["status"] == "not_reachable"
+        assert sol["value"] == 25.0 and sol["margin_db"] < 0
+
+    def test_more_power_than_needed_gives_the_smallest_dish_of_the_range(self, client, budget_data):
+        budget_data["solve_for"] = "uplink_antenna_diameter"
+        sol = post(client, given_power(budget_data, 100000.0))["solution"]
+        assert sol["status"] == "at_limit" and sol["value"] == pytest.approx(0.3)
+
+    def test_the_uplink_diameter_needs_the_hpa_power(self, client, budget_data):
+        budget_data["solve_for"] = "uplink_antenna_diameter"
+        response = client.post("/api/v1/budget", json=budget_data)
+        assert response.status_code == 422 and "hpa_power_w" in response.text
+        budget_data["uplink"]["eirp_dbw"] = 66.0
+        assert client.post("/api/v1/budget", json=budget_data).status_code == 422
+
+    def test_a_fixed_antenna_gain_blocks_the_diameter_search(self, client, budget_data):
+        budget_data["solve_for"] = "downlink_antenna_diameter"
+        budget_data["uplink"]["eirp_dbw"] = 66.0
+        budget_data["downlink"]["site"]["antenna_gain_dbi"] = 47.0
+        assert client.post("/api/v1/budget", json=budget_data).status_code == 422
+
+
+class TestSolveForRate:
+    def test_the_maximal_information_rate(self, client, budget_data):
+        budget_data["solve_for"] = "information_rate"
+        budget_data["carrier"]["information_rate_mbps"] = None
+        budget_data["uplink"]["eirp_dbw"] = 60.0
+        body = post(client, budget_data)
+        sol = body["solution"]
+        assert sol["status"] == "solved" and sol["unit"] == "Мбит/с"
+        assert sol["margin_db"] == pytest.approx(0.0, abs=0.02)
+        assert body["space_segment"]["information_rate_mbps"] == pytest.approx(sol["value"], abs=1e-3)
+
+    def test_the_rate_is_the_exact_limit(self, client, budget_data):
+        budget_data["solve_for"] = "information_rate"
+        budget_data["carrier"]["information_rate_mbps"] = None
+        budget_data["uplink"]["eirp_dbw"] = 60.0
+        rate = post(client, budget_data)["solution"]["value"]
+        check = copy.deepcopy(budget_data)
+        check.pop("solve_for")
+        check["carrier"]["information_rate_mbps"] = rate
+        assert worst_margin(post(client, check)) >= -0.005
+        check["carrier"]["information_rate_mbps"] = rate * 1.03
+        assert worst_margin(post(client, check)) < 0
+
+    def test_more_power_allows_a_higher_rate(self, client, budget_data):
+        budget_data["solve_for"] = "information_rate"
+        budget_data["carrier"]["information_rate_mbps"] = None
+        budget_data["uplink"]["eirp_dbw"] = 58.0
+        low = post(client, copy.deepcopy(budget_data))["solution"]["value"]
+        budget_data["uplink"]["eirp_dbw"] = 62.0
+        assert post(client, budget_data)["solution"]["value"] > low
+
+    def test_a_carrier_cannot_exceed_the_transponder(self, client, budget_data):
+        budget_data["solve_for"] = "information_rate"
+        budget_data["carrier"]["information_rate_mbps"] = None
+        budget_data["uplink"]["eirp_dbw"] = 90.0
+        body = post(client, budget_data)
+        assert body["solution"]["status"] == "at_limit"
+        assert body["space_segment"]["occupied_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
+
+    def test_a_given_rate_is_only_a_starting_point(self, client, budget_data):
+        budget_data["solve_for"] = "information_rate"
+        budget_data["uplink"]["eirp_dbw"] = 60.0
+        with_rate = post(client, copy.deepcopy(budget_data))["solution"]["value"]
+        budget_data["carrier"]["information_rate_mbps"] = None
+        assert post(client, budget_data)["solution"]["value"] == pytest.approx(with_rate, rel=1e-3)
+
+    def test_it_needs_the_uplink_power(self, client, budget_data):
+        budget_data["solve_for"] = "information_rate"
+        assert client.post("/api/v1/budget", json=budget_data).status_code == 422
+
+    def test_two_rates_are_still_rejected(self, client, budget_data):
+        budget_data["solve_for"] = "information_rate"
+        budget_data["uplink"]["eirp_dbw"] = 60.0
+        budget_data["carrier"]["symbol_rate_msps"] = 5.0
+        assert client.post("/api/v1/budget", json=budget_data).status_code == 422
+
+
+class TestSolveForAvailability:
+    def test_the_maximal_availability(self, client, budget_data):
+        budget_data["solve_for"] = "availability"
+        budget_data["uplink"]["eirp_dbw"] = 58.0
+        body = post(client, budget_data)
+        sol = body["solution"]
+        assert sol["status"] == "solved" and sol["unit"] == "%"
+        assert 95.0 < sol["value"] < 99.99
+        assert sol["margin_db"] == pytest.approx(0.0, abs=0.02)
+        assert body["space_segment"]["overall_availability_pct"] == pytest.approx(sol["value"], abs=1e-3)
+
+    def test_more_power_means_a_higher_availability(self, client, budget_data):
+        budget_data["solve_for"] = "availability"
+        budget_data["uplink"]["eirp_dbw"] = 56.0
+        low = post(client, copy.deepcopy(budget_data))["solution"]["value"]
+        budget_data["uplink"]["eirp_dbw"] = 60.0
+        assert post(client, budget_data)["solution"]["value"] > low
+
+    def test_plenty_of_power_reaches_the_ceiling(self, client, budget_data):
+        budget_data["solve_for"] = "availability"
+        budget_data["uplink"]["eirp_dbw"] = 90.0
+        sol = post(client, budget_data)["solution"]
+        assert sol["status"] == "at_limit" and sol["value"] == pytest.approx(99.99)
+
+    def test_too_little_power_cannot_reach_even_the_lowest_availability(self, client, budget_data):
+        budget_data["solve_for"] = "availability"
+        budget_data["uplink"]["eirp_dbw"] = 40.0
+        sol = post(client, budget_data)["solution"]
+        assert sol["status"] == "not_reachable" and sol["margin_db"] < 0
+
+    def test_the_answer_is_the_exact_limit(self, client, budget_data):
+        budget_data["solve_for"] = "availability"
+        budget_data["uplink"]["eirp_dbw"] = 58.0
+        found = post(client, budget_data)["solution"]["value"]
+        check = copy.deepcopy(budget_data)
+        check.pop("solve_for")
+        check["availability"]["overall_pct"] = found
+        assert worst_margin(post(client, check)) >= -0.005
+        check["availability"]["overall_pct"] = min(99.99, found + 0.02)
+        assert worst_margin(post(client, check)) < 0
+
+
+class TestSolveGeneral:
+    def test_without_solve_for_there_is_no_solution_block(self, client, budget_data):
+        assert post(client, budget_data)["solution"] is None
+
+    def test_an_unknown_target_is_rejected(self, client, budget_data):
+        budget_data["solve_for"] = "everything"
+        assert client.post("/api/v1/budget", json=budget_data).status_code == 422
+
+    def test_errors_of_the_scenario_itself_are_not_hidden(self, client, budget_data):
+        budget_data["solve_for"] = "uplink_antenna_diameter"
+        budget_data["uplink"]["site"]["longitude_deg"] = -120.0
+        response = client.post("/api/v1/budget", json=given_power(budget_data, 40.0))
+        assert response.status_code == 422 and "below the horizon" in response.json()["detail"]

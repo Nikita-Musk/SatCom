@@ -2,9 +2,13 @@ import { CoordinateField, NumberField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
   RAINFALL_MAPS,
+  SOLVE_CHOICES,
+  solveProblem,
   type BudgetForm,
   type DensityForm,
   type PowerMode,
+  type RateKind,
+  type SolveChoice,
   type SiteForm,
 } from './budgetForm'
 import type { ModCodInfo, ModemInfo } from './types'
@@ -22,6 +26,18 @@ type FlatStringKey = {
 
 function flat({ form, update }: BaseProps, key: FlatStringKey) {
   return { value: form[key], onChange: (value: string) => update({ [key]: value } as Partial<BudgetForm>) }
+}
+
+const RATE_LABELS: Record<RateKind, string> = {
+  information_rate: 'Информационная скорость',
+  symbol_rate: 'Символьная скорость',
+  occupied_bandwidth: 'Занимаемая полоса',
+}
+
+const RATE_UNITS: Record<RateKind, string> = {
+  information_rate: 'Мбит/с',
+  symbol_rate: 'Мбод',
+  occupied_bandwidth: 'МГц',
 }
 
 const POLARIZATIONS: [string, string][] = [
@@ -85,6 +101,7 @@ export function BudgetUplinkInputs(props: BaseProps) {
       </fieldset>
       <fieldset className="card">
         <legend>Усилитель и мощность</legend>
+        {form.solve_for === 'uplink_power' && <p className="hint">Мощность будет подобрана (минимальная).</p>}
         <label className="field">
           <span className="field-label">Мощность передатчика</span>
           <select value={form.power_mode} onChange={(e) => update({ power_mode: e.target.value as PowerMode })}>
@@ -157,8 +174,26 @@ export function BudgetGeneralInputs(props: GeneralProps) {
     const available = modcods.filter((m) => m.modulation === modulation).map((m) => m.fec_rate)
     update({ modulation, fec_rate: available.includes(form.fec_rate) ? form.fec_rate : (available[0] ?? form.fec_rate) })
   }
+  const problem = solveProblem(form)
   return (
     <div className="grid">
+      <fieldset className="card">
+        <legend>Задача</legend>
+        <label className="field">
+          <span className="field-label">Что подобрать</span>
+          <select value={form.solve_for} onChange={(e) => update({ solve_for: e.target.value as SolveChoice })}>
+            {SOLVE_CHOICES.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+          <span className="hint">
+            Остальные данные считаются заданными. Подбор находит предельное значение, при котором запас в обоих дождевых
+            случаях равен нулю на выбранной доступности.
+          </span>
+        </label>
+        {problem && <p className="hint hint-error">{problem}</p>}
+      </fieldset>
+
       <fieldset className="card">
         <legend>Спутник и транспондер</legend>
         <CoordinateField label="Долгота спутника" axis="lon" {...flat(props, 'satellite_longitude')} />
@@ -197,7 +232,20 @@ export function BudgetGeneralInputs(props: GeneralProps) {
         </label>
         <SelectField label="Модуляция" value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
         <SelectField label="Код FEC" value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={(fec_rate) => update({ fec_rate })} />
-        <NumberField label="Информационная скорость" unit="Мбит/с" {...flat(props, 'information_rate_mbps')} />
+        <label className="field">
+          <span className="field-label">Скорость задана как</span>
+          <select value={form.rate_kind} onChange={(e) => update({ rate_kind: e.target.value as RateKind })}>
+            <option value="information_rate">информационная скорость, Мбит/с</option>
+            <option value="symbol_rate">символьная скорость, Мбод</option>
+            <option value="occupied_bandwidth">занимаемая полоса, МГц</option>
+          </select>
+        </label>
+        <NumberField
+          label={RATE_LABELS[form.rate_kind]}
+          unit={RATE_UNITS[form.rate_kind]}
+          hint={form.solve_for === 'information_rate' ? 'Можно оставить пустым: скорость будет найдена' : 'Остальные скорости и полосы показаны в отчёте'}
+          {...flat(props, 'rate_value')}
+        />
         <NumberField label="Overhead" unit="%" {...flat(props, 'overhead_pct')} />
         <NumberField label="Spreading gain" unit="дБ" {...flat(props, 'spreading_gain_db')} />
         <NumberField label="Roll-off" unit="0–1" {...flat(props, 'roll_off')} />

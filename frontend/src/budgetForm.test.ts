@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
+import { defaultBudgetForm, solveProblem, toBudgetRequest, type BudgetForm } from './budgetForm'
 
 describe('toBudgetRequest', () => {
   it('maps the default form', () => {
@@ -112,5 +112,75 @@ describe('toBudgetRequest', () => {
   it('rejects a back-off that is not a number', () => {
     expect(() => toBudgetRequest({ ...defaultBudgetForm, obo_total_db: 'abc' })).toThrow(/OBO total/)
     expect(() => toBudgetRequest({ ...defaultBudgetForm, hpa_output_backoff_db: 'x' })).toThrow(/HPA output back-off/)
+  })
+})
+
+describe('rate input', () => {
+  it('sends the rate in the field the user chose', () => {
+    const info = toBudgetRequest(defaultBudgetForm).carrier
+    expect(info).toMatchObject({ information_rate_mbps: 10 })
+    expect(info.symbol_rate_msps).toBeUndefined()
+
+    const symbol = toBudgetRequest({ ...defaultBudgetForm, rate_kind: 'symbol_rate', rate_value: '6,5' }).carrier
+    expect(symbol.symbol_rate_msps).toBe(6.5)
+    expect(symbol.information_rate_mbps).toBeUndefined()
+
+    const bandwidth = toBudgetRequest({ ...defaultBudgetForm, rate_kind: 'occupied_bandwidth', rate_value: '8' }).carrier
+    expect(bandwidth.occupied_bandwidth_mhz).toBe(8)
+    expect(bandwidth.information_rate_mbps).toBeUndefined()
+  })
+
+  it('names the rate field when the value is not a number', () => {
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, rate_value: 'x' })).toThrow(/Информационная скорость/)
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, rate_kind: 'symbol_rate', rate_value: '' })).toThrow(/Символьная скорость/)
+  })
+
+  it('may be empty only when the rate itself is being found', () => {
+    const form: BudgetForm = { ...defaultBudgetForm, rate_value: '', solve_for: 'information_rate', power_mode: 'eirp', power_value: '60' }
+    const r = toBudgetRequest(form).carrier
+    expect(r.information_rate_mbps).toBeUndefined()
+    expect(r.symbol_rate_msps).toBeUndefined()
+  })
+})
+
+describe('what to find', () => {
+  const withPower: BudgetForm = { ...defaultBudgetForm, power_mode: 'hpa_power', power_value: '40' }
+
+  it('does not ask for anything by default', () => {
+    expect(toBudgetRequest(defaultBudgetForm).solve_for).toBeUndefined()
+  })
+
+  it('sends the chosen task', () => {
+    expect(toBudgetRequest({ ...withPower, solve_for: 'uplink_antenna_diameter' }).solve_for).toBe('uplink_antenna_diameter')
+    expect(toBudgetRequest({ ...withPower, solve_for: 'availability' }).solve_for).toBe('availability')
+  })
+
+  it('ignores the power input when the power itself is being found', () => {
+    const r = toBudgetRequest({ ...withPower, solve_for: 'uplink_power' })
+    expect(r.solve_for).toBe('uplink_power')
+    expect(r.uplink.hpa_power_w).toBeUndefined()
+    expect(r.uplink.eirp_dbw).toBeUndefined()
+  })
+
+  it('asks for the HPA power when the uplink dish is being found', () => {
+    expect(solveProblem({ ...defaultBudgetForm, solve_for: 'uplink_antenna_diameter' })).toMatch(/мощность HPA/)
+    expect(solveProblem({ ...defaultBudgetForm, power_mode: 'eirp', solve_for: 'uplink_antenna_diameter' })).toMatch(/мощность HPA/)
+    expect(solveProblem({ ...withPower, solve_for: 'uplink_antenna_diameter' })).toBe('')
+  })
+
+  it('asks for a given uplink power for the other tasks', () => {
+    for (const task of ['downlink_antenna_diameter', 'information_rate', 'availability'] as const) {
+      expect(solveProblem({ ...defaultBudgetForm, solve_for: task }), task).toMatch(/мощность uplink/)
+      expect(solveProblem({ ...defaultBudgetForm, power_mode: 'eirp', solve_for: task }), task).toBe('')
+    }
+  })
+
+  it('does not ask for anything for the plain calculation and the power search', () => {
+    expect(solveProblem(defaultBudgetForm)).toBe('')
+    expect(solveProblem({ ...defaultBudgetForm, solve_for: 'uplink_power' })).toBe('')
+  })
+
+  it('stops building the request when the task lacks its inputs', () => {
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, solve_for: 'information_rate' })).toThrow(/мощность uplink/)
   })
 })

@@ -1,7 +1,9 @@
 import { parseCoordinate, type Axis } from './coordinates'
-import type { BudgetRequest, BudgetSite } from './budgetTypes'
+import type { BudgetRequest, BudgetSite, SolveFor } from './budgetTypes'
 
 export type PowerMode = 'sized' | 'eirp' | 'hpa_power'
+export type RateKind = 'information_rate' | 'symbol_rate' | 'occupied_bandwidth'
+export type SolveChoice = 'none' | SolveFor
 
 export interface SiteForm {
   latitude: string
@@ -58,7 +60,8 @@ export interface BudgetForm {
   modem_id: string
   modulation: string
   fec_rate: string
-  information_rate_mbps: string
+  rate_kind: RateKind
+  rate_value: string // Мбит/с, Мбод или МГц — по rate_kind (для поиска скорости может быть пустым)
   overhead_pct: string
   spreading_gain_db: string
   roll_off: string
@@ -70,6 +73,8 @@ export interface BudgetForm {
   overall_availability_pct: string
   uplink_availability_pct: string // '' — подбирается
   rainfall_map: string
+
+  solve_for: SolveChoice
 }
 
 export const RAINFALL_MAPS = ['ITU-R P.837-7', 'ITU-R P.837-6']
@@ -136,7 +141,8 @@ export const defaultBudgetForm: BudgetForm = {
   modem_id: '',
   modulation: 'QPSK',
   fec_rate: '3/4',
-  information_rate_mbps: '10',
+  rate_kind: 'information_rate',
+  rate_value: '10',
   overhead_pct: '0',
   spreading_gain_db: '0',
   roll_off: '0.2',
@@ -148,6 +154,8 @@ export const defaultBudgetForm: BudgetForm = {
   overall_availability_pct: '99.5',
   uplink_availability_pct: '',
   rainfall_map: 'ITU-R P.837-7',
+
+  solve_for: 'none',
 }
 
 function num(value: string, label: string): number {
@@ -190,10 +198,54 @@ function densitiesOf(f: DensityForm, name: string) {
   }
 }
 
+const RATE_LABELS: Record<RateKind, string> = {
+  information_rate: 'Информационная скорость',
+  symbol_rate: 'Символьная скорость',
+  occupied_bandwidth: 'Занимаемая полоса',
+}
+
+export const SOLVE_CHOICES: [SolveChoice, string][] = [
+  ['none', 'Ничего: рассчитать запас по введённым данным'],
+  ['uplink_power', 'Мощность BUC / HPA (минимальную)'],
+  ['uplink_antenna_diameter', 'Диаметр антенны uplink (при заданной мощности HPA)'],
+  ['downlink_antenna_diameter', 'Диаметр антенны downlink (при заданной мощности uplink)'],
+  ['information_rate', 'Максимальную скорость (при заданной мощности uplink)'],
+  ['availability', 'Максимальную доступность (при заданной мощности uplink)'],
+]
+
+/** Что нужно ввести для выбранной задачи; пустая строка — всё в порядке. */
+export function solveProblem(f: BudgetForm): string {
+  if (f.solve_for === 'uplink_antenna_diameter' && f.power_mode !== 'hpa_power') {
+    return 'Чтобы найти диаметр антенны uplink, задайте мощность HPA (BUC): в блоке «Усилитель и мощность» выберите «Задать мощность HPA».'
+  }
+  const needsPower = ['downlink_antenna_diameter', 'information_rate', 'availability']
+  if (needsPower.includes(f.solve_for) && f.power_mode === 'sized') {
+    return 'Для этой задачи мощность uplink должна быть задана: в блоке «Усилитель и мощность» выберите «Задать EIRP» или «Задать мощность HPA».'
+  }
+  return ''
+}
+
+function checkSolveInputs(f: BudgetForm): void {
+  const problem = solveProblem(f)
+  if (problem) throw new Error(problem)
+}
+
+/** Скорость уходит в запрос тем полем, которое выбрал пользователь; при поиске скорости она может быть пустой. */
+function rateFields(f: BudgetForm) {
+  if (f.solve_for === 'information_rate' && f.rate_value.trim() === '') return {}
+  const value = num(f.rate_value, RATE_LABELS[f.rate_kind])
+  if (f.rate_kind === 'symbol_rate') return { symbol_rate_msps: value }
+  if (f.rate_kind === 'occupied_bandwidth') return { occupied_bandwidth_mhz: value }
+  return { information_rate_mbps: value }
+}
+
 /** Собирает запрос к /api/v1/budget. Бросает Error с названием поля, если значение не число. */
 export function toBudgetRequest(f: BudgetForm): BudgetRequest {
+  checkSolveInputs(f)
   const power =
-    f.power_mode === 'eirp'
+    f.solve_for === 'uplink_power'
+      ? {}
+      : f.power_mode === 'eirp'
       ? { eirp_dbw: num(f.power_value, 'EIRP несущей') }
       : f.power_mode === 'hpa_power'
         ? { hpa_power_w: num(f.power_value, 'Мощность HPA') }
@@ -238,7 +290,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       modem_id: f.modem_id === '' ? undefined : Number(f.modem_id),
       modulation: f.modulation,
       fec_rate: f.fec_rate,
-      information_rate_mbps: num(f.information_rate_mbps, 'Информационная скорость'),
+      ...rateFields(f),
       overhead_pct: num(f.overhead_pct, 'Overhead'),
       spreading_gain_db: num(f.spreading_gain_db, 'Spreading gain'),
       roll_off: num(f.roll_off, 'Roll-off'),
@@ -252,5 +304,6 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       uplink_pct: optional(f.uplink_availability_pct, 'Доступность uplink'),
     },
     rainfall_map: f.rainfall_map,
+    solve_for: f.solve_for === 'none' ? undefined : f.solve_for,
   }
 }

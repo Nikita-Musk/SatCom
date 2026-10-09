@@ -218,6 +218,30 @@ class CarrierSpec:
         )
         validate_range(self.roll_off, 0.0, 1.0, "roll_off")
 
+    @classmethod
+    def from_symbol_rate(
+        cls, modcod: ModCod, symbol_rate_sps: float, overhead_pct: float = 0.0, **kwargs: float
+    ) -> "CarrierSpec":
+        """A carrier given by its symbol rate: info·(1 + overhead) = Rs·η."""
+        validate_positive_finite(symbol_rate_sps=symbol_rate_sps)
+        information_rate = symbol_rate_sps * modcod.spectral_efficiency / (1 + overhead_pct / 100)
+        return cls(modcod, information_rate, overhead_pct, **kwargs)
+
+    @classmethod
+    def from_occupied_bandwidth(
+        cls,
+        modcod: ModCod,
+        occupied_bandwidth_hz: float,
+        roll_off: float = 0.20,
+        overhead_pct: float = 0.0,
+        **kwargs: float,
+    ) -> "CarrierSpec":
+        """A carrier given by the bandwidth it occupies: Rs = B/(1 + roll-off)."""
+        validate_positive_finite(occupied_bandwidth_hz=occupied_bandwidth_hz)
+        return cls.from_symbol_rate(
+            modcod, occupied_bandwidth_hz / (1 + roll_off), overhead_pct, roll_off=roll_off, **kwargs
+        )
+
     @property
     def information_rate_with_overhead_bps(self) -> float:
         return self.information_rate_bps * (1 + self.overhead_pct / 100)

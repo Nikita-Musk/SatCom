@@ -8,6 +8,7 @@ import { BudgetReportView } from './BudgetReportView'
 import { defaultBudgetForm } from './budgetForm'
 import type { BudgetResponse } from './budgetTypes'
 import budgetResponse from './fixtures/budget-response.json'
+import budgetSolution from './fixtures/budget-solution.json'
 import { Chart } from './Chart'
 import { Scenarios } from './Scenarios'
 import response from './fixtures/response.json'
@@ -233,5 +234,44 @@ describe('rendering', () => {
     const html = renderToString(<BudgetReportView response={budgetResponse as BudgetResponse} />).replaceAll('<!-- -->', '')
     expect(html).toContain('авто по ModCod')
     expect(html).toContain('XPD during rain')
+  })
+
+  it('offers the rate in three forms and the list of tasks', () => {
+    const html = renderToString(<BudgetGeneralInputs form={defaultBudgetForm} update={noop} modems={[]} modcods={[]} />)
+    for (const text of ['информационная скорость', 'символьная скорость', 'занимаемая полоса', 'Что подобрать', 'Диаметр антенны uplink', 'Максимальную скорость', 'Максимальную доступность']) {
+      expect(html).toContain(text)
+    }
+  })
+
+  it('labels the rate field by what is being entered', () => {
+    const symbol = renderToString(
+      <BudgetGeneralInputs form={{ ...defaultBudgetForm, rate_kind: 'symbol_rate' }} update={noop} modems={[]} modcods={[]} />,
+    )
+    expect(symbol).toContain('Символьная скорость')
+    expect(symbol).toContain('Мбод')
+  })
+
+  it('warns when the chosen task lacks the uplink power', () => {
+    const html = renderToString(
+      <BudgetGeneralInputs form={{ ...defaultBudgetForm, solve_for: 'uplink_antenna_diameter' }} update={noop} modems={[]} modcods={[]} />,
+    )
+    expect(html).toContain('задайте мощность HPA')
+  })
+
+  it('says that the power will be found when it is the unknown', () => {
+    const html = renderToString(<BudgetUplinkInputs form={{ ...defaultBudgetForm, solve_for: 'uplink_power' }} update={noop} />)
+    expect(html).toContain('Мощность будет подобрана')
+  })
+
+  it('shows the found value above the report', () => {
+    const html = renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />).replaceAll('<!-- -->', '')
+    expect(html).toContain('Минимальный диаметр антенны uplink')
+    expect(html).toContain('0,985 м')
+    expect(html).toContain('Запас при этом значении')
+  })
+
+  it('shows no solution block for a plain calculation', () => {
+    const html = renderToString(<BudgetReportView response={budgetResponse as BudgetResponse} />)
+    expect(html).not.toContain('Минимальный диаметр')
   })
 })

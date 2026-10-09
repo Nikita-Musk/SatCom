@@ -1,7 +1,7 @@
 import math
 from collections.abc import Callable
-from typing import Literal
-
+from app.application.budget_run import BudgetRun, Mode
+from app.application.budget_solver import BudgetSolver
 from app.domain.antenna import Antenna
 from app.domain.carrier_budget import (
     Attenuation,
@@ -47,7 +47,6 @@ from app.schemas.budget import (
 )
 
 PropagationFactory = Callable[[int], BudgetPropagation]
-Mode = Literal["sized", "eirp", "hpa_power"]
 
 
 def _r(value: float, digits: int = 2) -> float:
@@ -92,17 +91,28 @@ class CalculateCarrierBudget:
         self._modems = modems
 
     def execute(self, request: BudgetRequest) -> BudgetResponse:
+        """The budget; with `solve_for` the quantity asked for is found as well."""
+        if request.solve_for is not None:
+            return BudgetSolver(self).solve(request)
+        return self.response_of(self.run(request))
+
+    def run(self, request: BudgetRequest) -> BudgetRun:
+        """One calculation, ignoring `solve_for` (the solver calls this repeatedly)."""
         budget = self._build(request)
         up = request.uplink
         if up.eirp_dbw is None and up.hpa_power_w is None:
-            return self._to_response("sized", budget, budget.sized())
+            return BudgetRun("sized", budget, budget.sized())
         if up.eirp_dbw is not None:
             return self._evaluated("eirp", budget, up.eirp_dbw)
         assert up.hpa_power_w is not None
         return self._evaluated("hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w))
 
-    def _evaluated(self, mode: Mode, budget: CarrierBudget, eirp_dbw: float) -> BudgetResponse:
-        return self._to_response(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)))
+    def response_of(self, run: BudgetRun) -> BudgetResponse:
+        return self._to_response(run.mode, run.budget, run.result)
+
+    @staticmethod
+    def _evaluated(mode: Mode, budget: CarrierBudget, eirp_dbw: float) -> BudgetRun:
+        return BudgetRun(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)))
 
     # --- DTO → domain -------------------------------------------------------------------
 
@@ -135,17 +145,25 @@ class CalculateCarrierBudget:
         up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
         catalog = self._catalog(c.modem_id)
         modcod = catalog.get(c.modulation, c.fec_rate)
-        carrier = CarrierSpec(
-            modcod=modcod,
-            information_rate_bps=c.information_rate_mbps * 1e6,
-            overhead_pct=c.overhead_pct,
-            roll_off=c.roll_off,
-            spacing_factor=c.spacing_factor,
-            allocation_step_hz=c.allocation_step_mhz * 1e6,
-            implementation_loss_db=c.implementation_loss_db,
-            system_margin_db=c.system_margin_db,
-            spreading_gain_db=c.spreading_gain_db,
-        )
+        options = {
+            "spacing_factor": c.spacing_factor,
+            "allocation_step_hz": c.allocation_step_mhz * 1e6,
+            "implementation_loss_db": c.implementation_loss_db,
+            "system_margin_db": c.system_margin_db,
+            "spreading_gain_db": c.spreading_gain_db,
+        }
+        if c.symbol_rate_msps is not None:
+            carrier = CarrierSpec.from_symbol_rate(
+                modcod, c.symbol_rate_msps * 1e6, c.overhead_pct, roll_off=c.roll_off, **options
+            )
+        elif c.occupied_bandwidth_mhz is not None:
+            carrier = CarrierSpec.from_occupied_bandwidth(
+                modcod, c.occupied_bandwidth_mhz * 1e6, c.roll_off, c.overhead_pct, **options
+            )
+        else:
+            # Скорость не задана только когда её ищут (solve_for): берётся любое значение для сборки модели
+            rate_mbps = c.information_rate_mbps if c.information_rate_mbps is not None else 1.0
+            carrier = CarrierSpec(modcod, rate_mbps * 1e6, c.overhead_pct, c.roll_off, **options)
         if isinstance(catalog, Modem):
             catalog.check_symbol_rate(carrier.symbol_rate_sps)
         return CarrierBudget(

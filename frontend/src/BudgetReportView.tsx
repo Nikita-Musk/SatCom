@@ -1,4 +1,4 @@
-import { buildReport, formatReportCell, type ReportSection } from './budgetReport'
+import { buildReport, describeSolution, formatReportCell, type ReportSection } from './budgetReport'
 import type { BudgetResponse } from './budgetTypes'
 
 const fmt = (value: number, digits = 2) => value.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -53,8 +53,16 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
   const sp = response.station_power
   const d = response.derived
 
+  const solution = response.solution ? describeSolution(response.solution, response) : null
+
   return (
     <div className="results">
+      {solution && (
+        <section className={`verdict solution ${solution.ok ? 'ok' : 'bad'}`}>
+          <div className="verdict-title">{solution.title}</div>
+          <div className="verdict-margin">{solution.detail}</div>
+        </section>
+      )}
       <section className={`verdict ${response.link_works ? 'ok' : 'bad'}`}>
         <div className="verdict-title">
           {response.link_works ? 'Связь обеспечивается на заданной доступности' : 'Связь не обеспечивается: запас отрицателен'}
