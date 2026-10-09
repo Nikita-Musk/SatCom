@@ -1,4 +1,11 @@
-"""API schemas of the end-to-end carrier budget (the SatMaster-style report)."""
+"""
+API schemas of the end-to-end carrier budget (the SatMaster-style report).
+
+Required: the places and frequencies of both stations, their antenna diameters, the satellite
+longitude, SFD, G/T and saturation EIRP of the transponder, its bandwidth, the ModCod and the rate
+of the carrier, and the availability. Every other input is optional: when omitted (null) the program
+chooses it (a typical value, an ITU-R map, or a calculation) and lists the choice in `assumptions`.
+"""
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -10,46 +17,55 @@ from pydantic import BaseModel, Field, model_validator
 class StationSiteParams(BaseModel):
     latitude_deg: float = Field(..., ge=-90, le=90)
     longitude_deg: float = Field(..., ge=-180, le=180)
-    altitude_m: float = Field(0.0, ge=0, description="Height above sea level, m")
+    altitude_m: float | None = Field(None, ge=0, description="Height above sea level, m; AUTO: ITU-R P.1511 map")
     frequency_ghz: float = Field(..., gt=0)
-    polarization_tilt_deg: float = Field(
-        45.0, ge=0, le=90, description="Tilt against horizontal as in ITU-R P.838: 0 horizontal, 90 vertical, 45 circular"
+    polarization_tilt_deg: float | None = Field(
+        None,
+        ge=0,
+        le=90,
+        description="Tilt against horizontal as in ITU-R P.838: 0 horizontal, 90 vertical, 45 circular; AUTO: circular",
     )
     antenna_diameter_m: float = Field(..., gt=0)
-    antenna_efficiency: float = Field(0.65, gt=0, le=1)
+    antenna_efficiency: float | None = Field(None, gt=0, le=1, description="AUTO: 0.65")
     antenna_gain_dbi: float | None = Field(None, description="Fixed gain instead of diameter and efficiency, dBi")
-    coupling_loss_db: float = Field(0.0, ge=0, description="Waveguide / coupling loss, dB")
-    mispoint_loss_db: float = Field(0.0, ge=0)
-    other_losses_db: float = Field(0.0, description="Other path losses; site diversity gain is negative")
+    coupling_loss_db: float | None = Field(None, ge=0, description="Waveguide / coupling loss, dB; AUTO: 0.3")
+    mispoint_loss_db: float | None = Field(None, ge=0, description="AUTO: 0.5 (pointing error of 20 % of the beamwidth)")
+    other_losses_db: float | None = Field(None, description="Other path losses; site diversity gain is negative; AUTO: 0")
 
 
 class InterferenceDensityParams(BaseModel):
-    """Csat/Io at saturation, dB·Hz."""
+    """Csat/Io at saturation, dB·Hz. Each kind is optional: an omitted one is not accounted for."""
 
-    adjacent_channel_dbhz: float
-    adjacent_satellite_dbhz: float
-    co_channel_dbhz: float
+    adjacent_channel_dbhz: float | None = None
+    adjacent_satellite_dbhz: float | None = None
+    co_channel_dbhz: float | None = None
 
 
 class UplinkParams(BaseModel):
     site: StationSiteParams
-    interference: InterferenceDensityParams
-    hpa_c_over_imo_dbhz: float = Field(..., description="Intermodulation density of the station HPA, dB·Hz")
-    hpa_type: Literal["TWTA", "SSPA"] = Field("TWTA", description="Amplifier technology (its back-off characteristic)")
+    interference: InterferenceDensityParams | None = Field(None, description="AUTO: interference is not accounted for")
+    hpa_c_over_imo_dbhz: float | None = Field(
+        None, description="Intermodulation density of the station HPA, dB·Hz; AUTO: not accounted for"
+    )
+    hpa_type: Literal["TWTA", "SSPA"] | None = Field(
+        None, description="Amplifier technology (its back-off characteristic); AUTO: SSPA (a BUC)"
+    )
     hpa_output_backoff_db: float | None = Field(
         None, ge=0, description="HPA output back-off; follows the ModCod and the amplifier type if omitted"
     )
-    power_control_db: float = Field(0.0, ge=0, description="Power the station can add to fight an uplink fade, dB")
-    carriers_per_hpa: int = Field(1, ge=1)
+    power_control_db: float | None = Field(None, ge=0, description="Power the station can add to fight an uplink fade, dB; AUTO: 0")
+    carriers_per_hpa: int | None = Field(None, ge=1, description="AUTO: 1")
     eirp_dbw: float | None = Field(None, description="Carrier EIRP in clear sky; omit to size it (minimal power)")
     hpa_power_w: float | None = Field(None, gt=0, description="HPA power instead of the EIRP, W")
 
 
 class DownlinkParams(BaseModel):
     site: StationSiteParams
-    interference: InterferenceDensityParams
-    antenna_noise_temperature_k: float = Field(..., gt=0, description="Antenna noise in clear sky, K")
-    lnb_noise_figure_db: float | None = Field(None, ge=0)
+    interference: InterferenceDensityParams | None = Field(None, description="AUTO: interference is not accounted for")
+    antenna_noise_temperature_k: float | None = Field(
+        None, gt=0, description="Antenna noise in clear sky, K; AUTO: calculated from the gaseous attenuation plus 30 K of spillover"
+    )
+    lnb_noise_figure_db: float | None = Field(None, ge=0, description="AUTO (when neither is given): 1.0 dB")
     lnb_temperature_k: float | None = Field(None, ge=0)
     reference_temperature_k: float = Field(290.0, gt=0, description="T0 for the feed and LNB noise")
     mean_radiating_temperature_k: float | None = Field(
@@ -58,19 +74,19 @@ class DownlinkParams(BaseModel):
 
     @model_validator(mode="after")
     def _one_lnb_description(self) -> "DownlinkParams":
-        if (self.lnb_noise_figure_db is None) == (self.lnb_temperature_k is None):
-            raise ValueError("Give either lnb_noise_figure_db or lnb_temperature_k")
+        if self.lnb_noise_figure_db is not None and self.lnb_temperature_k is not None:
+            raise ValueError("Give either lnb_noise_figure_db or lnb_temperature_k, not both")
         return self
 
 
 class TransponderParams(BaseModel):
-    type: Literal["TWTA", "SSPA"] = Field(
-        "TWTA", description="Transponder amplifier; its characteristic links the input and output back-off"
+    type: Literal["TWTA", "SSPA"] | None = Field(
+        None, description="Transponder amplifier; its characteristic links the input and output back-off; AUTO: TWTA"
     )
     sfd_reference_dbw_m2: float
-    g_over_t_reference_db_k: float = 0.0
+    g_over_t_reference_db_k: float | None = Field(None, description="AUTO: 0")
     g_over_t_uplink_db_k: float = Field(..., description="Satellite G/T towards the uplink station, dB/K")
-    attenuator_pad_db: float = Field(0.0, ge=0)
+    attenuator_pad_db: float | None = Field(None, ge=0, description="AUTO: 0")
     eirp_saturation_dbw: float = Field(..., description="Saturation EIRP towards the downlink station, dBW")
     bandwidth_mhz: float = Field(..., gt=0)
     ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived if omitted")
@@ -94,13 +110,13 @@ class CarrierParams(BaseModel):
     information_rate_mbps: float | None = Field(None, gt=0, description="Useful bit rate, Mbit/s")
     symbol_rate_msps: float | None = Field(None, gt=0, description="Symbol rate, Msym/s")
     occupied_bandwidth_mhz: float | None = Field(None, gt=0, description="Occupied bandwidth (symbol rate · (1 + roll-off)), MHz")
-    overhead_pct: float = Field(0.0, ge=0)
-    spreading_gain_db: float = Field(0.0, ge=0)
-    roll_off: float = Field(0.20, ge=0, le=1)
-    spacing_factor: float = Field(1.3, gt=0)
-    allocation_step_mhz: float = Field(0.01, gt=0)
-    implementation_loss_db: float = Field(0.0, ge=0)
-    system_margin_db: float = Field(0.0, ge=0)
+    overhead_pct: float | None = Field(None, ge=0, description="AUTO: 0")
+    spreading_gain_db: float | None = Field(None, ge=0, description="AUTO: 0")
+    roll_off: float | None = Field(None, ge=0, le=1, description="AUTO: 0.20")
+    spacing_factor: float | None = Field(None, gt=0, description="AUTO: 1.3")
+    allocation_step_mhz: float | None = Field(None, gt=0, description="AUTO: 0.01")
+    implementation_loss_db: float | None = Field(None, ge=0, description="AUTO: 0 (ideal demodulator)")
+    system_margin_db: float | None = Field(None, ge=0, description="AUTO: 0 (no margin)")
 
 
 class AvailabilityParams(BaseModel):
@@ -179,10 +195,12 @@ class AttenuationResult(BaseModel):
 
 
 class InterferenceResult(BaseModel):
-    adjacent_channel_db: float
-    adjacent_satellite_db: float
-    co_channel_db: float
-    intermodulation_db: float | None  # None — интермодуляции нет
+    """C/I of each kind in dB; null where that interference is not accounted for."""
+
+    adjacent_channel_db: float | None
+    adjacent_satellite_db: float | None
+    co_channel_db: float | None
+    intermodulation_db: float | None
 
 
 class UplinkCaseResult(BaseModel):
@@ -225,7 +243,7 @@ class EndToEndResult(BaseModel):
     c_over_no_dbhz: float
     c_over_n_db: float
     interference: InterferenceResult
-    c_over_i_db: float
+    c_over_i_db: float | None
     c_over_n0io_dbhz: float
     c_over_ni_db: float
     eb_over_nio_db: float
@@ -314,6 +332,7 @@ class DerivedInputsDto(BaseModel):
     hpa_ibo_db: float
     hpa_obo_db: float
     hpa_backoff_source: Literal["input", "curve", "modcod"]
+    antenna_noise_k: float  # шум антенны downlink в ясную погоду (введённый или рассчитанный)
     spectral_efficiency: float
     fec_rate_effective: float
     required_es_n0_db: float
@@ -339,9 +358,21 @@ class SolutionDto(BaseModel):
     range_high: float | None = Field(None, description="Upper end of the searched range")
 
 
+class AssumptionDto(BaseModel):
+    """An input the user left empty and what the program used instead."""
+
+    key: str = Field(description="Path of the input, e.g. uplink.coupling_loss_db")
+    value: float | str | None
+    unit: str
+    source: Literal["typical", "itu_map", "computed", "not_accounted"] = Field(
+        description="typical value; ITU-R map; calculated from other inputs; or the effect is left out"
+    )
+
+
 class BudgetResponse(BaseModel):
     mode: Literal["sized", "eirp", "hpa_power"]
     solution: SolutionDto | None = None
+    assumptions: list[AssumptionDto] = Field(default_factory=list)
     derived: DerivedInputsDto
     saturation: SaturationDto
     uplink_general: LegGeneralDto

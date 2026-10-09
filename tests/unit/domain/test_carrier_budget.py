@@ -126,12 +126,13 @@ class TestCarrierSpec:
 
 
 class TestSpecValidation:
-    def test_downlink_needs_exactly_one_lnb_description(self):
+    def test_downlink_lnb_is_given_once_or_chosen_automatically(self):
         site = StationSite(LOCATION, Frequency.from_ghz(12), Antenna(Distance(1.8)))
         with pytest.raises(ValueError):
-            DownlinkSpec(site, DENSITIES, 40.0)
-        with pytest.raises(ValueError):
             DownlinkSpec(site, DENSITIES, 40.0, lnb_noise_figure_db=1.0, lnb_temperature_k=75.0)
+        automatic = DownlinkSpec(site, DENSITIES, 40.0)
+        assert automatic.lnb_is_automatic
+        assert automatic.lnb_temperature == pytest.approx(290 * (10 ** 0.1 - 1))  # типовой шум-фактор 1.0 дБ
 
     def test_lnb_temperature_from_noise_figure(self):
         site = StationSite(LOCATION, Frequency.from_ghz(12), Antenna(Distance(1.8)))

@@ -10,7 +10,7 @@ calculate_g_over_t()                    →  g/t в дБ/К
         ↓
 calculate_cn()                          →  C/N в дБ
 """
-from .constants import MEAN_RADIATING_TEMPERATURE_K
+from .constants import COSMIC_BACKGROUND_K, MEAN_RADIATING_TEMPERATURE_K, SPILLOVER_NOISE_K
 from ..validation.validators import validate_non_negative, validate_positive_finite
 
 
@@ -109,3 +109,29 @@ def calculate_antenna_noise_under_attenuation(
 
     inverse_loss = 10 ** (-attenuation_db / 10)
     return clear_sky_temp_k * inverse_loss + mean_radiating_temp_k * (1 - inverse_loss)
+
+
+def calculate_clear_sky_antenna_noise(
+    gaseous_attenuation_db: float,
+    mean_radiating_temp_k: float,
+    spillover_k: float = SPILLOVER_NOISE_K,
+    cosmic_background_k: float = COSMIC_BACKGROUND_K,
+) -> float:
+    """
+    Antenna noise temperature in clear sky when it is not measured.
+
+    The atmosphere (attenuation A_gas) radiates and attenuates the cosmic background:
+        T_sky = T_mr·(1 − 1/L) + T_cosmic/L,   L = 10^(A_gas/10)
+    and the antenna adds ground and feed spillover (a typical 30 K for a prime-focus or offset dish).
+
+    Args:
+        gaseous_attenuation_db: Gaseous attenuation of the path, dB. Must be >= 0.
+        mean_radiating_temp_k: Mean radiating temperature of the atmosphere, K.
+        spillover_k: Noise from the ground and feed spillover, K.
+        cosmic_background_k: Cosmic background temperature, K.
+    """
+    validate_non_negative(gaseous_attenuation_db=gaseous_attenuation_db, spillover_k=spillover_k)
+    validate_positive_finite(mean_radiating_temp_k=mean_radiating_temp_k, cosmic_background_k=cosmic_background_k)
+    inverse_loss = 10 ** (-gaseous_attenuation_db / 10)
+    sky = mean_radiating_temp_k * (1 - inverse_loss) + cosmic_background_k * inverse_loss
+    return sky + spillover_k

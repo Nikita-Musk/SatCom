@@ -12,10 +12,12 @@ from typing import Protocol
 from app.calculations.antenna import calculate_antenna_gain
 from app.calculations.cn import combine_cn_db
 from app.calculations.constants import (
+    DEFAULT_LNB_NOISE_FIGURE_DB,
     LIGHT_SPEED_KM_S,
     REFERENCE_TEMPERATURE_K,
 )
 from app.calculations.fspl import calculate_fspl
+from app.calculations.noise import calculate_clear_sky_antenna_noise
 from app.calculations.transponder import (
     HOURS_PER_MONTH,
     HOURS_PER_YEAR,
@@ -60,6 +62,8 @@ class BudgetPropagation(PropagationModel, Protocol):
 
     def surface_temperature_k(self, site: GroundLocation) -> float: ...
 
+    def topographic_altitude_m(self, latitude_deg: float, longitude_deg: float) -> float: ...
+
 
 # --- inputs ------------------------------------------------------------------------------
 
@@ -73,11 +77,22 @@ class InterferenceDensities:
     co_channel_dbhz: float
 
     def __post_init__(self) -> None:
-        validate_finite(
-            adjacent_channel_dbhz=self.adjacent_channel_dbhz,
-            adjacent_satellite_dbhz=self.adjacent_satellite_dbhz,
-            co_channel_dbhz=self.co_channel_dbhz,
-        )
+        for name, value in (
+            ("adjacent_channel_dbhz", self.adjacent_channel_dbhz),
+            ("adjacent_satellite_dbhz", self.adjacent_satellite_dbhz),
+            ("co_channel_dbhz", self.co_channel_dbhz),
+        ):
+            if math.isnan(value) or value == -math.inf:
+                raise ValueError(f"Parameter '{name}' must be a number or +inf (no interference), got {value}")
+
+    @classmethod
+    def none(cls) -> "InterferenceDensities":
+        """No interference is accounted for (the densities are not known)."""
+        return cls(math.inf, math.inf, math.inf)
+
+    @property
+    def is_none(self) -> bool:
+        return all(math.isinf(v) for v in (self.adjacent_channel_dbhz, self.adjacent_satellite_dbhz, self.co_channel_dbhz))
 
 
 @dataclass(frozen=True)
@@ -121,7 +136,8 @@ class UplinkSpec:
         validate_non_negative(power_control_db=self.power_control_db)
         if self.hpa_output_backoff_db is not None:
             validate_non_negative(hpa_output_backoff_db=self.hpa_output_backoff_db)
-        validate_finite(hpa_c_over_imo_dbhz=self.hpa_c_over_imo_dbhz)
+        if math.isnan(self.hpa_c_over_imo_dbhz) or self.hpa_c_over_imo_dbhz == -math.inf:
+            raise ValueError("hpa_c_over_imo_dbhz must be a number or +inf (no intermodulation)")
         if self.carriers_per_hpa < 1:
             raise ValueError("carriers_per_hpa must be at least 1")
 
@@ -130,21 +146,20 @@ class UplinkSpec:
 class DownlinkSpec:
     site: StationSite
     interference: InterferenceDensities
-    antenna_noise_temperature_k: float
+    antenna_noise_temperature_k: float | None  # None → расчёт: небо по газам ITU-R + типовой перелив
     lnb_noise_figure_db: float | None = None
     lnb_temperature_k: float | None = None
     reference_temperature_k: float = REFERENCE_TEMPERATURE_K  # T0 для шума фидера и LNB
     mean_radiating_temperature_k: float | None = None  # None → приземная температура по ITU-R P.1510
 
     def __post_init__(self) -> None:
-        validate_positive_finite(
-            antenna_noise_temperature_k=self.antenna_noise_temperature_k,
-            reference_temperature_k=self.reference_temperature_k,
-        )
+        validate_positive_finite(reference_temperature_k=self.reference_temperature_k)
+        if self.antenna_noise_temperature_k is not None:
+            validate_positive_finite(antenna_noise_temperature_k=self.antenna_noise_temperature_k)
         if self.mean_radiating_temperature_k is not None:
             validate_positive_finite(mean_radiating_temperature_k=self.mean_radiating_temperature_k)
-        if (self.lnb_noise_figure_db is None) == (self.lnb_temperature_k is None):
-            raise ValueError("Give either the LNB noise figure or the LNB noise temperature")
+        if self.lnb_noise_figure_db is not None and self.lnb_temperature_k is not None:
+            raise ValueError("Give either the LNB noise figure or the LNB noise temperature, not both")
         if self.lnb_noise_figure_db is not None:
             validate_non_negative(lnb_noise_figure_db=self.lnb_noise_figure_db)
         if self.lnb_temperature_k is not None:
@@ -154,8 +169,12 @@ class DownlinkSpec:
     def lnb_temperature(self) -> float:
         if self.lnb_temperature_k is not None:
             return self.lnb_temperature_k
-        assert self.lnb_noise_figure_db is not None
-        return self.reference_temperature_k * (10 ** (self.lnb_noise_figure_db / 10) - 1)
+        noise_figure = DEFAULT_LNB_NOISE_FIGURE_DB if self.lnb_noise_figure_db is None else self.lnb_noise_figure_db
+        return self.reference_temperature_k * (10 ** (noise_figure / 10) - 1)
+
+    @property
+    def lnb_is_automatic(self) -> bool:
+        return self.lnb_noise_figure_db is None and self.lnb_temperature_k is None
 
 
 @dataclass(frozen=True)
@@ -479,6 +498,9 @@ class BudgetResult:
     downlink_unavailability_pct: float
     transponder_backoff: BackOff
     hpa_backoff: BackOff
+    antenna_noise_k: float
+    antenna_noise_is_automatic: bool
+    lnb_is_automatic: bool
     saturation: SaturationResult
     uplink_general: LegGeneral
     downlink_general: LegGeneral
@@ -543,6 +565,16 @@ class CarrierBudget:
         self._clear_down = self._clear(downlink.site, self.downlink_geometry)
         self._cache: dict[tuple[str, float], Attenuation] = {}
 
+        self._surface_k = downlink.mean_radiating_temperature_k or propagation.surface_temperature_k(
+            downlink.site.location
+        )
+        self.antenna_noise_is_automatic = downlink.antenna_noise_temperature_k is None
+        self.antenna_noise_k = (
+            calculate_clear_sky_antenna_noise(self._clear_down.gaseous_db, self._surface_k)
+            if downlink.antenna_noise_temperature_k is None
+            else downlink.antenna_noise_temperature_k
+        )
+
     # --- helpers ---------------------------------------------------------------------
 
     def _clear(self, site: StationSite, geometry: LinkGeometry) -> Attenuation:
@@ -579,7 +611,7 @@ class CarrierBudget:
         loss = 10 ** (site.coupling_loss_db / 10)
         inverse_sky = 10 ** (-precipitation_attenuation_db / 10)
         antenna_k = (
-            self.downlink.antenna_noise_temperature_k * inverse_sky
+            self.antenna_noise_k * inverse_sky
             + surface_temperature_k * (1 - inverse_sky)
         )
         return antenna_k + self.downlink.reference_temperature_k * (1 - 1 / loss) + self.downlink.lnb_temperature
@@ -596,9 +628,7 @@ class CarrierBudget:
         faded_up = self._faded("up", self.uplink.site, self.uplink_geometry, p_up)
         faded_down = self._faded("down", self.downlink.site, self.downlink_geometry, p_down)
         clear_up, clear_down = self._clear_up, self._clear_down
-        surface_k = self.downlink.mean_radiating_temperature_k or self.propagation.surface_temperature_k(
-            self.downlink.site.location
-        )
+        surface_k = self._surface_k
 
         situations = {
             "Clear": (clear_up, clear_down),
@@ -616,6 +646,9 @@ class CarrierBudget:
             downlink_unavailability_pct=p_down,
             transponder_backoff=self.transponder_backoff,
             hpa_backoff=self.hpa_backoff,
+            antenna_noise_k=self.antenna_noise_k,
+            antenna_noise_is_automatic=self.antenna_noise_is_automatic,
+            lnb_is_automatic=self.downlink.lnb_is_automatic,
             saturation=self._saturation(clear),
             uplink_general=self._general(self.uplink.site, self.uplink_geometry, p_up, faded_up),
             downlink_general=self._general(self.downlink.site, self.downlink_geometry, p_down, faded_down),

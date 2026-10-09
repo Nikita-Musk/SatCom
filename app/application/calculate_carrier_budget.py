@@ -1,7 +1,21 @@
 import math
 from collections.abc import Callable
+from app.application.auto_inputs import (
+    TYPICAL_ALLOCATION_STEP_MHZ,
+    TYPICAL_ANTENNA_EFFICIENCY,
+    TYPICAL_COUPLING_LOSS_DB,
+    TYPICAL_HPA_TYPE,
+    TYPICAL_MISPOINT_LOSS_DB,
+    TYPICAL_POLARIZATION_TILT_DEG,
+    TYPICAL_ROLL_OFF,
+    TYPICAL_SPACING_FACTOR,
+    TYPICAL_TRANSPONDER_TYPE,
+    Assumption,
+    AutoInputs,
+)
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
+from app.calculations.constants import DEFAULT_LNB_NOISE_FIGURE_DB
 from app.domain.antenna import Antenna
 from app.domain.carrier_budget import (
     Attenuation,
@@ -26,8 +40,9 @@ from app.domain.carrier_budget import (
 from app.domain.earth_station import GroundLocation
 from app.domain.modem import Modem, ModemRepository
 from app.domain.units import Distance, Frequency
-from app.domain.waveform import ModCodCatalog
+from app.domain.waveform import ModCod, ModCodCatalog
 from app.schemas.budget import (
+    AssumptionDto,
     AttenuationResult,
     BudgetRequest,
     BudgetResponse,
@@ -63,12 +78,17 @@ def _attenuation(a: Attenuation) -> AttenuationResult:
     )
 
 
+def _finite(value: float, digits: int = 2) -> float | None:
+    """Rounded value, or None for "not accounted for" (infinite C/I)."""
+    return round(value, digits) if math.isfinite(value) else None
+
+
 def _interference(i: InterferenceBreakdown) -> InterferenceResult:
     return InterferenceResult(
-        adjacent_channel_db=_r(i.adjacent_channel_db),
-        adjacent_satellite_db=_r(i.adjacent_satellite_db),
-        co_channel_db=_r(i.co_channel_db),
-        intermodulation_db=_r(i.intermodulation_db) if math.isfinite(i.intermodulation_db) else None,
+        adjacent_channel_db=_finite(i.adjacent_channel_db),
+        adjacent_satellite_db=_finite(i.adjacent_satellite_db),
+        co_channel_db=_finite(i.co_channel_db),
+        intermodulation_db=_finite(i.intermodulation_db),
     )
 
 
@@ -98,21 +118,30 @@ class CalculateCarrierBudget:
 
     def run(self, request: BudgetRequest) -> BudgetRun:
         """One calculation, ignoring `solve_for` (the solver calls this repeatedly)."""
-        budget = self._build(request)
+        budget, assumptions = self._build(request)
         up = request.uplink
         if up.eirp_dbw is None and up.hpa_power_w is None:
-            return BudgetRun("sized", budget, budget.sized())
+            return BudgetRun("sized", budget, budget.sized(), assumptions)
         if up.eirp_dbw is not None:
-            return self._evaluated("eirp", budget, up.eirp_dbw)
+            return self._evaluated("eirp", budget, up.eirp_dbw, assumptions)
         assert up.hpa_power_w is not None
-        return self._evaluated("hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w))
+        return self._evaluated("hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w), assumptions)
 
     def response_of(self, run: BudgetRun) -> BudgetResponse:
-        return self._to_response(run.mode, run.budget, run.result)
+        response = self._to_response(run.mode, run.budget, run.result)
+        notes = list(run.assumptions)
+        if run.result.antenna_noise_is_automatic:
+            notes.append(Assumption("downlink.antenna_noise_temperature_k", _r(run.result.antenna_noise_k), "К", "computed"))
+        if run.result.lnb_is_automatic:
+            notes.append(Assumption("downlink.lnb_noise_figure_db", DEFAULT_LNB_NOISE_FIGURE_DB, "дБ", "typical"))
+        response.assumptions = [
+            AssumptionDto(key=n.key, value=n.value, unit=n.unit, source=n.source) for n in notes
+        ]
+        return response
 
     @staticmethod
-    def _evaluated(mode: Mode, budget: CarrierBudget, eirp_dbw: float) -> BudgetRun:
-        return BudgetRun(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)))
+    def _evaluated(mode: Mode, budget: CarrierBudget, eirp_dbw: float, assumptions: tuple[Assumption, ...]) -> BudgetRun:
+        return BudgetRun(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)), assumptions)
 
     # --- DTO → domain -------------------------------------------------------------------
 
@@ -125,60 +154,106 @@ class CalculateCarrierBudget:
         return modem
 
     @staticmethod
-    def _site(p: StationSiteParams) -> StationSite:
+    def _site(
+        p: StationSiteParams, leg: str, auto: AutoInputs, propagation: BudgetPropagation
+    ) -> StationSite:
+        """A station from the request; whatever is empty is chosen automatically and recorded."""
+        altitude = (
+            p.altitude_m
+            if p.altitude_m is not None
+            else auto.pick(
+                f"{leg}.altitude_m",
+                None,
+                propagation.topographic_altitude_m(p.latitude_deg, p.longitude_deg),
+                "м",
+                "itu_map",
+            )
+        )
+        efficiency = auto.pick(f"{leg}.antenna_efficiency", p.antenna_efficiency, TYPICAL_ANTENNA_EFFICIENCY)
         return StationSite(
-            location=GroundLocation(p.latitude_deg, p.longitude_deg, Distance(p.altitude_m)),
+            location=GroundLocation(p.latitude_deg, p.longitude_deg, Distance(altitude)),
             frequency=Frequency.from_ghz(p.frequency_ghz),
-            antenna=Antenna(Distance(p.antenna_diameter_m), p.antenna_efficiency),
-            polarization_tilt_deg=p.polarization_tilt_deg,
+            antenna=Antenna(Distance(p.antenna_diameter_m), efficiency),
+            polarization_tilt_deg=auto.pick(
+                f"{leg}.polarization_tilt_deg", p.polarization_tilt_deg, TYPICAL_POLARIZATION_TILT_DEG, "°"
+            ),
             antenna_gain_dbi=p.antenna_gain_dbi,
-            coupling_loss_db=p.coupling_loss_db,
-            mispoint_loss_db=p.mispoint_loss_db,
-            other_losses_db=p.other_losses_db,
+            coupling_loss_db=auto.pick(f"{leg}.coupling_loss_db", p.coupling_loss_db, TYPICAL_COUPLING_LOSS_DB, "дБ"),
+            mispoint_loss_db=auto.pick(f"{leg}.mispoint_loss_db", p.mispoint_loss_db, TYPICAL_MISPOINT_LOSS_DB, "дБ"),
+            other_losses_db=auto.pick(f"{leg}.other_losses_db", p.other_losses_db, 0.0, "дБ", record=False),
         )
 
     @staticmethod
-    def _densities(p: InterferenceDensityParams) -> InterferenceDensities:
-        return InterferenceDensities(p.adjacent_channel_dbhz, p.adjacent_satellite_dbhz, p.co_channel_dbhz)
+    def _densities(p: InterferenceDensityParams | None, leg: str, auto: AutoInputs) -> InterferenceDensities:
+        kinds = {
+            "adjacent_channel": None if p is None else p.adjacent_channel_dbhz,
+            "adjacent_satellite": None if p is None else p.adjacent_satellite_dbhz,
+            "co_channel": None if p is None else p.co_channel_dbhz,
+        }
+        missing = [name for name, value in kinds.items() if value is None]
+        if len(missing) == len(kinds):
+            auto.note(f"{leg}.interference", None, "дБ·Гц", "not_accounted")
+        else:
+            for name in missing:
+                auto.note(f"{leg}.interference.{name}", None, "дБ·Гц", "not_accounted")
+        inf = math.inf
+        return InterferenceDensities(
+            inf if kinds["adjacent_channel"] is None else kinds["adjacent_channel"],
+            inf if kinds["adjacent_satellite"] is None else kinds["adjacent_satellite"],
+            inf if kinds["co_channel"] is None else kinds["co_channel"],
+        )
 
-    def _build(self, request: BudgetRequest) -> CarrierBudget:
-        up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
-        catalog = self._catalog(c.modem_id)
-        modcod = catalog.get(c.modulation, c.fec_rate)
+    def _carrier(self, request: BudgetRequest, modcod: ModCod, auto: AutoInputs) -> CarrierSpec:
+        c = request.carrier
+        roll_off = auto.pick("carrier.roll_off", c.roll_off, TYPICAL_ROLL_OFF)
+        overhead = auto.pick("carrier.overhead_pct", c.overhead_pct, 0.0, "%", record=False)
         options = {
-            "spacing_factor": c.spacing_factor,
-            "allocation_step_hz": c.allocation_step_mhz * 1e6,
-            "implementation_loss_db": c.implementation_loss_db,
-            "system_margin_db": c.system_margin_db,
-            "spreading_gain_db": c.spreading_gain_db,
+            "spacing_factor": auto.pick("carrier.spacing_factor", c.spacing_factor, TYPICAL_SPACING_FACTOR),
+            "allocation_step_hz": auto.pick(
+                "carrier.allocation_step_mhz", c.allocation_step_mhz, TYPICAL_ALLOCATION_STEP_MHZ, "МГц"
+            )
+            * 1e6,
+            "implementation_loss_db": auto.pick("carrier.implementation_loss_db", c.implementation_loss_db, 0.0, "дБ"),
+            "system_margin_db": auto.pick("carrier.system_margin_db", c.system_margin_db, 0.0, "дБ"),
+            "spreading_gain_db": auto.pick("carrier.spreading_gain_db", c.spreading_gain_db, 0.0, "дБ", record=False),
         }
         if c.symbol_rate_msps is not None:
-            carrier = CarrierSpec.from_symbol_rate(
-                modcod, c.symbol_rate_msps * 1e6, c.overhead_pct, roll_off=c.roll_off, **options
-            )
-        elif c.occupied_bandwidth_mhz is not None:
-            carrier = CarrierSpec.from_occupied_bandwidth(
-                modcod, c.occupied_bandwidth_mhz * 1e6, c.roll_off, c.overhead_pct, **options
-            )
-        else:
-            # Скорость не задана только когда её ищут (solve_for): берётся любое значение для сборки модели
-            rate_mbps = c.information_rate_mbps if c.information_rate_mbps is not None else 1.0
-            carrier = CarrierSpec(modcod, rate_mbps * 1e6, c.overhead_pct, c.roll_off, **options)
+            return CarrierSpec.from_symbol_rate(modcod, c.symbol_rate_msps * 1e6, overhead, roll_off=roll_off, **options)
+        if c.occupied_bandwidth_mhz is not None:
+            return CarrierSpec.from_occupied_bandwidth(modcod, c.occupied_bandwidth_mhz * 1e6, roll_off, overhead, **options)
+        # Скорость не задана только когда её ищут (solve_for): берётся любое значение для сборки модели
+        rate_mbps = c.information_rate_mbps if c.information_rate_mbps is not None else 1.0
+        return CarrierSpec(modcod, rate_mbps * 1e6, overhead, roll_off, **options)
+
+    def _build(self, request: BudgetRequest) -> tuple[CarrierBudget, tuple[Assumption, ...]]:
+        auto = AutoInputs()
+        up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
+        propagation = self._propagation_factory(int(request.rainfall_map[-1]))
+        catalog = self._catalog(c.modem_id)
+        modcod = catalog.get(c.modulation, c.fec_rate)
+        carrier = self._carrier(request, modcod, auto)
         if isinstance(catalog, Modem):
             catalog.check_symbol_rate(carrier.symbol_rate_sps)
-        return CarrierBudget(
+
+        uplink_site = self._site(up.site, "uplink", auto, propagation)
+        downlink_site = self._site(down.site, "downlink", auto, propagation)
+        if up.hpa_c_over_imo_dbhz is None:
+            auto.note("uplink.hpa_c_over_imo_dbhz", None, "дБ·Гц", "not_accounted")
+        if tp.c_over_im_db is None:
+            auto.note("transponder.c_over_im_db", None, "дБ", "not_accounted")
+        budget = CarrierBudget(
             uplink=UplinkSpec(
-                site=self._site(up.site),
-                interference=self._densities(up.interference),
-                hpa_c_over_imo_dbhz=up.hpa_c_over_imo_dbhz,
+                site=uplink_site,
+                interference=self._densities(up.interference, "uplink", auto),
+                hpa_c_over_imo_dbhz=math.inf if up.hpa_c_over_imo_dbhz is None else up.hpa_c_over_imo_dbhz,
                 hpa_output_backoff_db=up.hpa_output_backoff_db,
-                hpa_type=up.hpa_type,
-                power_control_db=up.power_control_db,
-                carriers_per_hpa=up.carriers_per_hpa,
+                power_control_db=auto.pick("uplink.power_control_db", up.power_control_db, 0.0, "дБ", record=False),
+                carriers_per_hpa=int(auto.pick("uplink.carriers_per_hpa", up.carriers_per_hpa, 1, record=False)),
+                hpa_type=auto.pick_text("uplink.hpa_type", up.hpa_type, TYPICAL_HPA_TYPE),
             ),
             downlink=DownlinkSpec(
-                site=self._site(down.site),
-                interference=self._densities(down.interference),
+                site=downlink_site,
+                interference=self._densities(down.interference, "downlink", auto),
                 antenna_noise_temperature_k=down.antenna_noise_temperature_k,
                 lnb_noise_figure_db=down.lnb_noise_figure_db,
                 lnb_temperature_k=down.lnb_temperature_k,
@@ -188,20 +263,23 @@ class CalculateCarrierBudget:
             satellite_longitude_deg=request.satellite.longitude_deg,
             transponder=TransponderSpec(
                 sfd_reference_dbw_m2=tp.sfd_reference_dbw_m2,
-                g_over_t_reference_db_k=tp.g_over_t_reference_db_k,
+                g_over_t_reference_db_k=auto.pick(
+                    "transponder.g_over_t_reference_db_k", tp.g_over_t_reference_db_k, 0.0, "дБ/К", record=False
+                ),
                 g_over_t_uplink_db_k=tp.g_over_t_uplink_db_k,
                 eirp_saturation_dbw=tp.eirp_saturation_dbw,
                 bandwidth=Frequency.from_mhz(tp.bandwidth_mhz),
                 obo_total_db=tp.obo_total_db,
                 c_over_im_db=tp.c_over_im_db,
                 ibo_total_db=tp.ibo_total_db,
-                attenuator_pad_db=tp.attenuator_pad_db,
-                kind=tp.type,
+                attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
+                kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),
             carrier=carrier,
             availability=AvailabilityTarget(request.availability.overall_pct, request.availability.uplink_pct),
-            propagation=self._propagation_factory(int(request.rainfall_map[-1])),
+            propagation=propagation,
         )
+        return budget, tuple(auto.items)
 
     # --- domain → DTO -------------------------------------------------------------------
 
@@ -251,7 +329,7 @@ class CalculateCarrierBudget:
             c_over_no_dbhz=_r(e.c_over_no_dbhz),
             c_over_n_db=_r(e.c_over_n_db),
             interference=_interference(e.interference),
-            c_over_i_db=_r(e.c_over_i_db),
+            c_over_i_db=_finite(e.c_over_i_db),
             c_over_n0io_dbhz=_r(e.c_over_n0io_dbhz),
             c_over_ni_db=_r(e.c_over_ni_db),
             eb_over_nio_db=_r(e.eb_over_nio_db),
@@ -327,6 +405,7 @@ class CalculateCarrierBudget:
                 hpa_ibo_db=_r(result.hpa_backoff.ibo_db),
                 hpa_obo_db=_r(result.hpa_backoff.obo_db),
                 hpa_backoff_source=result.hpa_backoff.source,
+                antenna_noise_k=_r(result.antenna_noise_k),
                 spectral_efficiency=_r(carrier.modcod.spectral_efficiency, 6),
                 fec_rate_effective=_r(carrier.fec_rate_effective, 4),
                 required_es_n0_db=_r(carrier.required_es_n0_db),

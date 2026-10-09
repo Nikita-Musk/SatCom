@@ -177,6 +177,10 @@ class ItuPropagationModel:
             atmospheric_total_db=gaseous,
         )
 
+    def topographic_altitude_m(self, latitude_deg: float, longitude_deg: float) -> float:
+        """Height of the ground above sea level from the ITU-R P.1511 map (never below zero)."""
+        return max(0.0, _db(itur.topographic_altitude(latitude_deg, longitude_deg)) * 1000.0)
+
     def surface_temperature_k(self, site: GroundLocation) -> float:
         """Annual mean surface temperature (ITU-R P.1510), used as the mean radiating temperature of rain."""
         return _db(itur.surface_mean_temperature(site.latitude_deg, site.longitude_deg))

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from app.application.auto_inputs import Assumption
 from app.domain.carrier_budget import BudgetResult, CarrierBudget
 
 Mode = Literal["sized", "eirp", "hpa_power"]
@@ -13,3 +14,4 @@ class BudgetRun:
     mode: Mode
     budget: CarrierBudget
     result: BudgetResult
+    assumptions: tuple[Assumption, ...] = ()

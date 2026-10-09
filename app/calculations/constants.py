@@ -24,6 +24,9 @@ MIN_ELEVATION_DEG = 5.0  # нижняя граница применимости 
 # ─────────────────────────────────────────────
 
 REFERENCE_TEMPERATURE_K = 290.0  # ITU-R стандартная температура
+DEFAULT_LNB_NOISE_FIGURE_DB = 1.0  # типовой шум-фактор LNB, если не задан
+SPILLOVER_NOISE_K = 30.0  # типовая добавка шума антенны от земли и перелива облучателя, К
+COSMIC_BACKGROUND_K = 2.725  # реликтовое излучение, К
 MEAN_RADIATING_TEMPERATURE_K = 275.0  # средняя радиационная температура атмосферы с осадками, К
 
 RECOMMENDED_IBO_DB: dict[tuple[str, str], float] = {

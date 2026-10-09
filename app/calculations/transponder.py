@@ -94,12 +94,17 @@ def carrier_power_share(input_backoff_per_carrier_db: float, input_backoff_total
 def interference_c_over_i_db(
     csat_over_io_dbhz: float, noise_bandwidth_dbhz_value: float, backoff_per_carrier_db: float
 ) -> float:
-    """C/I from an interference density at saturation: Csat/Io − NB − back-off per carrier."""
+    """
+    C/I from an interference density at saturation: Csat/Io − NB − back-off per carrier.
+    An infinite density means "no such interference" and gives an infinite C/I.
+    """
     validate_finite(
-        csat_over_io_dbhz=csat_over_io_dbhz,
         noise_bandwidth_dbhz_value=noise_bandwidth_dbhz_value,
         backoff_per_carrier_db=backoff_per_carrier_db,
     )
+    if csat_over_io_dbhz == math.inf:
+        return math.inf
+    validate_finite(csat_over_io_dbhz=csat_over_io_dbhz)
     return csat_over_io_dbhz - noise_bandwidth_dbhz_value - backoff_per_carrier_db
 
 

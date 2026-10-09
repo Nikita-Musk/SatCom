@@ -85,9 +85,9 @@ class TestSizedBudget:
         sp = body["station_power"]
         assert sp["hpa_power_w"] > 0
         assert sp["flange_power_dbw"] == pytest.approx(sp["total_eirp_dbw"] - sp["antenna_gain_dbi"], abs=0.02)
-        # HPA = мощность на фланце + потери волновода + output back-off (по умолчанию из ModCod: QPSK 3/4 → 0.5 дБ)
-        assert sp["hpa_output_backoff_db"] == 0.5
-        assert sp["hpa_power_dbw"] == pytest.approx(sp["flange_power_dbw"] + sp["waveguide_loss_db"] + 0.5, abs=0.02)
+        # HPA = мощность на фланце + потери волновода + output back-off (авто: QPSK 3/4, твердотельный BUC → 0.7 дБ)
+        assert sp["hpa_output_backoff_db"] == 0.7
+        assert sp["hpa_power_dbw"] == pytest.approx(sp["flange_power_dbw"] + sp["waveguide_loss_db"] + 0.7, abs=0.02)
         assert body["link_works"] is True
 
     def test_derived_values(self, client, budget_data):
@@ -96,7 +96,7 @@ class TestSizedBudget:
         assert d["spectral_efficiency"] == pytest.approx(1.487473)
         assert d["fec_rate_effective"] == pytest.approx(0.7437, abs=0.0001)
         assert (d["transponder_ibo_db"], d["transponder_obo_db"], d["transponder_backoff_source"]) == (4.5, 3.0, "input")
-        assert (d["hpa_ibo_db"], d["hpa_obo_db"], d["hpa_backoff_source"]) == (1.0, 0.5, "modcod")
+        assert (d["hpa_ibo_db"], d["hpa_obo_db"], d["hpa_backoff_source"]) == (1.0, 0.7, "modcod")
         assert d["effective_sfd_dbw_m2"] == pytest.approx(-85.0 - 2.5)
 
     def test_space_segment(self, client, budget_data):
@@ -189,9 +189,7 @@ class TestValidation:
         budget_data["availability"]["uplink_pct"] = 99.0
         assert client.post("/api/v1/budget", json=budget_data).status_code == 422
 
-    def test_one_lnb_description_is_required(self, client, budget_data):
-        del budget_data["downlink"]["lnb_noise_figure_db"]
-        assert client.post("/api/v1/budget", json=budget_data).status_code == 422
+    def test_the_lnb_may_be_given_only_once(self, client, budget_data):
         budget_data["downlink"]["lnb_noise_figure_db"] = 1.2
         budget_data["downlink"]["lnb_temperature_k"] = 80.0
         assert client.post("/api/v1/budget", json=budget_data).status_code == 422
@@ -257,14 +255,15 @@ class TestAutomaticBackoff:
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
         apsk = post(client, automatic)
         assert apsk["derived"]["transponder_obo_db"] > qpsk["derived"]["transponder_obo_db"]
-        assert apsk["derived"]["hpa_obo_db"] == 4.2  # IBO 6.0 по таблице DVB-S2 → OBO 4.2 у TWTA
-        assert apsk["station_power"]["hpa_output_backoff_db"] == 4.2
+        assert apsk["derived"]["hpa_obo_db"] == 5.3  # IBO 6.0 по таблице DVB-S2 → OBO 5.3 у твердотельного BUC
+        assert apsk["station_power"]["hpa_output_backoff_db"] == 5.3
 
     def test_the_amplifier_type_changes_the_back_off(self, client, automatic):
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
+        sspa = post(client, automatic)["derived"]["hpa_obo_db"]  # по умолчанию BUC — твердотельный
+        automatic["uplink"]["hpa_type"] = "TWTA"
         twta = post(client, automatic)["derived"]["hpa_obo_db"]
-        automatic["uplink"]["hpa_type"] = "SSPA"
-        assert post(client, automatic)["derived"]["hpa_obo_db"] > twta
+        assert twta == 4.2 and sspa > twta
 
     def test_a_given_output_back_off_gets_its_input_back_off_from_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"]["obo_total_db"] = 2.9
