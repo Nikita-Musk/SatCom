@@ -251,3 +251,73 @@ export interface BudgetResponse {
   }
   link_works: boolean
 }
+
+// --- сценарии ----------------------------------------------------------------------------
+
+export interface ScenarioSummary {
+  id: number
+  name: string
+  description: string
+  updated_at: string
+}
+
+export interface ScenarioOut extends ScenarioSummary {
+  created_at: string
+  /** null — сценарий сохранён в старом формате (бюджет одной станции) и не открывается */
+  request: BudgetRequest | null
+  legacy: boolean
+}
+
+// --- анализ ------------------------------------------------------------------------------
+
+export interface SweepParameterInfo {
+  key: string
+  label: string
+  unit: string
+  current_value: number | null
+}
+
+export interface AnalysisMetrics {
+  worst_excess_margin_db: number
+  hpa_power_w: number
+  uplink_eirp_dbw: number
+  clear_c_over_n_db: number
+  information_rate_mbps: number
+  allocated_bandwidth_mhz: number
+  bandwidth_used_pct: number
+  power_used_pct: number
+  link_works: boolean
+}
+
+export interface SweepPoint extends AnalysisMetrics {
+  value: number
+}
+
+export interface SweepFailure {
+  value: number
+  error: string
+}
+
+export interface SweepResult {
+  parameter: SweepParameterInfo
+  mode: 'sized' | 'eirp' | 'hpa_power'
+  points: SweepPoint[]
+  failures: SweepFailure[]
+}
+
+export interface ModCodRow {
+  modulation: string
+  fec_rate: string
+  spectral_efficiency: number
+  required_es_over_no_db: number | null
+  metrics: AnalysisMetrics | null
+  is_viable: boolean | null
+  error: string | null
+}
+
+export interface ModCodTable {
+  mode: 'sized' | 'eirp' | 'hpa_power'
+  target_margin_db: number
+  rows: ModCodRow[]
+  best_index: number | null
+}

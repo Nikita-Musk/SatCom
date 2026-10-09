@@ -1,8 +1,9 @@
+from pydantic import ValidationError
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.dependencies import get_scenario_repository
 from app.domain.scenario import Scenario, ScenarioNameTaken, ScenarioRepository
-from app.schemas.link_budget import LinkBudgetRequest
+from app.schemas.budget import BudgetRequest
 from app.schemas.scenario import ScenarioIn, ScenarioOut, ScenarioSummary
 
 router = APIRouter(tags=["scenarios"])
@@ -20,10 +21,15 @@ def _summary(scenario: Scenario) -> ScenarioSummary:
 
 def _full(scenario: Scenario) -> ScenarioOut:
     assert scenario.created_at is not None
+    try:
+        request: BudgetRequest | None = BudgetRequest.model_validate(scenario.payload)
+    except ValidationError:  # сохранён в старом формате (бюджет одной станции)
+        request = None
     return ScenarioOut(
         **_summary(scenario).model_dump(),
         created_at=scenario.created_at,
-        request=LinkBudgetRequest.model_validate(scenario.payload),
+        request=request,
+        legacy=request is None,
     )
 
 

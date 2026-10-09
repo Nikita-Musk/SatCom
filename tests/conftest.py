@@ -105,3 +105,40 @@ def synthetic_modem():
             ModCod("8PSK", "2/3", 1.90, 9.0),
         ),
     )
+
+
+@pytest.fixture
+def budget_data():
+    """Synthetic scenario: two stations in East Africa, a satellite at 42°E, QPSK 3/4, 10 Mbit/s."""
+
+    def site(lat, lon, alt, freq, diameter, coupling, mispoint):
+        return {
+            "latitude_deg": lat, "longitude_deg": lon, "altitude_m": alt, "frequency_ghz": freq,
+            "polarization_tilt_deg": 45.0, "antenna_diameter_m": diameter, "antenna_efficiency": 0.65,
+            "coupling_loss_db": coupling, "mispoint_loss_db": mispoint, "other_losses_db": 0.0,
+        }
+
+    densities = {"adjacent_channel_dbhz": 142.0, "adjacent_satellite_dbhz": 110.0, "co_channel_dbhz": 115.0}
+    return {
+        "uplink": {
+            "site": site(5.0, 35.0, 100.0, 14.2, 3.7, 0.3, 0.5),
+            "interference": densities,
+            "hpa_c_over_imo_dbhz": 140.0,
+        },
+        "downlink": {
+            "site": site(6.0, 37.0, 50.0, 11.5, 2.4, 0.2, 0.4),
+            "interference": densities,
+            "antenna_noise_temperature_k": 50.0,
+            "lnb_noise_figure_db": 1.2,
+        },
+        "satellite": {
+            "longitude_deg": 42.0,
+            "transponder": {
+                "sfd_reference_dbw_m2": -85.0, "g_over_t_reference_db_k": 0.0, "g_over_t_uplink_db_k": 2.5,
+                "eirp_saturation_dbw": 49.0, "bandwidth_mhz": 36.0, "obo_total_db": 3.0,
+                "ibo_total_db": 4.5, "c_over_im_db": 18.0,
+            },
+        },
+        "carrier": {"modulation": "QPSK", "fec_rate": "3/4", "information_rate_mbps": 10.0, "system_margin_db": 1.0},
+        "availability": {"overall_pct": 99.5},
+    }

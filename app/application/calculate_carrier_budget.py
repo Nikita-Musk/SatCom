@@ -145,6 +145,10 @@ class CalculateCarrierBudget:
 
     # --- DTO → domain -------------------------------------------------------------------
 
+    def modcods_for(self, modem_id: int | None) -> list[ModCod]:
+        """ModCods available with the given modem (the DVB-S2 standard if None)."""
+        return self._catalog(modem_id).all()
+
     def _catalog(self, modem_id: int | None) -> ModCodCatalog:
         if modem_id is None:
             return self._default_catalog

@@ -1,16 +1,13 @@
-import type { BudgetRequest, BudgetResponse } from './budgetTypes'
 import type {
-  LinkBudgetRequest,
-  LinkBudgetResponse,
-  ModCodInfo,
+  BudgetRequest,
+  BudgetResponse,
   ModCodTable,
-  ModemInfo,
   ScenarioOut,
   ScenarioSummary,
-  SolveResult,
   SweepParameterInfo,
   SweepResult,
-} from './types'
+} from './budgetTypes'
+import type { ModCodInfo, ModemInfo } from './types'
 
 interface FieldError {
   loc: (string | number)[]
@@ -46,19 +43,16 @@ export const fetchModems = () => call<ModemInfo[]>('/api/v1/modems')
 export const fetchModCods = (modemId?: number) =>
   call<ModCodInfo[]>(modemId === undefined ? '/api/v1/modcods' : `/api/v1/modems/${modemId}/modcods`)
 
-export const calculateLinkBudget = (request: LinkBudgetRequest) =>
-  call<LinkBudgetResponse>('/api/v1/link-budget', { method: 'POST', body: request })
-
 // --- сценарии ------------------------------------------------------------------------
 
 export const listScenarios = () => call<ScenarioSummary[]>('/api/v1/scenarios')
 
 export const getScenario = (id: number) => call<ScenarioOut>(`/api/v1/scenarios/${id}`)
 
-export const createScenario = (name: string, description: string, request: LinkBudgetRequest) =>
+export const createScenario = (name: string, description: string, request: BudgetRequest) =>
   call<ScenarioOut>('/api/v1/scenarios', { method: 'POST', body: { name, description, request } })
 
-export const updateScenario = (id: number, name: string, description: string, request: LinkBudgetRequest) =>
+export const updateScenario = (id: number, name: string, description: string, request: BudgetRequest) =>
   call<ScenarioOut>(`/api/v1/scenarios/${id}`, { method: 'PUT', body: { name, description, request } })
 
 export const deleteScenario = (id: number) => call<void>(`/api/v1/scenarios/${id}`, { method: 'DELETE' })
@@ -66,20 +60,14 @@ export const deleteScenario = (id: number) => call<void>(`/api/v1/scenarios/${id
 // --- анализ --------------------------------------------------------------------------
 
 /** Параметры анализа с их текущими значениями в сценарии (для подсказки диапазона). */
-export const fetchSweepParameters = (request: LinkBudgetRequest) =>
+export const fetchSweepParameters = (request: BudgetRequest) =>
   call<SweepParameterInfo[]>('/api/v1/analysis/parameters', { method: 'POST', body: request })
 
-export const runSweep = (request: LinkBudgetRequest, parameter: string, start: number, stop: number, steps: number) =>
+export const runSweep = (request: BudgetRequest, parameter: string, start: number, stop: number, steps: number) =>
   call<SweepResult>('/api/v1/analysis/sweep', { method: 'POST', body: { request, parameter, start, stop, steps } })
 
-export const runModCodTable = (request: LinkBudgetRequest, targetMarginDb: number) =>
+export const runModCodTable = (request: BudgetRequest, targetMarginDb: number) =>
   call<ModCodTable>('/api/v1/analysis/modcods', { method: 'POST', body: { request, target_margin_db: targetMarginDb } })
-
-export const runSolve = (request: LinkBudgetRequest, parameter: string, targetMarginDb: number, low: number, high: number) =>
-  call<SolveResult>('/api/v1/analysis/solve', {
-    method: 'POST',
-    body: { request, parameter, target_margin_db: targetMarginDb, low, high },
-  })
 
 // --- бюджет линии (формат SatMaster) -----------------------------------------------------
 

@@ -3,7 +3,7 @@ from functools import lru_cache
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
-from app.application.analysis import LinkAnalysis
+from app.application.budget_analysis import BudgetAnalysis
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
 from app.application.calculate_link_budget import CalculateLinkBudget
 from app.domain.modem import ModemRepository
@@ -36,10 +36,6 @@ def get_use_case(
     )
 
 
-def get_analysis(use_case: CalculateLinkBudget = Depends(get_use_case)) -> LinkAnalysis:
-    return LinkAnalysis(use_case)
-
-
 def _itu_model(rainfall_map_version: int) -> BudgetPropagation:
     return ItuPropagationModel(rainfall_map_version)
 
@@ -48,3 +44,9 @@ def get_carrier_budget_use_case(
     modems: ModemRepository = Depends(get_modem_repository),
 ) -> CalculateCarrierBudget:
     return CalculateCarrierBudget(_itu_model, get_catalog(), modems)
+
+
+def get_analysis(
+    use_case: CalculateCarrierBudget = Depends(get_carrier_budget_use_case),
+) -> BudgetAnalysis:
+    return BudgetAnalysis(use_case)

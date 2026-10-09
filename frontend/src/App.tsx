@@ -1,17 +1,23 @@
 import { useState } from 'react'
+import { Analysis } from './Analysis'
 import { BudgetPage } from './BudgetPage'
-import { defaultBudgetForm, type BudgetForm } from './budgetForm'
-import type { BudgetResponse } from './budgetTypes'
+import { defaultBudgetForm, fromBudgetRequest, toBudgetRequest, type BudgetForm } from './budgetForm'
+import type { BudgetResponse, ScenarioSummary } from './budgetTypes'
+import { Scenarios } from './Scenarios'
 import { Tabs } from './Tabs'
 
-const SECTIONS = ['Быстрый расчёт', 'Бюджет линии'] as const
+const SECTIONS = ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии'] as const
 type Section = (typeof SECTIONS)[number]
 
 export default function App() {
   const [section, setSection] = useState<Section>('Быстрый расчёт')
-  // Состояние общее: быстрый расчёт и полный бюджет — два вида одной формы и одного движка
+  // Состояние общее: быстрый расчёт и полный бюджет — два вида одной формы и одного движка;
+  // анализ и сценарии работают с теми же введёнными данными
   const [form, setForm] = useState<BudgetForm>(defaultBudgetForm)
   const [response, setResponse] = useState<BudgetResponse | null>(null)
+  const [activeScenario, setActiveScenario] = useState<ScenarioSummary | null>(null)
+
+  const buildRequest = () => toBudgetRequest(form)
 
   return (
     <main>
@@ -24,13 +30,27 @@ export default function App() {
         <Tabs tabs={SECTIONS} active={section} onChange={setSection} />
       </nav>
 
-      <BudgetPage
-        view={section === 'Быстрый расчёт' ? 'quick' : 'full'}
-        form={form}
-        onFormChange={setForm}
-        response={response}
-        onResponse={setResponse}
-      />
+      {(section === 'Быстрый расчёт' || section === 'Бюджет линии') && (
+        <BudgetPage
+          view={section === 'Быстрый расчёт' ? 'quick' : 'full'}
+          form={form}
+          onFormChange={setForm}
+          response={response}
+          onResponse={setResponse}
+        />
+      )}
+      {section === 'Анализ' && <Analysis buildRequest={buildRequest} />}
+      {section === 'Сценарии' && (
+        <Scenarios
+          buildRequest={buildRequest}
+          active={activeScenario}
+          onLoad={(request, scenario) => {
+            setForm(fromBudgetRequest(request))
+            setResponse(null)
+            setActiveScenario(scenario)
+          }}
+        />
+      )}
     </main>
   )
 }

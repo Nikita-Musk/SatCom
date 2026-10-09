@@ -1,5 +1,5 @@
-import { parseCoordinate, type Axis } from './coordinates'
-import type { BudgetRequest, BudgetSite, SolveFor } from './budgetTypes'
+import { formatCoordinate, parseCoordinate, type Axis } from './coordinates'
+import type { BudgetRequest, BudgetSite, InterferenceDensities, SolveFor } from './budgetTypes'
 
 export type PowerMode = 'sized' | 'eirp' | 'hpa_power'
 export type RateKind = 'information_rate' | 'symbol_rate' | 'occupied_bandwidth'
@@ -332,5 +332,96 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
     },
     rainfall_map: f.rainfall_map,
     solve_for: f.solve_for === 'none' ? undefined : f.solve_for,
+  }
+}
+
+const text = (value: number | string | null | undefined): string => (value === null || value === undefined ? '' : String(value))
+
+function siteForm(s: BudgetSite): SiteForm {
+  return {
+    latitude: formatCoordinate(s.latitude_deg, 'lat'),
+    longitude: formatCoordinate(s.longitude_deg, 'lon'),
+    altitude_m: text(s.altitude_m),
+    frequency_ghz: text(s.frequency_ghz),
+    polarization_tilt_deg: text(s.polarization_tilt_deg),
+    antenna_diameter_m: text(s.antenna_diameter_m),
+    antenna_efficiency: text(s.antenna_efficiency),
+    antenna_gain_dbi: text(s.antenna_gain_dbi),
+    coupling_loss_db: text(s.coupling_loss_db),
+    mispoint_loss_db: text(s.mispoint_loss_db),
+    other_losses_db: text(s.other_losses_db),
+  }
+}
+
+function densityForm(d: InterferenceDensities | null | undefined): DensityForm {
+  return {
+    adjacent_channel_dbhz: text(d?.adjacent_channel_dbhz),
+    adjacent_satellite_dbhz: text(d?.adjacent_satellite_dbhz),
+    co_channel_dbhz: text(d?.co_channel_dbhz),
+  }
+}
+
+/** Обратное к toBudgetRequest: поля формы по сохранённому запросу (null и отсутствие значения — AUTO, пустая строка). */
+export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
+  const { uplink: up, downlink: down, satellite: sat, carrier: c } = r
+  const t = sat.transponder
+  const rate: [RateKind, number | null | undefined] =
+    c.symbol_rate_msps != null
+      ? ['symbol_rate', c.symbol_rate_msps]
+      : c.occupied_bandwidth_mhz != null
+        ? ['occupied_bandwidth', c.occupied_bandwidth_mhz]
+        : ['information_rate', c.information_rate_mbps]
+  const power: [PowerMode, number | null | undefined] =
+    up.eirp_dbw != null ? ['eirp', up.eirp_dbw] : up.hpa_power_w != null ? ['hpa_power', up.hpa_power_w] : ['sized', undefined]
+  const lnbIsTemperature = down.lnb_temperature_k != null
+  return {
+    uplink: siteForm(up.site),
+    uplink_density: densityForm(up.interference),
+    hpa_c_over_imo_dbhz: text(up.hpa_c_over_imo_dbhz),
+    hpa_type: text(up.hpa_type),
+    hpa_output_backoff_db: text(up.hpa_output_backoff_db),
+    power_control_db: text(up.power_control_db),
+    carriers_per_hpa: text(up.carriers_per_hpa),
+    power_mode: power[0],
+    power_value: text(power[1]),
+
+    downlink: siteForm(down.site),
+    downlink_density: densityForm(down.interference),
+    antenna_noise_temperature_k: text(down.antenna_noise_temperature_k),
+    lnb_kind: lnbIsTemperature ? 'temperature' : 'noise_figure',
+    lnb_value: text(lnbIsTemperature ? down.lnb_temperature_k : down.lnb_noise_figure_db),
+    reference_temperature_k: text(down.reference_temperature_k),
+    mean_radiating_temperature_k: text(down.mean_radiating_temperature_k),
+
+    satellite_longitude: formatCoordinate(sat.longitude_deg, 'lon'),
+    transponder_type: text(t.type),
+    sfd_reference_dbw_m2: text(t.sfd_reference_dbw_m2),
+    g_over_t_reference_db_k: text(t.g_over_t_reference_db_k),
+    g_over_t_uplink_db_k: text(t.g_over_t_uplink_db_k),
+    attenuator_pad_db: text(t.attenuator_pad_db),
+    eirp_saturation_dbw: text(t.eirp_saturation_dbw),
+    bandwidth_mhz: text(t.bandwidth_mhz),
+    ibo_total_db: text(t.ibo_total_db),
+    obo_total_db: text(t.obo_total_db),
+    c_over_im_db: text(t.c_over_im_db),
+
+    modem_id: text(c.modem_id),
+    modulation: c.modulation,
+    fec_rate: c.fec_rate,
+    rate_kind: rate[0],
+    rate_value: text(rate[1]),
+    overhead_pct: text(c.overhead_pct),
+    spreading_gain_db: text(c.spreading_gain_db),
+    roll_off: text(c.roll_off),
+    spacing_factor: text(c.spacing_factor),
+    allocation_step_mhz: text(c.allocation_step_mhz),
+    implementation_loss_db: text(c.implementation_loss_db),
+    system_margin_db: text(c.system_margin_db),
+
+    overall_availability_pct: text(r.availability.overall_pct),
+    uplink_availability_pct: text(r.availability.uplink_pct),
+    rainfall_map: r.rainfall_map,
+
+    solve_for: r.solve_for ?? 'none',
   }
 }

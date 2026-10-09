@@ -1,13 +1,15 @@
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { Analysis } from './Analysis'
 import App from './App'
 import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetPage } from './BudgetPage'
 import { BudgetReportView } from './BudgetReportView'
-import { defaultBudgetForm, type BudgetForm } from './budgetForm'
+import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse } from './budgetTypes'
 import { Chart } from './Chart'
 import budgetResponse from './fixtures/budget-response.json'
+import { Scenarios } from './Scenarios'
 import budgetSolution from './fixtures/budget-solution.json'
 
 const noop = () => {}
@@ -219,5 +221,35 @@ describe('chart', () => {
     const html = renderToString(<Chart xLabel="x" yLabel="y" series={[{ name: 'a', color: 'red', points: [{ x: 1, y: 5 }, { x: 2, y: 5 }] }]} />)
     expect(html).toContain('<polyline')
     expect(html).not.toContain('NaN')
+  })
+})
+
+describe('analysis and scenarios sections', () => {
+  const build = () => toBudgetRequest(defaultBudgetForm)
+
+  it('analysis opens on the sweep with a hint where to find values', () => {
+    const html = text(renderToString(<Analysis buildRequest={build} />))
+    expect(html).toContain('Перебор параметра')
+    expect(html).toContain('Сравнение ModCod')
+    expect(html).toContain('Построить')
+    expect(html).toContain('Что подобрать')
+  })
+
+  it('scenarios offer saving and say that empty fields stay AUTO', () => {
+    const html = text(renderToString(<Scenarios buildRequest={build} onLoad={noop} active={null} />))
+    expect(html).toContain('Сохранить как новый')
+    expect(html).toContain('остаются AUTO')
+    expect(html).not.toContain('Обновить «')
+  })
+
+  it('scenarios offer updating the opened one', () => {
+    const active = { id: 1, name: 'Шлюз', description: '', updated_at: '2026-10-09T00:00:00Z' }
+    const html = text(renderToString(<Scenarios buildRequest={build} onLoad={noop} active={active} />))
+    expect(html).toContain('Обновить «Шлюз»')
+  })
+
+  it('the application has all four sections', () => {
+    const html = renderToString(<App />)
+    for (const name of ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии']) expect(html).toContain(name)
   })
 })
