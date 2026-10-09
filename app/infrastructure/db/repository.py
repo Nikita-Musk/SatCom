@@ -1,9 +1,13 @@
+from datetime import UTC, datetime
+
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.domain.modem import Modem
+from app.domain.scenario import Scenario, ScenarioNameTaken
 from app.domain.waveform import ModCod
-from app.infrastructure.db.models import ModemModCodRow, ModemRow
+from app.infrastructure.db.models import ModemModCodRow, ModemRow, ScenarioRow
 
 
 def _to_domain(row: ModemRow) -> Modem:
@@ -63,3 +67,73 @@ class SqlAlchemyModemRepository:
         ]
         self._session.commit()
         return _to_domain(row)
+
+
+def _aware(moment: datetime) -> datetime:
+    """SQLite returns naive datetimes; everything is stored in UTC."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _scenario_to_domain(row: ScenarioRow) -> Scenario:
+    return Scenario(
+        id=row.id,
+        name=row.name,
+        description=row.description,
+        payload=row.payload,
+        created_at=_aware(row.created_at),
+        updated_at=_aware(row.updated_at),
+    )
+
+
+class SqlAlchemyScenarioRepository:
+    """ScenarioRepository backed by a SQLAlchemy session."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def list_scenarios(self) -> list[Scenario]:
+        rows = self._session.scalars(select(ScenarioRow).order_by(ScenarioRow.updated_at.desc())).all()
+        return [_scenario_to_domain(row) for row in rows]
+
+    def get(self, scenario_id: int) -> Scenario | None:
+        row = self._session.get(ScenarioRow, scenario_id)
+        return _scenario_to_domain(row) if row else None
+
+    def add(self, scenario: Scenario) -> Scenario:
+        now = datetime.now(UTC)
+        row = ScenarioRow(
+            name=scenario.name,
+            description=scenario.description,
+            payload=scenario.payload,
+            created_at=now,
+            updated_at=now,
+        )
+        self._session.add(row)
+        self._commit_or_name_taken(scenario.name)
+        return _scenario_to_domain(row)
+
+    def update(self, scenario_id: int, scenario: Scenario) -> Scenario | None:
+        row = self._session.get(ScenarioRow, scenario_id)
+        if row is None:
+            return None
+        row.name = scenario.name
+        row.description = scenario.description
+        row.payload = scenario.payload
+        row.updated_at = datetime.now(UTC)
+        self._commit_or_name_taken(scenario.name)
+        return _scenario_to_domain(row)
+
+    def delete(self, scenario_id: int) -> bool:
+        row = self._session.get(ScenarioRow, scenario_id)
+        if row is None:
+            return False
+        self._session.delete(row)
+        self._session.commit()
+        return True
+
+    def _commit_or_name_taken(self, name: str) -> None:
+        try:
+            self._session.commit()
+        except IntegrityError as exc:
+            self._session.rollback()
+            raise ScenarioNameTaken(f"A scenario named '{name}' already exists") from exc

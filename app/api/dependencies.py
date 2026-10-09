@@ -5,9 +5,10 @@ from sqlalchemy.orm import Session
 
 from app.application.calculate_link_budget import CalculateLinkBudget
 from app.domain.modem import ModemRepository
+from app.domain.scenario import ScenarioRepository
 from app.domain.propagation import ItuPropagationModel
 from app.domain.waveform import Dvbs2Catalog, ModCodCatalog
-from app.infrastructure.db.repository import SqlAlchemyModemRepository
+from app.infrastructure.db.repository import SqlAlchemyModemRepository, SqlAlchemyScenarioRepository
 from app.infrastructure.db.session import get_session
 
 
@@ -18,6 +19,10 @@ def get_catalog() -> ModCodCatalog:
 
 def get_modem_repository(session: Session = Depends(get_session)) -> ModemRepository:
     return SqlAlchemyModemRepository(session)
+
+
+def get_scenario_repository(session: Session = Depends(get_session)) -> ScenarioRepository:
+    return SqlAlchemyScenarioRepository(session)
 
 
 def get_use_case(

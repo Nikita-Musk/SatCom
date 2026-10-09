@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.link_budget import router as link_budget_router
 from app.api.v1.modems import router as modems_router
+from app.api.v1.scenarios import router as scenarios_router
 
 app = FastAPI(title="SatCom API", version="0.1.0")
 
@@ -16,6 +17,7 @@ app.add_middleware(
 
 app.include_router(link_budget_router, prefix="/api/v1")
 app.include_router(modems_router, prefix="/api/v1")
+app.include_router(scenarios_router, prefix="/api/v1")
 
 
 @app.get("/")

@@ -239,3 +239,81 @@ class TestInterferenceBandwidthAndPatterns:
         assert down["cn_db"] == pytest.approx(23.8, abs=0.3)
         assert up["cn_db"] < 26.99  # дождь на 14 ГГц добавляет деполяризацию
         assert "дождь" in down["note"]
+
+
+class TestScenarioEndpoints:
+    def create(self, client, request_data, name="Москва Ku", description=""):
+        return client.post(
+            "/api/v1/scenarios", json={"name": name, "description": description, "request": request_data}
+        )
+
+    def test_create_and_get_roundtrip(self, client, request_data):
+        response = self.create(client, request_data, description="шлюз")
+        assert response.status_code == 201
+        created = response.json()
+        assert created["name"] == "Москва Ku" and created["description"] == "шлюз"
+        fetched = client.get(f"/api/v1/scenarios/{created['id']}").json()
+        assert fetched["request"]["transmit_side"]["tx_power_w"] == 100.0
+        assert fetched["request"]["link_params"]["modulation"] == "QPSK"
+        assert fetched["request"]["propagation"]["ground_station"]["latitude_deg"] == 55.75
+
+    def test_a_saved_scenario_can_be_calculated_again(self, client, request_data):
+        saved = self.create(client, request_data).json()
+        direct = client.post("/api/v1/link-budget", json=request_data).json()
+        again = client.post("/api/v1/link-budget", json=saved["request"]).json()
+        assert again == direct
+
+    def test_defaults_are_filled_in_when_saving(self, client, request_data):
+        saved = self.create(client, request_data).json()
+        assert saved["request"]["interference"] == []
+        assert saved["request"]["antenna_pattern"] == "ITU-R S.580-6"
+
+    def test_list(self, client, request_data):
+        self.create(client, request_data, "A")
+        self.create(client, request_data, "B")
+        names = [s["name"] for s in client.get("/api/v1/scenarios").json()]
+        assert sorted(names) == ["A", "B"]
+        assert "request" not in client.get("/api/v1/scenarios").json()[0]
+
+    def test_duplicate_name_is_409(self, client, request_data):
+        self.create(client, request_data, "A")
+        response = self.create(client, request_data, "A")
+        assert response.status_code == 409
+        assert "already exists" in response.json()["detail"]
+
+    def test_invalid_request_body_is_not_saved(self, client, request_data):
+        del request_data["satellite"]
+        assert self.create(client, request_data).status_code == 422
+        assert client.get("/api/v1/scenarios").json() == []
+
+    def test_empty_name_is_422(self, client, request_data):
+        assert self.create(client, request_data, name="").status_code == 422
+
+    def test_update(self, client, request_data):
+        saved = self.create(client, request_data, "A").json()
+        request_data["transmit_side"]["tx_power_w"] = 200.0
+        response = client.put(
+            f"/api/v1/scenarios/{saved['id']}", json={"name": "A2", "description": "x", "request": request_data}
+        )
+        assert response.status_code == 200
+        assert response.json()["name"] == "A2"
+        assert response.json()["request"]["transmit_side"]["tx_power_w"] == 200.0
+
+    def test_update_missing_is_404(self, client, request_data):
+        response = client.put("/api/v1/scenarios/999", json={"name": "A", "request": request_data})
+        assert response.status_code == 404
+
+    def test_update_to_a_taken_name_is_409(self, client, request_data):
+        self.create(client, request_data, "A")
+        b = self.create(client, request_data, "B").json()
+        response = client.put(f"/api/v1/scenarios/{b['id']}", json={"name": "A", "request": request_data})
+        assert response.status_code == 409
+
+    def test_delete(self, client, request_data):
+        saved = self.create(client, request_data).json()
+        assert client.delete(f"/api/v1/scenarios/{saved['id']}").status_code == 204
+        assert client.get(f"/api/v1/scenarios/{saved['id']}").status_code == 404
+        assert client.delete(f"/api/v1/scenarios/{saved['id']}").status_code == 404
+
+    def test_get_missing_is_404(self, client):
+        assert client.get("/api/v1/scenarios/999").status_code == 404
