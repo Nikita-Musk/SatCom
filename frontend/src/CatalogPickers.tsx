@@ -13,6 +13,7 @@ export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: 
   const [iso, setIso] = useState('')
   const [places, setPlaces] = useState<PlaceInfo[]>([])
   const [query, setQuery] = useState('')
+  const [chosen, setChosen] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -37,6 +38,7 @@ export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: 
   }, [iso, query])
 
   const choose = (id: string) => {
+    setChosen(id)
     const place = places.find((p) => String(p.id) === id)
     if (place) onPick(formatCoordinate(place.latitude_deg, 'lat'), formatCoordinate(place.longitude_deg, 'lon'), place)
   }
@@ -52,6 +54,7 @@ export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: 
               setIso(e.target.value)
               setPlaces([])
               setQuery('')
+              setChosen('')
             }}
           >
             <option value="">— выбрать страну —</option>
@@ -68,7 +71,7 @@ export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: 
             </label>
             <label className="field">
               <span className="field-label">Город</span>
-              <select value="" onChange={(e) => choose(e.target.value)}>
+              <select value={chosen} onChange={(e) => choose(e.target.value)}>
                 <option value="">— выбрать город ({places.length}) —</option>
                 {places.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
@@ -97,6 +100,7 @@ export function SatellitePicker({
 }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
+  const [chosen, setChosen] = useState('')
   const [satellites, setSatellites] = useState<SatelliteInfo[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -111,6 +115,7 @@ export function SatellitePicker({
   }, [query, all])
 
   const choose = (id: string) => {
+    setChosen(id)
     const satellite = satellites.find((s) => String(s.id) === id)
     if (satellite) onPick(formatCoordinate(satellite.longitude_deg, 'lon'), satellite)
   }
@@ -124,7 +129,7 @@ export function SatellitePicker({
         </label>
         <label className="field">
           <span className="field-label">{label}</span>
-          <select value="" onChange={(e) => choose(e.target.value)}>
+          <select value={chosen} onChange={(e) => choose(e.target.value)}>
             <option value="">— выбрать из списка ({satellites.length}) —</option>
             {satellites.map((s) => (
               <option key={s.id} value={s.id}>{formatSlot(s.longitude_deg)} — {s.name}</option>
