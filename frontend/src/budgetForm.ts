@@ -84,7 +84,7 @@ export interface BudgetForm {
   c_over_im_db: string // AUTO: нет интермодуляции
 
   modem_id: string // AUTO: стандарт ниже
-  standard: string // AUTO: DVB-S2
+  standard: string // обязательно: DVB-S2 или DVB-S2X
   modulation: string // обязательно
   fec_rate: string // обязательно
   rate_kind: RateKind
@@ -164,7 +164,7 @@ export const defaultBudgetForm: BudgetForm = {
   c_over_im_db: '',
 
   modem_id: '',
-  standard: '',
+  standard: 'DVB-S2',
   modulation: 'QPSK',
   fec_rate: '3/4',
   rate_kind: 'information_rate',
@@ -292,10 +292,16 @@ export function missingRequired(f: BudgetForm): string[] {
   need(f.eirp_saturation_dbw, 'EIRP насыщения')
   need(f.bandwidth_mhz, 'Полоса транспондера')
   if (!(f.solve_for === 'information_rate')) need(f.rate_value, RATE_LABELS[f.rate_kind])
+  need(f.standard, 'Стандарт ModCod')
   need(f.overall_availability_pct, 'Общая доступность')
   f.neighbours.forEach((n, i) => need(n.longitude, `Долгота соседнего спутника ${i + 1}`))
   if (f.power_mode !== 'sized' && f.solve_for !== 'uplink_power') need(f.power_value, f.power_mode === 'eirp' ? 'EIRP несущей' : 'Мощность HPA')
   return missing
+}
+
+function standard(value: string): 'DVB-S2' | 'DVB-S2X' {
+  if (value !== 'DVB-S2' && value !== 'DVB-S2X') throw new Error('Поле «Стандарт ModCod» обязательно: выберите DVB-S2 или DVB-S2X')
+  return value
 }
 
 function neighbour(n: NeighbourForm, index: number) {
@@ -364,7 +370,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
     },
     carrier: {
       modem_id: f.modem_id === '' ? undefined : Number(f.modem_id),
-      standard: f.standard === '' ? undefined : (f.standard as 'DVB-S2' | 'DVB-S2X'),
+      standard: standard(f.standard),
       modulation: f.modulation,
       fec_rate: f.fec_rate,
       ...rateFields(f),
@@ -464,7 +470,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     c_over_im_db: text(t.c_over_im_db),
 
     modem_id: text(c.modem_id),
-    standard: text(c.standard),
+    standard: c.standard ?? 'DVB-S2',
     modulation: c.modulation,
     fec_rate: c.fec_rate,
     rate_kind: rate[0],

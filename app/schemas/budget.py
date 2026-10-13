@@ -127,8 +127,8 @@ class SatelliteBudgetParams(BaseModel):
 
 class CarrierParams(BaseModel):
     modem_id: int | None = None
-    standard: Literal["DVB-S2", "DVB-S2X"] | None = Field(
-        None, description="ModCod table when no modem is chosen; AUTO: DVB-S2. DVB-S2X adds 39 ModCods and the roll-offs 0.15, 0.10, 0.05"
+    standard: Literal["DVB-S2", "DVB-S2X"] = Field(
+        ..., description="ModCod table when no modem is chosen (required). DVB-S2X adds 39 ModCods and the roll-offs 0.15, 0.10, 0.05"
     )
     modulation: str
     fec_rate: str

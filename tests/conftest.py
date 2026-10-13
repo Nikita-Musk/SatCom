@@ -97,6 +97,6 @@ def budget_data():
                 "ibo_total_db": 4.5, "c_over_im_db": 18.0,
             },
         },
-        "carrier": {"modulation": "QPSK", "fec_rate": "3/4", "information_rate_mbps": 10.0, "system_margin_db": 1.0},
+        "carrier": {"standard": "DVB-S2", "modulation": "QPSK", "fec_rate": "3/4", "information_rate_mbps": 10.0, "system_margin_db": 1.0},
         "availability": {"overall_pct": 99.5},
     }

@@ -237,9 +237,9 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
       </label>
       <SelectField
         label="Стандарт ModCod"
+        required
         value={form.standard}
         options={STANDARDS}
-        autoLabel="AUTO (DVB-S2)"
         onChange={(standard) => update({ standard })}
       />
       {form.modem_id !== '' && <p className="hint">Выбран модем: берутся его ModCod, стандарт не используется.</p>}

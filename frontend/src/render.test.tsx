@@ -40,7 +40,7 @@ describe('required fields and AUTO', () => {
   it('marks every field of the quick form that is required', () => {
     const html = renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)
     // 4 поля на станцию ×2, 5 у спутника, модуляция, FEC, скорость, доступность
-    expect(countStars(html)).toBe(1 + 4 * 2 + 5 + 3 + 1) // + пояснение в легенде
+    expect(countStars(html)).toBe(1 + 4 * 2 + 5 + 4 + 1) // + пояснение в легенде
   })
 
   it('shows only the required fields in the quick form', () => {
@@ -324,14 +324,15 @@ describe('DVB-S2X in the inputs', () => {
     { modulation: '256APSK', fec_rate: '3/4', spectral_efficiency: 5.900855, ideal_es_n0_db: 19.57, csat_hard_limiter_db: 24.02, plframe_efficiency: 0.99, plframe_efficiency_pilots: 0.97 },
   ]
 
-  it('offers the standard with DVB-S2 as the AUTO choice, in both views', () => {
+  it('offers the standard as a required choice of two, without an AUTO option, in both views', () => {
     for (const html of [
       text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)),
       text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)),
     ]) {
       expect(html).toContain('Стандарт ModCod')
-      expect(html).toContain('AUTO (DVB-S2)')
+      expect(html).toContain('<option value="DVB-S2" selected="">DVB-S2</option>')
       expect(html).toContain('DVB-S2X')
+      expect(html).not.toContain('AUTO (DVB-S2)')
     }
   })
 

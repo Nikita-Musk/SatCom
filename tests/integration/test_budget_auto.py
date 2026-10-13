@@ -28,7 +28,7 @@ def minimal():
                 "eirp_saturation_dbw": 49.0, "bandwidth_mhz": 36.0,
             },
         },
-        "carrier": {"modulation": "QPSK", "fec_rate": "3/4", "information_rate_mbps": 10.0},
+        "carrier": {"standard": "DVB-S2", "modulation": "QPSK", "fec_rate": "3/4", "information_rate_mbps": 10.0},
         "availability": {"overall_pct": 99.5},
     }
 
@@ -58,7 +58,7 @@ class TestMinimalRequest:
             "downlink.site.latitude_deg", "downlink.site.longitude_deg", "downlink.site.frequency_ghz", "downlink.site.antenna_diameter_m",
             "satellite.longitude_deg", "satellite.transponder.sfd_reference_dbw_m2", "satellite.transponder.g_over_t_uplink_db_k",
             "satellite.transponder.eirp_saturation_dbw", "satellite.transponder.bandwidth_mhz",
-            "carrier.modulation", "carrier.fec_rate", "carrier.information_rate_mbps", "availability.overall_pct",
+            "carrier.standard", "carrier.modulation", "carrier.fec_rate", "carrier.information_rate_mbps", "availability.overall_pct",
         ],
     )
     def test_each_required_input_is_really_required(self, client, path):

@@ -1,4 +1,6 @@
 from pydantic import ValidationError
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.dependencies import get_scenario_repository
@@ -19,10 +21,18 @@ def _summary(scenario: Scenario) -> ScenarioSummary:
     )
 
 
+def _with_standard(payload: dict[str, Any]) -> dict[str, Any]:
+    """Scenarios saved before the standard became required were all DVB-S2."""
+    carrier = payload.get("carrier")
+    if isinstance(carrier, dict) and "standard" not in carrier:
+        return {**payload, "carrier": {**carrier, "standard": "DVB-S2"}}
+    return payload
+
+
 def _full(scenario: Scenario) -> ScenarioOut:
     assert scenario.created_at is not None
     try:
-        request: BudgetRequest | None = BudgetRequest.model_validate(scenario.payload)
+        request: BudgetRequest | None = BudgetRequest.model_validate(_with_standard(scenario.payload))
     except ValidationError:  # сохранён в старом формате (бюджет одной станции)
         request = None
     return ScenarioOut(

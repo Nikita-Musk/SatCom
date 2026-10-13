@@ -115,3 +115,15 @@ class TestLegacyScenarios:
 
     def test_it_can_be_deleted(self, client, legacy_id):
         assert client.delete(f"/api/v1/scenarios/{legacy_id}").status_code == 204
+
+
+class TestScenariosSavedBeforeTheStandardWasRequired:
+    def test_they_open_as_dvbs2(self, client, db_session, budget_data):
+        del budget_data["carrier"]["standard"]
+        saved = SqlAlchemyScenarioRepository(db_session).add(Scenario("Без стандарта", budget_data))
+        body = client.get(f"/api/v1/scenarios/{saved.id}").json()
+        assert body["legacy"] is False and body["request"]["carrier"]["standard"] == "DVB-S2"
+
+    def test_a_new_one_without_the_standard_is_rejected(self, client, budget_data):
+        del budget_data["carrier"]["standard"]
+        assert create(client, budget_data).status_code == 422

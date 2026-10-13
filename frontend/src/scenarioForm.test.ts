@@ -126,16 +126,21 @@ describe('neighbours and reuse in the form', () => {
 })
 
 describe('DVB-S2X standard in the form', () => {
-  it('is AUTO by default and not sent', () => {
-    expect(defaultBudgetForm.standard).toBe('')
-    expect(toBudgetRequest(defaultBudgetForm).carrier.standard).toBeUndefined()
+  it('is a required choice that starts as DVB-S2', () => {
+    expect(defaultBudgetForm.standard).toBe('DVB-S2')
+    expect(toBudgetRequest(defaultBudgetForm).carrier.standard).toBe('DVB-S2')
+  })
+
+  it('cannot be left empty', () => {
+    const form = { ...defaultBudgetForm, standard: '' }
+    expect(missingRequired(form)).toEqual(['Стандарт ModCod'])
+    expect(() => toBudgetRequest(form)).toThrow(/Стандарт ModCod/)
   })
 
   it('is sent when chosen and read back from a scenario', () => {
     const request = toBudgetRequest({ ...defaultBudgetForm, standard: 'DVB-S2X', modulation: '64APSK', fec_rate: '7/9' })
     expect(request.carrier).toMatchObject({ standard: 'DVB-S2X', modulation: '64APSK', fec_rate: '7/9' })
     expect(fromBudgetRequest(request).standard).toBe('DVB-S2X')
-    expect(fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm))).standard).toBe('')
   })
 })
 
