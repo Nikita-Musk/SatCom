@@ -10,6 +10,7 @@ from app.application.auto_inputs import (
     TYPICAL_ROLL_OFF,
     TYPICAL_SATELLITE_XPD_DB,
     TYPICAL_STATION_XPD_DB,
+    TYPICAL_SYSTEM_MARGIN_DB,
     TYPICAL_TRANSPONDER_TYPE,
     Assumption,
     AutoInputs,
@@ -417,7 +418,7 @@ class CalculateCarrierBudget:
             )
             * 1e6,
             "implementation_loss_db": auto.pick("carrier.implementation_loss_db", c.implementation_loss_db, 0.0, "дБ"),
-            "system_margin_db": auto.pick("carrier.system_margin_db", c.system_margin_db, 0.0, "дБ"),
+            "system_margin_db": auto.pick("carrier.system_margin_db", c.system_margin_db, TYPICAL_SYSTEM_MARGIN_DB, "дБ"),
             "spreading_gain_db": auto.pick("carrier.spreading_gain_db", c.spreading_gain_db, 0.0, "дБ", record=False),
         }
         if c.symbol_rate_msps is not None:

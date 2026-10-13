@@ -10,7 +10,7 @@ class SatelliteProfileData(BaseModel):
     g_over_t_uplink_db_k: float | None = None
     eirp_saturation_dbw: float | None = None
     bandwidth_mhz: float | None = Field(None, gt=0)
-    transponder_type: Literal["TWTA", "SSPA"] | None = None
+    transponder_type: Literal["TWTA", "LTWTA", "SSPA"] | None = None
     g_over_t_reference_db_k: float | None = None
     attenuator_pad_db: float | None = Field(None, ge=0)
     ibo_total_db: float | None = Field(None, ge=0)

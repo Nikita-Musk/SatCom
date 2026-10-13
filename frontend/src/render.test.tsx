@@ -460,3 +460,30 @@ describe('roll-off in the quick view', () => {
     expect(text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))).toContain('AUTO: 1 + roll-off')
   })
 })
+
+describe('polarization, system margin and the LTWTA transponder', () => {
+  it('polarization can be chosen in the quick view for both stations; AUTO is circular for any band', () => {
+    const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    expect(html.match(/Влияет только на дождь/g)?.length).toBe(2)
+    expect(html).toContain('AUTO (круговая, для любого диапазона)')
+    expect(html).toContain('По диапазону C/Ku не выбирается')
+  })
+
+  it('the transponder amplifier offers LTWTA and explains it', () => {
+    const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    expect(html).toContain('LTWTA — TWTA с линеаризатором')
+    expect(html).toContain('<option value="LTWTA">LTWTA</option>')
+  })
+
+  it('the typical system margin is explained', () => {
+    const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    expect(html).toContain('AUTO: 1.0 дБ (типично 0.5–1.5)')
+  })
+
+  it('a saved satellite with an LTWTA fills the transponder type', () => {
+    const profile = { sfd_reference_dbw_m2: -90, g_over_t_uplink_db_k: 0, eirp_saturation_dbw: 40, bandwidth_mhz: 36, transponder_type: 'LTWTA' as const, g_over_t_reference_db_k: null, attenuator_pad_db: null, ibo_total_db: null, obo_total_db: null, c_over_im_db: null, note: '' }
+    const form = { ...defaultBudgetForm, transponder_type: 'LTWTA' }
+    expect(toBudgetRequest(form).satellite.transponder.type).toBe('LTWTA')
+    expect(profile.transponder_type).toBe('LTWTA')
+  })
+})

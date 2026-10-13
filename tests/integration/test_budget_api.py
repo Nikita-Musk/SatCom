@@ -235,7 +235,7 @@ class TestAutomaticBackoff:
         assert d["transponder_backoff_source"] == "curve" and d["transponder_ibo_db"] == pytest.approx(4.5)
 
     def test_an_unknown_transponder_type_is_rejected(self, client, automatic):
-        automatic["satellite"]["transponder"]["type"] = "LTWTA"
+        automatic["satellite"]["transponder"]["type"] = "KLYSTRON"
         assert client.post("/api/v1/budget", json=automatic).status_code == 422
 
 

@@ -128,6 +128,8 @@ export const ROLL_OFFS: Record<string, string[]> = {
 }
 
 export const AMPLIFIER_TYPES = ['TWTA', 'SSPA']
+/** Усилитель транспондера: LTWTA — TWTA с линеаризатором (LCAMP + TWTA). */
+export const TRANSPONDER_TYPES = ['TWTA', 'LTWTA', 'SSPA']
 
 const emptySite = (over: Partial<SiteForm>): SiteForm => ({
   latitude: '',
@@ -562,7 +564,7 @@ export function applySatelliteProfile(profile: SatelliteProfileData | null): Par
 export function profileFromForm(f: BudgetForm): SatelliteProfileData {
   const value = (text: string, label: string) => optional(text, label) ?? null
   const type = f.transponder_type
-  if (type !== '' && type !== 'TWTA' && type !== 'SSPA') throw new Error('Тип усилителя транспондера: TWTA или SSPA')
+  if (type !== '' && type !== 'TWTA' && type !== 'LTWTA' && type !== 'SSPA') throw new Error('Тип усилителя транспондера: TWTA, LTWTA или SSPA')
   return {
     sfd_reference_dbw_m2: value(f.sfd_reference_dbw_m2, 'SFD reference'),
     g_over_t_uplink_db_k: value(f.g_over_t_uplink_db_k, 'G/T спутника (приём)'),

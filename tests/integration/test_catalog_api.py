@@ -136,10 +136,15 @@ class TestSatelliteProfiles:
     def test_unknown_satellite_is_404(self, client, satellites):
         assert client.put("/api/v1/satellites/999/profile", json=self.PROFILE).status_code == 404
 
+    def test_an_ltwta_profile_is_accepted(self, client, satellites):
+        sat = self.first(client)
+        saved = client.put(f"/api/v1/satellites/{sat['id']}/profile", json={"transponder_type": "LTWTA", "bandwidth_mhz": 36.0})
+        assert saved.status_code == 200 and self.first(client)["profile"]["transponder_type"] == "LTWTA"
+
     def test_bad_values_are_422(self, client, satellites):
         sat = self.first(client)
         assert client.put(f"/api/v1/satellites/{sat['id']}/profile", json={"bandwidth_mhz": -1}).status_code == 422
-        assert client.put(f"/api/v1/satellites/{sat['id']}/profile", json={"transponder_type": "LTWTA"}).status_code == 422
+        assert client.put(f"/api/v1/satellites/{sat['id']}/profile", json={"transponder_type": "KLYSTRON"}).status_code == 422
 
     def test_delete(self, client, satellites):
         sat = self.first(client)

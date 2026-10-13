@@ -61,7 +61,7 @@ def resolve_backoff(
     if ibo_db is not None:
         return BackOff(ibo_db, calculate_obo_from_ibo(ibo_db, amplifier_type), "curve")
 
-    if amplifier_type.upper() == "TWTA":
+    if amplifier_type.upper() in ("TWTA", "LTWTA"):  # у LTWTA со своим линеаризатором точки не опубликованы: берутся точки TWTA (с запасом)
         point = single_carrier_twta_point(modcod.modulation, modcod.fec_rate)
         if point is not None:
             return BackOff(point[0], point[1], "modcod")

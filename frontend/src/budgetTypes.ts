@@ -370,7 +370,7 @@ export interface SatelliteProfileData {
   g_over_t_uplink_db_k: number | null
   eirp_saturation_dbw: number | null
   bandwidth_mhz: number | null
-  transponder_type: 'TWTA' | 'SSPA' | null
+  transponder_type: 'TWTA' | 'LTWTA' | 'SSPA' | null
   g_over_t_reference_db_k: number | null
   attenuator_pad_db: number | null
   ibo_total_db: number | null

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { CheckboxField, ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
+  TRANSPONDER_TYPES,
   applySatelliteProfile,
   profileFromForm,
   ANTENNA_PATTERNS,
@@ -101,17 +102,17 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
       <CoordinateField label="Долгота" axis="lon" required {...text('longitude')} />
       <NumberField label="Частота" unit="ГГц" required {...text('frequency_ghz')} />
       <NumberField label="Диаметр антенны" unit="м" required {...text('antenna_diameter_m')} />
+      <ChoiceField
+        label="Поляризация"
+        value={site.polarization_tilt_deg}
+        choices={POLARIZATIONS}
+        autoLabel="AUTO (круговая, для любого диапазона)"
+        hint="Влияет только на дождь (ITU-R P.838). По диапазону C/Ku не выбирается. У SatMaster подписи H/V для дождя обратные — сверяйте по наклону."
+        onChange={(polarization_tilt_deg) => onChange({ ...site, polarization_tilt_deg })}
+      />
       {full && (
         <>
           <NumberField label="Высота над уровнем моря" unit="м" hint="AUTO: карта ITU-R P.1511" {...text('altitude_m')} />
-          <ChoiceField
-            label="Поляризация"
-            value={site.polarization_tilt_deg}
-            choices={POLARIZATIONS}
-            autoLabel="AUTO (круговая)"
-            hint="Для расчёта дождя. У SatMaster подписи H/V для дождя обратные — сверяйте по наклону."
-            onChange={(polarization_tilt_deg) => onChange({ ...site, polarization_tilt_deg })}
-          />
           <NumberField label="КПД антенны" unit="0–1" hint="AUTO: 0.65 (паспорта антенн 1.2–3.7 м в C и Ku дают 0.63–0.69)" {...text('antenna_efficiency')} />
           <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="AUTO: по диаметру и КПД" {...text('antenna_gain_dbi')} />
           <NumberField
@@ -322,7 +323,7 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
           <NumberField label="Carrier spacing factor" hint="AUTO: 1 + roll-off (полоса, выделяемая на несущую, = символьная скорость × это число)" {...flat(props, 'spacing_factor')} />
           <NumberField label="Шаг выделения полосы" unit="МГц" hint="AUTO: 0.01" {...flat(props, 'allocation_step_mhz')} />
           <NumberField label="Implementation loss" unit="дБ" hint="AUTO: 0 (идеальный демодулятор)" {...flat(props, 'implementation_loss_db')} />
-          <NumberField label="System margin" unit="дБ" hint="AUTO: 0 (без запаса)" {...flat(props, 'system_margin_db')} />
+          <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0 дБ (типично 0.5–1.5): запас на старение, температуру и неучтённое" {...flat(props, 'system_margin_db')} />
         </>
       )}
     </fieldset>
@@ -406,7 +407,7 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
       )}
       {full && (
         <>
-          <SelectField label="Усилитель транспондера" value={form.transponder_type} options={AMPLIFIER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
+          <SelectField label="Усилитель транспондера (LTWTA — TWTA с линеаризатором)" value={form.transponder_type} options={TRANSPONDER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
           <NumberField label="G/T reference" unit="дБ/К" hint="AUTO: 0" {...flat(props, 'g_over_t_reference_db_k')} />
           <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
           <NumberField label="Input back-off total" unit="дБ" hint="AUTO: если пусто и OBO — зависит от числа несущих (см. ниже): одна на весь транспондер — рабочая точка TWTA по ModCod (OBO не меньше 1 дБ, EBU Tech. Review 2007), несколько — типовая IBO 6 дБ" {...flat(props, 'ibo_total_db')} />

@@ -167,7 +167,7 @@ class TestAutoEqualsExplicit:
         data["uplink"]["hpa_type"] = a["uplink.hpa_type"]["value"]
         data["satellite"]["transponder"]["type"] = a["transponder.type"]["value"]
         data["downlink"].update(lnb_noise_figure_db=a["downlink.lnb_noise_figure_db"]["value"])
-        data["carrier"].update(roll_off=a["carrier.roll_off"]["value"], spacing_factor=a["carrier.spacing_factor"]["value"], allocation_step_mhz=a["carrier.allocation_step_mhz"]["value"], implementation_loss_db=0.0, system_margin_db=0.0)
+        data["carrier"].update(roll_off=a["carrier.roll_off"]["value"], spacing_factor=a["carrier.spacing_factor"]["value"], allocation_step_mhz=a["carrier.allocation_step_mhz"]["value"], implementation_loss_db=0.0, system_margin_db=a["carrier.system_margin_db"]["value"])
         return data
 
     def test_same_result(self, client):
@@ -367,3 +367,51 @@ class TestLnbFollowsTheBand:
         data["downlink"].pop("lnb_noise_figure_db")
         data["downlink"]["lnb_temperature_k"] = 25.0
         assert post(client, data)["station_power"]["hpa_power_w"] == pytest.approx(auto, rel=1e-9)
+
+
+class TestSystemMargin:
+    def test_it_is_one_decibel_by_default_and_recorded(self, client):
+        found = assumptions(post(client, minimal()))
+        assert found["carrier.system_margin_db"]["value"] == 1.0 and found["carrier.system_margin_db"]["source"] == "typical"
+
+    def test_it_is_part_of_the_required_signal_to_noise(self, client):
+        body = post(client, minimal())
+        end = body["cases"][0]["end_to_end"]
+        assert end["system_margin_db"] == 1.0
+        assert end["net_es_over_nio_db"] == pytest.approx(end["c_over_ni_db"] - 1.0, abs=0.01)
+
+    def test_a_given_margin_replaces_it(self, client):
+        data = minimal()
+        data["carrier"]["system_margin_db"] = 0.0
+        body = post(client, data)
+        assert "carrier.system_margin_db" not in assumptions(body)
+        assert body["cases"][0]["end_to_end"]["system_margin_db"] == 0.0
+
+    def test_one_decibel_of_margin_costs_about_one_decibel_of_power(self, client):
+        data = minimal()
+        data["carrier"]["system_margin_db"] = 0.0
+        without = post(client, data)["station_power"]["hpa_power_w"]
+        with_margin = post(client, minimal())["station_power"]["hpa_power_w"]
+        assert 1.15 < with_margin / without < 1.40  # 1 дБ = ×1.26, чуть больше из-за шума и интермодуляции
+
+
+class TestLtwta:
+    def test_the_transponder_can_be_an_ltwta(self, client):
+        data = minimal()
+        data["satellite"]["transponder"] |= {"type": "LTWTA", "carriers": 1}
+        body = post(client, data)
+        assert "transponder.type" not in assumptions(body)
+
+    def test_the_linearizer_reduces_the_compression(self, client):
+        results = {}
+        for kind in ("TWTA", "LTWTA", "SSPA"):
+            data = minimal()
+            data["satellite"]["transponder"] |= {"type": kind, "obo_total_db": 3.0, "carriers": 1}
+            results[kind] = post(client, data)["derived"]["transponder_ibo_db"]
+        assert results["LTWTA"] < results["TWTA"]  # меньше сжатие → та же OBO при меньшем IBO
+        assert results["LTWTA"] == pytest.approx(4.49, abs=0.02)  # единственная известная точка: OBO 3.0 ↔ IBO 4.48
+
+    def test_ltwta_is_not_an_amplifier_of_the_station(self, client):
+        data = minimal()
+        data["uplink"]["hpa_type"] = "LTWTA"
+        assert client.post("/api/v1/budget", json=data).status_code == 422

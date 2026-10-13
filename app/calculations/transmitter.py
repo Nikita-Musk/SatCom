@@ -10,6 +10,7 @@ from app.validation.validators import (
 from app.calculations.dvbs2x import DVBS2X_NEW_MODCODS, recommended_ibo_s2x_db
 from app.calculations.constants import (
     RECOMMENDED_IBO_DB,
+    LTWTA_IBO_OBO,
     TWTA_IBO_OBO,
     SSPA_IBO_OBO
 )
@@ -24,7 +25,7 @@ class BucResult:
     actual_power_w: float       # реальная мощность после IBO (Вт)
     actual_power_dbw: float     # реальная мощность (дБВт)
     obo_db: float               # Output Back-Off (дБ)
-    amplifier_type: str         # TWTA / SSPA
+    amplifier_type: str         # TWTA / LTWTA / SSPA
 
 @dataclass(frozen=True)
 class TxFeedResult:
@@ -120,6 +121,7 @@ def calculate_obo_from_ibo(
     amplifier_type = amplifier_type.upper()
     tables = {
         "TWTA": TWTA_IBO_OBO,
+        "LTWTA": LTWTA_IBO_OBO,
         "SSPA": SSPA_IBO_OBO,
     }
     if amplifier_type not in tables:
@@ -146,7 +148,7 @@ def calculate_ibo_from_obo(
     """
     validate_non_negative(obo_db=obo_db)
     amplifier_type = amplifier_type.upper()
-    tables = {"TWTA": TWTA_IBO_OBO, "SSPA": SSPA_IBO_OBO}
+    tables = {"TWTA": TWTA_IBO_OBO, "LTWTA": LTWTA_IBO_OBO, "SSPA": SSPA_IBO_OBO}
     if amplifier_type not in tables:
         raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(tables)}")
     table = tables[amplifier_type]

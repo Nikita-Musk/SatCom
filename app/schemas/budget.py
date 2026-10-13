@@ -109,8 +109,9 @@ class DownlinkParams(BaseModel):
 
 
 class TransponderParams(BaseModel):
-    type: Literal["TWTA", "SSPA"] | None = Field(
-        None, description="Transponder amplifier; its characteristic links the input and output back-off; AUTO: TWTA"
+    type: Literal["TWTA", "LTWTA", "SSPA"] | None = Field(
+        None,
+        description="Transponder amplifier (LTWTA — TWTA with a linearizer); its characteristic links the input and output back-off; AUTO: TWTA"
     )
     sfd_reference_dbw_m2: float
     g_over_t_reference_db_k: float | None = Field(None, description="AUTO: 0")
@@ -156,7 +157,7 @@ class CarrierParams(BaseModel):
     spacing_factor: float | None = Field(None, gt=0, description="Carrier spacing factor; AUTO: 1 + roll-off")
     allocation_step_mhz: float | None = Field(None, gt=0, description="AUTO: 0.01")
     implementation_loss_db: float | None = Field(None, ge=0, description="AUTO: 0 (ideal demodulator)")
-    system_margin_db: float | None = Field(None, ge=0, description="AUTO: 0 (no margin)")
+    system_margin_db: float | None = Field(None, ge=0, description="AUTO: 1.0 dB (typical 0.5-1.5)")
 
 
 class AvailabilityParams(BaseModel):
