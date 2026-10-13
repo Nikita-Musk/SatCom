@@ -425,7 +425,8 @@ describe('rainfall map choice', () => {
       text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)),
     ]) {
       expect(html).toContain('Версия карты дождя (R0.01)')
-      expect(html).toContain('P.837-7 (2017) — действующая рекомендация ITU-R')
+      expect(html).toContain('P.837-7 (2017) — последняя версия, которую поддерживает расчёт')
+      expect(html).toContain('в ITU-R с 09/2025 есть P.837-8')
       expect(html).toContain('P.837-6 (2012) — прежняя карта, по ней считает SatMaster Pro')
     }
   })

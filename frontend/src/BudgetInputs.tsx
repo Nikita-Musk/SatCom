@@ -327,7 +327,7 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
         value={form.rainfall_map}
         choices={RAINFALL_CHOICES}
         onChange={(rainfall_map) => update({ rainfall_map })}
-        hint="Карты дают разную интенсивность дождя в одной точке. Для сверки с SatMaster Pro выбирайте P.837-6: на 99.99 % разница в мощности может достигать десятков процентов."
+        hint="Карты дают разную интенсивность дождя в одной точке. Для сверки с SatMaster Pro выбирайте P.837-6: на 99.99 % разница в мощности может достигать десятков процентов. Версия P.837-8 (09/2025) пока не поддерживается: библиотека itur 0.4.0 её не содержит."
       />
       {full && (
         <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально между участками" {...flat(props, 'uplink_availability_pct')} />

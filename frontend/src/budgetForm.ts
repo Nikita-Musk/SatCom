@@ -116,7 +116,7 @@ export interface BudgetForm {
 
 /** Версии карты интенсивности дождя R0.01 (значение уходит в API как есть, подпись объясняет различие). */
 export const RAINFALL_CHOICES: [string, string][] = [
-  ['ITU-R P.837-7', 'P.837-7 (2017) — действующая рекомендация ITU-R'],
+  ['ITU-R P.837-7', 'P.837-7 (2017) — последняя версия, которую поддерживает расчёт (в ITU-R с 09/2025 есть P.837-8)'],
   ['ITU-R P.837-6', 'P.837-6 (2012) — прежняя карта, по ней считает SatMaster Pro'],
 ]
 export const RAINFALL_MAPS = RAINFALL_CHOICES.map(([value]) => value)
