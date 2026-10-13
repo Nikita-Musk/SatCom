@@ -10,7 +10,7 @@ from app.calculations.single_carrier import single_carrier_twta_point
 from app.domain.waveform import ModCod
 from app.validation.validators import validate_non_negative
 
-BackoffSource = Literal["input", "curve", "modcod"]
+BackoffSource = Literal["input", "curve", "modcod", "balanced"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,7 @@ class BackOff:
     """
     Input and output back-off of an amplifier and where they come from:
       input  — both given by the user;
+      balanced — chosen by the budget so that the carrier's share of the transponder power equals its share of the bandwidth;
       curve  — one given, the other taken from the amplifier characteristic;
       modcod — none given: the operating point for the ModCod (a single carrier through a TWTA: the measured
                optimum of EBU Technical Review 2007, see app/calculations/single_carrier.py; any other amplifier:

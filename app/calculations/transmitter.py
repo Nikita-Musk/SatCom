@@ -88,7 +88,9 @@ def _interpolate_ibo_obo(ibo_db: float, table: dict[float, float]) -> float:
         Output Back-Off in dB.
     """
     keys = sorted(table)
-    # np.interp линейно интерполирует и ограничивает значения на границах таблицы
+    if ibo_db > keys[-1]:
+        # Глубже таблицы усилитель работает в линейной области: OBO растёт на столько же, на сколько IBO (потеря на сжатии постоянна)
+        return table[keys[-1]] + (ibo_db - keys[-1])
     return float(np.interp(ibo_db, keys, [table[k] for k in keys]))
 
 def calculate_obo_from_ibo(
@@ -151,10 +153,7 @@ def calculate_ibo_from_obo(
     ibos = sorted(table)
     obos = [table[i] for i in ibos]
     if obo_db > obos[-1]:
-        raise ValueError(
-            f"OBO {obo_db:g} dB is beyond the {amplifier_type} characteristic (up to {obos[-1]:g} dB); "
-            "enter the input back-off as well"
-        )
+        return ibos[-1] + (obo_db - obos[-1])  # линейная область, как в calculate_obo_from_ibo
     return float(np.interp(obo_db, obos, ibos))
 
 

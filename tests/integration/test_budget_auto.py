@@ -116,7 +116,8 @@ class TestAssumptions:
             assert found[key]["source"] == "not_accounted" and found[key]["value"] is None, key
         # carrier 10 Мбит/с занимает малую часть транспондера 36 МГц → в нём есть другие несущие, интермодуляция считается
         assert found["transponder.carriers"]["source"] == "computed"
-        assert found["transponder.c_over_im_db"]["source"] == "computed"
+        assert found["transponder.operating_point"]["source"] == "computed"  # баланс мощности и полосы
+        assert found["transponder.c_over_im_db"]["source"] == "typical"
         alone = assumptions(post(client, single_carrier(minimal())))
         assert alone["transponder.c_over_im_db"]["source"] == "not_accounted" and alone["transponder.c_over_im_db"]["value"] is None
 

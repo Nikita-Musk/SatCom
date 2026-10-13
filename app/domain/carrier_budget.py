@@ -18,6 +18,8 @@ from app.calculations.constants import (
     SPILLOVER_NOISE_K,
 )
 from app.calculations.fspl import calculate_fspl
+from app.calculations.multi_carrier import c_over_im_at_obo_db
+from app.calculations.transmitter import calculate_obo_from_ibo
 from app.calculations.noise import calculate_clear_sky_antenna_noise
 from app.calculations.transponder import (
     HOURS_PER_MONTH,
@@ -207,6 +209,11 @@ class TransponderSpec:
     ibo_total_db: float | None = None  # None → по кривой усилителя из OBO
     attenuator_pad_db: float = 0.0
     kind: str = "TWTA"
+    # Несущая делит транспондер с другими: рабочая точка подбирается так, чтобы доля мощности несущей равнялась
+    # доле её полосы (balanced link). Значение — доля полосы (0…1). IBO/OBO в этом режиме не задаются.
+    balanced_bandwidth_share: float | None = None
+    # В режиме balanced C/IM, если не задан, берётся по OBO: типовая точка и закон третьего порядка (+2 дБ на дБ)
+    c_over_im_follows_back_off: bool = False
 
     def __post_init__(self) -> None:
         validate_finite(
@@ -216,6 +223,10 @@ class TransponderSpec:
             eirp_saturation_dbw=self.eirp_saturation_dbw,
         )
         validate_non_negative(attenuator_pad_db=self.attenuator_pad_db)
+        if self.balanced_bandwidth_share is not None:
+            validate_range(self.balanced_bandwidth_share, 1e-6, 1.0, "balanced_bandwidth_share")
+            if self.ibo_total_db is not None or self.obo_total_db is not None:
+                raise ValueError("The balanced operating point is chosen by the budget: do not give the transponder back-off")
         if self.c_over_im_db is not None:
             validate_finite(c_over_im_db=self.c_over_im_db)
 
@@ -584,8 +595,6 @@ class CarrierBudget:
             transponder.kind, carrier.modcod, transponder.ibo_total_db, transponder.obo_total_db
         )
         self.hpa_backoff = resolve_backoff(uplink.hpa_type, carrier.modcod, None, uplink.hpa_output_backoff_db)
-        self._ibo_total_db = self.transponder_backoff.ibo_db
-        self._obo_total_db = self.transponder_backoff.obo_db
         self._clear_up = self._clear(uplink.site, self.uplink_geometry)
         self._clear_down = self._clear(downlink.site, self.downlink_geometry)
         self._cache: dict[tuple[str, float], Attenuation] = {}
@@ -616,6 +625,23 @@ class CarrierBudget:
                 self.propagation.path_loss(site.frequency, geometry, site.location, conditions, site.antenna)
             )
         return self._cache[key]
+
+    def _transponder_point(self, eirp_up_dbw: float) -> tuple[BackOff, float | None]:
+        """
+        Back-off and C/IM of the transponder for the carrier EIRP. Normally fixed; in the balanced mode the
+        back-off follows the EIRP so that the carrier's power share equals its bandwidth share:
+            IBO_total = IBO_carrier + 10·log10(share),  OBO_total from the amplifier characteristic.
+        """
+        tp = self.transponder
+        share = tp.balanced_bandwidth_share
+        if share is None:
+            return self.transponder_backoff, tp.c_over_im_db
+        ibo_carrier = self.uplink_eirp_for_saturation_dbw - eirp_up_dbw
+        ibo_total = max(0.0, ibo_carrier + 10 * math.log10(share))
+        backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind), "balanced")
+        if tp.c_over_im_db is not None or not tp.c_over_im_follows_back_off:
+            return backoff, tp.c_over_im_db
+        return backoff, c_over_im_at_obo_db(backoff.obo_db)
 
     def _cross_polar_c_over_i_db(
         self, site: StationSite, geometry: LinkGeometry, faded: Attenuation, unavailability_pct: float
@@ -676,6 +702,7 @@ class CarrierBudget:
             "Rain Dn": (clear_up, faded_down),
         }
         t_clear = self._system_noise_k(0.0, surface_k)
+        point = self._transponder_point(eirp_up_dbw)
         cases = tuple(
             self._case(
                 name,
@@ -688,6 +715,7 @@ class CarrierBudget:
                     self._cross_polar_c_over_i_db(self.uplink.site, self.uplink_geometry, att_up, p_up),
                     self._cross_polar_c_over_i_db(self.downlink.site, self.downlink_geometry, att_down, p_down),
                 ),
+                point,
             )
             for name, (att_up, att_down) in situations.items()
         )
@@ -695,7 +723,7 @@ class CarrierBudget:
         return BudgetResult(
             uplink_unavailability_pct=p_up,
             downlink_unavailability_pct=p_down,
-            transponder_backoff=self.transponder_backoff,
+            transponder_backoff=point[0],
             hpa_backoff=self.hpa_backoff,
             antenna_noise_k=self.antenna_noise_k,
             antenna_noise_is_automatic=self.antenna_noise_is_automatic,
@@ -705,7 +733,7 @@ class CarrierBudget:
             downlink_general=self._general(self.downlink.site, self.downlink_geometry, p_down, faded_down),
             cases=cases,
             station_power=self._station_power(eirp_up_dbw),
-            space_segment=self._space_segment(clear),
+            space_segment=self._space_segment(clear, point[0]),
         )
 
     def split_bounds(self) -> tuple[float, float]:
@@ -732,9 +760,12 @@ class CarrierBudget:
         t_clear: float,
         surface_k: float,
         cross_polar_db: tuple[float, float] = (math.inf, math.inf),
+        point: tuple[BackOff, float | None] | None = None,
     ) -> CaseResult:
         up_site, down_site = self.uplink.site, self.downlink.site
         carrier, tp = self.carrier, self.transponder
+        backoff, c_over_im = point or (self.transponder_backoff, tp.c_over_im_db)
+        ibo_total, obo_total = backoff.ibo_db, backoff.obo_db
         nb = carrier.noise_bandwidth_dbhz
         clear_up_att = self._clear_up.total_db
 
@@ -762,7 +793,7 @@ class CarrierBudget:
         eta_db = 10 * math.log10(carrier.modcod.spectral_efficiency)
 
         # --- transponder ---
-        obo_pc = self._obo_total_db + (ibo_pc - self._ibo_total_db)
+        obo_pc = obo_total + (ibo_pc - ibo_total)
         eirp_pc = tp.eirp_saturation_dbw - obo_pc
 
         # --- downlink ---
@@ -778,9 +809,9 @@ class CarrierBudget:
             interference_c_over_i_db(self.downlink.interference.adjacent_channel_dbhz, nb, obo_pc),
             interference_c_over_i_db(self.downlink.interference.adjacent_satellite_dbhz, nb, obo_pc),
             interference_c_over_i_db(
-                self.downlink.interference.co_channel_dbhz, nb, self._obo_total_db + (ibo_pc_clear - self._ibo_total_db)
+                self.downlink.interference.co_channel_dbhz, nb, obo_total + (ibo_pc_clear - ibo_total)
             ),
-            math.inf if tp.c_over_im_db is None else tp.c_over_im_db,
+            math.inf if c_over_im is None else c_over_im,
             cross_polar_db[1],
         )
         c_n_down = c_no_down - nb
@@ -820,7 +851,7 @@ class CarrierBudget:
             uplink=UplinkCase(
                 eirp_dbw=eirp,
                 power_control_used_db=control,
-                ibo_total_db=self._ibo_total_db,
+                ibo_total_db=ibo_total,
                 ibo_per_carrier_db=ibo_pc,
                 mispoint_db=up_site.mispoint_loss_db,
                 fspl_db=self._fspl(up_site, self.uplink_geometry),
@@ -834,7 +865,7 @@ class CarrierBudget:
             ),
             downlink=DownlinkCase(
                 eirp_saturation_dbw=tp.eirp_saturation_dbw,
-                obo_total_db=self._obo_total_db,
+                obo_total_db=obo_total,
                 obo_per_carrier_db=obo_pc,
                 eirp_per_carrier_dbw=eirp_pc,
                 mispoint_db=down_site.mispoint_loss_db,
@@ -938,9 +969,9 @@ class CarrierBudget:
             hpa_power_dbw=hpa_dbw,
         )
 
-    def _space_segment(self, clear: CaseResult) -> SpaceSegment:
+    def _space_segment(self, clear: CaseResult, backoff: BackOff) -> SpaceSegment:
         carrier, tp = self.carrier, self.transponder
-        transponder_power_dbw = tp.eirp_saturation_dbw - self._obo_total_db
+        transponder_power_dbw = tp.eirp_saturation_dbw - backoff.obo_db
         power_fraction = 10 ** ((clear.downlink.eirp_per_carrier_dbw - transponder_power_dbw) / 10)
         bandwidth_fraction = carrier.allocated_bandwidth_hz / tp.bandwidth.hz
         power_equivalent_bw = power_fraction * tp.bandwidth.hz

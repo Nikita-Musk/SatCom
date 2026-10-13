@@ -25,6 +25,7 @@ export const BACKOFF_SOURCE: Record<BackoffSource, string> = {
   input: 'задано',
   curve: 'по характеристике усилителя',
   modcod: 'авто по ModCod',
+  balanced: 'баланс мощности и полосы',
 }
 
 /** Три колонки: Clear / Rain Up / Rain Dn. */
@@ -362,6 +363,7 @@ const ASSUMPTION_LABELS: Record<string, string> = {
   lnb_temperature_k: 'Шумовая температура LNB',
   type: 'Усилитель транспондера',
   carriers: 'Несущих в транспондере (по занятой полосе)',
+  operating_point: 'Рабочая точка транспондера',
   ibo_total_db: 'Input back-off total',
   obo_total_db: 'Output back-off total',
   station_xpd_db: 'XPD антенны станции (повторное использование частот)',

@@ -153,7 +153,7 @@ class CarrierParams(BaseModel):
     overhead_pct: float | None = Field(None, ge=0, description="AUTO: 0")
     spreading_gain_db: float | None = Field(None, ge=0, description="AUTO: 0")
     roll_off: float | None = Field(None, ge=0, le=1, description="AUTO: 0.20")
-    spacing_factor: float | None = Field(None, gt=0, description="AUTO: 1.3")
+    spacing_factor: float | None = Field(None, gt=0, description="Carrier spacing factor; AUTO: 1 + roll-off")
     allocation_step_mhz: float | None = Field(None, gt=0, description="AUTO: 0.01")
     implementation_loss_db: float | None = Field(None, ge=0, description="AUTO: 0 (ideal demodulator)")
     system_margin_db: float | None = Field(None, ge=0, description="AUTO: 0 (no margin)")
@@ -394,7 +394,7 @@ class DerivedInputsDto(BaseModel):
     effective_sfd_dbw_m2: float
     transponder_ibo_db: float
     transponder_obo_db: float
-    transponder_backoff_source: Literal["input", "curve", "modcod"]
+    transponder_backoff_source: Literal["input", "curve", "modcod", "balanced"]
     hpa_ibo_db: float
     hpa_obo_db: float
     hpa_backoff_source: Literal["input", "curve", "modcod"]

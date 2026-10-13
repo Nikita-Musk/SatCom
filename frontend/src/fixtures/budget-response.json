@@ -10,9 +10,9 @@
   },
   {
    "key": "carrier.spacing_factor",
-   "value": 1.3,
+   "value": 1.2,
    "unit": "",
-   "source": "typical"
+   "source": "computed"
   },
   {
    "key": "carrier.allocation_step_mhz",
@@ -511,13 +511,13 @@
   "symbol_rate_msps": 6.7414,
   "noise_bandwidth_dbhz": 68.29,
   "occupied_bandwidth_mhz": 8.0897,
-  "minimum_allocated_bandwidth_mhz": 8.7639,
-  "allocated_bandwidth_mhz": 8.77,
-  "link_efficiency_bps_hz": 2.281,
-  "bandwidth_used_pct": 24.36,
+  "minimum_allocated_bandwidth_mhz": 8.0897,
+  "allocated_bandwidth_mhz": 8.09,
+  "link_efficiency_bps_hz": 2.472,
+  "bandwidth_used_pct": 22.47,
   "used_power_dbw": 36.82,
   "power_used_pct": 8.74,
-  "max_carriers": 4.1,
+  "max_carriers": 4.45,
   "limited_by": "Bandwidth",
   "power_equivalent_bandwidth_mhz": 3.1479
  },

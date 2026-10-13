@@ -121,6 +121,12 @@ export const RAINFALL_CHOICES: [string, string][] = [
 ]
 export const RAINFALL_MAPS = RAINFALL_CHOICES.map(([value]) => value)
 export const STANDARDS = ['DVB-S2', 'DVB-S2X']
+/** Roll-off, которые допускает стандарт: DVB-S2 — 0.35 / 0.25 / 0.20, DVB-S2X ещё 0.15 / 0.10 / 0.05. */
+export const ROLL_OFFS: Record<string, string[]> = {
+  'DVB-S2': ['0.20', '0.25', '0.35'],
+  'DVB-S2X': ['0.20', '0.25', '0.35', '0.15', '0.10', '0.05'],
+}
+
 export const AMPLIFIER_TYPES = ['TWTA', 'SSPA']
 
 const emptySite = (over: Partial<SiteForm>): SiteForm => ({

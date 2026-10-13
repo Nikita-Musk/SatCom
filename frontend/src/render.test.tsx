@@ -45,7 +45,7 @@ describe('required fields and AUTO', () => {
 
   it('shows only the required fields in the quick form', () => {
     const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
-    for (const optional of ['Coupling loss', 'Antenna mispoint loss', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo', 'Roll-off', 'System margin', 'Шум-фактор LNB']) {
+    for (const optional of ['Coupling loss', 'Antenna mispoint loss', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo', 'System margin', 'Шум-фактор LNB']) {
       expect(html, optional).not.toContain(optional)
     }
     for (const required of ['Широта', 'Частота', 'Диаметр антенны', 'SFD reference', 'EIRP насыщения', 'Полоса транспондера', 'Модуляция', 'Общая доступность']) {
@@ -436,5 +436,27 @@ describe('rainfall map choice', () => {
     const html = text(renderToString(<QuickInputs form={form} update={noop} modems={[]} modcods={[]} />))
     expect(html).toContain('<option value="ITU-R P.837-6" selected="">')
     expect(toBudgetRequest(form).rainfall_map).toBe('ITU-R P.837-6')
+  })
+})
+
+describe('roll-off in the quick view', () => {
+  it('is a choice of the values the standard allows, AUTO being 0.20', () => {
+    const s2 = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    expect(s2).toContain('AUTO (0.20)')
+    for (const v of ['0.20', '0.25', '0.35']) expect(s2).toContain(`<option value="${v}">${v}</option>`)
+    expect(s2).not.toContain('<option value="0.05">')
+    const s2x = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, standard: 'DVB-S2X' }} update={noop} modems={[]} modcods={[]} />))
+    for (const v of ['0.15', '0.10', '0.05']) expect(s2x).toContain(`<option value="${v}">${v}</option>`)
+  })
+
+  it('shows a roll-off typed in the full form even if it is not a standard one', () => {
+    const html = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, roll_off: '0.3' }} update={noop} modems={[]} modcods={[]} />))
+    expect(html).toContain('<option value="0.3" selected="">0.3</option>')
+  })
+
+  it('goes into the request and explains the carrier spacing', () => {
+    expect(toBudgetRequest({ ...defaultBudgetForm, roll_off: '0.35' }).carrier.roll_off).toBe(0.35)
+    expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))).toContain('расстояние между несущими AUTO = 1 + roll-off')
+    expect(text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))).toContain('AUTO: 1 + roll-off')
   })
 })

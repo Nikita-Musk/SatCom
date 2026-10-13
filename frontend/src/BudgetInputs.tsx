@@ -9,6 +9,7 @@ import {
   ANTENNA_PATTERNS,
   emptyNeighbour,
   RAINFALL_CHOICES,
+  ROLL_OFFS,
   SOLVE_CHOICES,
   STANDARDS,
   solveProblem,
@@ -60,6 +61,13 @@ const POWER_MODES: [PowerMode, string][] = [
   ['eirp', 'Задать EIRP несущей'],
   ['hpa_power', 'Задать мощность HPA (BUC)'],
 ]
+
+/** Roll-off для списка: из стандарта; введённое в полном виде нестандартное значение остаётся в списке. */
+function rollOffChoices(form: BudgetForm): [string, string][] {
+  const values = ROLL_OFFS[form.standard] ?? ROLL_OFFS['DVB-S2']
+  const all = form.roll_off !== '' && !values.includes(form.roll_off) ? [...values, form.roll_off] : values
+  return all.map((v): [string, string] => [v, v])
+}
 
 /** Данные выбранного ModCod из стандарта (ETSI EN 302 307-1/-2). */
 function ModCodDetails({ modcod }: { modcod: ModCodInfo | undefined }) {
@@ -296,12 +304,22 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
         hint={form.solve_for === 'information_rate' ? 'Можно оставить пустым: скорость будет найдена' : 'Остальные скорости и полосы показаны в отчёте'}
         {...flat(props, 'rate_value')}
       />
+      {!full && (
+        <ChoiceField
+          label="Roll-off"
+          value={form.roll_off}
+          choices={rollOffChoices(form)}
+          autoLabel="AUTO (0.20)"
+          onChange={(roll_off) => update({ roll_off })}
+          hint="Занимаемая полоса = символьная скорость × (1 + roll-off); расстояние между несущими AUTO = 1 + roll-off"
+        />
+      )}
       {full && (
         <>
           <NumberField label="Overhead" unit="%" hint="AUTO: 0" {...flat(props, 'overhead_pct')} />
           <NumberField label="Spreading gain" unit="дБ" hint="AUTO: 0" {...flat(props, 'spreading_gain_db')} />
           <NumberField label="Roll-off" unit="0–1" hint="AUTO: 0.20. DVB-S2: 0.35 / 0.25 / 0.20; DVB-S2X ещё 0.15 / 0.10 / 0.05" {...flat(props, 'roll_off')} />
-          <NumberField label="Carrier spacing factor" hint="AUTO: 1.3" {...flat(props, 'spacing_factor')} />
+          <NumberField label="Carrier spacing factor" hint="AUTO: 1 + roll-off (полоса, выделяемая на несущую, = символьная скорость × это число)" {...flat(props, 'spacing_factor')} />
           <NumberField label="Шаг выделения полосы" unit="МГц" hint="AUTO: 0.01" {...flat(props, 'allocation_step_mhz')} />
           <NumberField label="Implementation loss" unit="дБ" hint="AUTO: 0 (идеальный демодулятор)" {...flat(props, 'implementation_loss_db')} />
           <NumberField label="System margin" unit="дБ" hint="AUTO: 0 (без запаса)" {...flat(props, 'system_margin_db')} />

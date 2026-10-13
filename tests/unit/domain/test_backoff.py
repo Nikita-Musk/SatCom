@@ -29,9 +29,11 @@ class TestInverseCharacteristic:
     def test_sspa_compresses_less_than_twta(self):
         assert calculate_ibo_from_obo(3.0, "SSPA") < calculate_ibo_from_obo(3.0, "TWTA")
 
-    def test_beyond_the_characteristic(self):
-        with pytest.raises(ValueError, match="beyond"):
-            calculate_ibo_from_obo(20.0, "TWTA")
+    def test_beyond_the_characteristic_the_amplifier_is_linear(self):
+        # TWTA: IBO 12 ↔ OBO 10.3; глубже сжатие не растёт, обе величины идут 1:1
+        assert calculate_obo_from_ibo(15.0, "TWTA") == pytest.approx(13.3)
+        assert calculate_ibo_from_obo(13.3, "TWTA") == pytest.approx(15.0)
+        assert calculate_ibo_from_obo(calculate_obo_from_ibo(30.0, "SSPA"), "SSPA") == pytest.approx(30.0)
 
     def test_unknown_amplifier_and_negative_obo(self):
         with pytest.raises(ValueError, match="Unknown amplifier"):

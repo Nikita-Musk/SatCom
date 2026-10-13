@@ -112,7 +112,7 @@ describe('automatic back-off in the report', () => {
   })
 
   it('has readable names for every source', () => {
-    expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['curve', 'input', 'modcod'])
+    expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['balanced', 'curve', 'input', 'modcod'])
   })
 })
 

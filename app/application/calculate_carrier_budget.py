@@ -1,5 +1,6 @@
 import math
 from collections.abc import Callable
+from typing import NamedTuple
 from app.application.auto_inputs import (
     TYPICAL_ALLOCATION_STEP_MHZ,
     TYPICAL_ANTENNA_EFFICIENCY,
@@ -8,7 +9,6 @@ from app.application.auto_inputs import (
     TYPICAL_POLARIZATION_TILT_DEG,
     TYPICAL_ROLL_OFF,
     TYPICAL_SATELLITE_XPD_DB,
-    TYPICAL_SPACING_FACTOR,
     TYPICAL_STATION_XPD_DB,
     TYPICAL_TRANSPONDER_TYPE,
     Assumption,
@@ -18,7 +18,7 @@ from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
 from app.calculations.transmitter import calculate_obo_from_ibo
 from app.calculations.multi_carrier import (
-    TYPICAL_MULTI_CARRIER_IBO_DB,
+    TYPICAL_MULTI_CARRIER_C_OVER_IM_DB,
     TYPICAL_MULTI_CARRIER_OBO_DB,
     c_over_im_at_obo_db,
     fills_transponder,
@@ -117,6 +117,16 @@ def _interference(i: InterferenceBreakdown) -> InterferenceResult:
         intermodulation_db=_finite(i.intermodulation_db),
         cross_polar_db=_finite(i.cross_polar_db),
     )
+
+
+class TransponderPoint(NamedTuple):
+    """Transponder back-off and intermodulation as resolved from the request (None: not given / not accounted)."""
+
+    ibo_db: float | None
+    obo_db: float | None
+    c_over_im_db: float | None
+    balanced_share: float | None = None  # режим balanced: доля полосы несущей
+    c_over_im_follows: bool = False  # C/IM по OBO в режиме balanced
 
 
 class CalculateCarrierBudget:
@@ -248,11 +258,14 @@ class CalculateCarrierBudget:
     @staticmethod
     def _transponder_backoff(
         tp: TransponderParams, auto: AutoInputs, carrier: CarrierSpec, rate_is_unknown: bool
-    ) -> tuple[float | None, float | None, float | None]:
+    ) -> "TransponderPoint":
         """
-        Back-off and C/IM of the transponder. One carrier: as given (the back-off by the ModCod, no intermodulation).
-        Several carriers: the typical multi-carrier TWTA point for whatever is not given, and the C/IM that goes
-        with the output back-off (third-order products: +2 dB per dB).
+        Back-off and C/IM of the transponder.
+        One carrier: as given (the back-off by the ModCod, no intermodulation).
+        Several carriers and nothing given: a balanced link — the operating point is chosen so that the carrier's
+        share of the transponder power equals its share of the bandwidth (the way a link is designed when the
+        transponder is shared in proportion to the bandwidth); the C/IM follows the output back-off (third-order
+        products, +2 dB per dB from the typical 21 dB at 3.5 dB). A given IBO or OBO fixes the point instead.
         Without the number of carriers it follows from the band: a carrier that takes the whole transponder is
         alone in it, a narrower one shares the transponder (while the rate itself is being searched for, one).
         """
@@ -268,22 +281,34 @@ class CalculateCarrierBudget:
                     "computed",
                 )
         if carriers <= 1:
-            return tp.ibo_total_db, tp.obo_total_db, tp.c_over_im_db
+            return TransponderPoint(tp.ibo_total_db, tp.obo_total_db, tp.c_over_im_db)
         ibo, obo = tp.ibo_total_db, tp.obo_total_db
         if ibo is None and obo is None:
-            ibo = auto.pick("transponder.ibo_total_db", None, TYPICAL_MULTI_CARRIER_IBO_DB, "дБ")
-            obo = auto.pick("transponder.obo_total_db", None, TYPICAL_MULTI_CARRIER_OBO_DB, "дБ")
-        elif obo is None:
+            share = min(1.0, carrier.allocated_bandwidth_hz / (tp.bandwidth_mhz * 1e6))
+            auto.note(
+                "transponder.operating_point",
+                f"баланс мощности и полосы: доля мощности несущей = доле полосы ({share * 100:.1f} %)",
+                "",
+                "computed",
+            )
+            if tp.c_over_im_db is None:
+                auto.note(
+                    "transponder.c_over_im_db",
+                    f"по OBO: {TYPICAL_MULTI_CARRIER_C_OVER_IM_DB:g} дБ при OBO {TYPICAL_MULTI_CARRIER_OBO_DB:g} дБ, +2 дБ на каждый дБ OBO",
+                    "",
+                    "typical",
+                )
+            return TransponderPoint(None, None, tp.c_over_im_db, share, tp.c_over_im_db is None)
+        if obo is None:
             assert ibo is not None
             obo = calculate_obo_from_ibo(ibo, tp.type or TYPICAL_TRANSPONDER_TYPE)
         c_over_im = tp.c_over_im_db
         if c_over_im is None:
-            assert obo is not None or ibo is not None
             reference_obo = obo if obo is not None else calculate_obo_from_ibo(ibo or 0.0, tp.type or TYPICAL_TRANSPONDER_TYPE)
             c_over_im = auto.pick(
                 "transponder.c_over_im_db", None, c_over_im_at_obo_db(reference_obo), "дБ", "computed"
             )
-        return ibo, obo, c_over_im
+        return TransponderPoint(ibo, obo, c_over_im)
 
     @staticmethod
     def _mispoint_loss_db(p: StationSiteParams, leg: str, auto: AutoInputs) -> float:
@@ -385,7 +410,8 @@ class CalculateCarrierBudget:
         roll_off = auto.pick("carrier.roll_off", c.roll_off, TYPICAL_ROLL_OFF)
         overhead = auto.pick("carrier.overhead_pct", c.overhead_pct, 0.0, "%", record=False)
         options = {
-            "spacing_factor": auto.pick("carrier.spacing_factor", c.spacing_factor, TYPICAL_SPACING_FACTOR),
+            # Расстояние между несущими обычно равно полосе несущей: 1 + roll-off (так выделяют полосу и в SatMaster Pro)
+            "spacing_factor": auto.pick("carrier.spacing_factor", c.spacing_factor, 1.0 + roll_off, "", "computed"),
             "allocation_step_hz": auto.pick(
                 "carrier.allocation_step_mhz", c.allocation_step_mhz, TYPICAL_ALLOCATION_STEP_MHZ, "МГц"
             )
@@ -418,10 +444,10 @@ class CalculateCarrierBudget:
         downlink_site = self._site(down.site, "downlink", auto, propagation)
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
         lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto)
-        ibo_total, obo_total, c_over_im = self._transponder_backoff(tp, auto, carrier, c.information_rate_mbps is None)
+        point = self._transponder_backoff(tp, auto, carrier, c.information_rate_mbps is None)
         if up.hpa_c_over_imo_dbhz is None:
             auto.note("uplink.hpa_c_over_imo_dbhz", None, "дБ·Гц", "not_accounted")
-        if c_over_im is None:
+        if point.c_over_im_db is None and point.balanced_share is None:
             auto.note("transponder.c_over_im_db", None, "дБ", "not_accounted")
         budget = CarrierBudget(
             uplink=UplinkSpec(
@@ -452,9 +478,11 @@ class CalculateCarrierBudget:
                 g_over_t_uplink_db_k=tp.g_over_t_uplink_db_k,
                 eirp_saturation_dbw=tp.eirp_saturation_dbw,
                 bandwidth=Frequency.from_mhz(tp.bandwidth_mhz),
-                obo_total_db=obo_total,
-                c_over_im_db=c_over_im,
-                ibo_total_db=ibo_total,
+                obo_total_db=point.obo_db,
+                c_over_im_db=point.c_over_im_db,
+                ibo_total_db=point.ibo_db,
+                balanced_bandwidth_share=point.balanced_share,
+                c_over_im_follows_back_off=point.c_over_im_follows,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),
