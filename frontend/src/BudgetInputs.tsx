@@ -8,7 +8,7 @@ import {
   profileFromForm,
   ANTENNA_PATTERNS,
   emptyNeighbour,
-  RAINFALL_MAPS,
+  RAINFALL_CHOICES,
   SOLVE_CHOICES,
   STANDARDS,
   solveProblem,
@@ -322,12 +322,15 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
         hint="Число (95 – 99.99) — жёсткое требование: расчёт даёт ровно его, оно делится между Uplink и Downlink так, что произведение равно этому числу. Пусто — AUTO: ищется максимальная доступность при заданной мощности uplink. Погода — из карт ITU-R по координатам станций"
         {...flat(props, 'overall_availability_pct')}
       />
+      <ChoiceField
+        label="Версия карты дождя (R0.01)"
+        value={form.rainfall_map}
+        choices={RAINFALL_CHOICES}
+        onChange={(rainfall_map) => update({ rainfall_map })}
+        hint="Карты дают разную интенсивность дождя в одной точке. Для сверки с SatMaster Pro выбирайте P.837-6: на 99.99 % разница в мощности может достигать десятков процентов."
+      />
       {full && (
-        <>
-          <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально между участками" {...flat(props, 'uplink_availability_pct')} />
-          <SelectField label="Карта интенсивности дождя" value={form.rainfall_map} options={RAINFALL_MAPS} onChange={(rainfall_map) => update({ rainfall_map })} />
-          <p className="hint">P.837-7 — действующая рекомендация ITU-R; SatMaster Pro считает по P.837-6. При сверке с SatMaster выбирайте P.837-6: на 99.99 % разница в мощности может достигать десятков процентов.</p>
-        </>
+        <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально между участками" {...flat(props, 'uplink_availability_pct')} />
       )}
     </fieldset>
   )

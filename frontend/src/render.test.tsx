@@ -397,7 +397,7 @@ describe('availability input', () => {
   it('explains that a number is hard and empty is AUTO, and is not marked required', () => {
     const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(html).toContain('жёсткое требование')
-    expect(html).toContain('SatMaster Pro считает по P.837-6')
+    expect(html).toContain('Для сверки с SatMaster Pro выбирайте P.837-6')
     expect(html).toContain('Пусто — AUTO: ищется максимальная доступность')
     expect(html).not.toContain('Максимальную доступность (при заданной мощности uplink)')
   })
@@ -415,5 +415,25 @@ describe('availability in the verdict', () => {
     expect(html).toContain('Общая доступность: <strong>99,5000 %</strong>')
     expect(html).toContain('Uplink')
     expect(html).toContain('Downlink')
+  })
+})
+
+describe('rainfall map choice', () => {
+  it('is offered in the quick form as well, with labels that say how the maps differ', () => {
+    for (const html of [
+      text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)),
+      text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)),
+    ]) {
+      expect(html).toContain('Версия карты дождя (R0.01)')
+      expect(html).toContain('P.837-7 (2017) — действующая рекомендация ITU-R')
+      expect(html).toContain('P.837-6 (2012) — прежняя карта, по ней считает SatMaster Pro')
+    }
+  })
+
+  it('keeps the value for the API and shows the chosen map selected', () => {
+    const form = { ...defaultBudgetForm, rainfall_map: 'ITU-R P.837-6' }
+    const html = text(renderToString(<QuickInputs form={form} update={noop} modems={[]} modcods={[]} />))
+    expect(html).toContain('<option value="ITU-R P.837-6" selected="">')
+    expect(toBudgetRequest(form).rainfall_map).toBe('ITU-R P.837-6')
   })
 })

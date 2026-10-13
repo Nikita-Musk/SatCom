@@ -17,7 +17,10 @@ const fmt = (value: number | null | undefined, digits = 2) =>
   value === null || value === undefined ? '—' : value.toLocaleString('ru-RU', { maximumFractionDigits: digits })
 
 const MODE_NOTE: Record<string, string> = {
-  sized: 'Мощность uplink подбирается под нулевой запас в каждой точке, поэтому запас всегда около 0; смотрите на мощность HPA и использование транспондера. Чтобы увидеть запас, задайте мощность HPA или EIRP.',
+  sized:
+    'EIRP и мощность HPA здесь не входные данные, а результат: для каждой точки они подбираются заново под нулевой запас, поэтому запас всегда около 0, а EIRP меняется. ' +
+    'Он меняется и тогда, когда перебирается параметр спутника (например, SFD): SFD задаёт усиление транспондера, а значит, какую долю мощности транспондера получает несущая при том же EIRP станции. ' +
+    'Чтобы держать EIRP станции неизменным и смотреть на изменение запаса, задайте EIRP или мощность HPA.',
   eirp: 'EIRP uplink задан и не меняется, запас показывает, как перебираемый параметр на него влияет.',
   hpa_power: 'Мощность HPA задана и не меняется, запас показывает, как перебираемый параметр на него влияет.',
 }
@@ -66,7 +69,7 @@ function SweepPanel({ buildRequest }: AnalysisProps) {
   const [start, setStart] = useState('')
   const [stop, setStop] = useState('')
   const [steps, setSteps] = useState('11')
-  const [view, setView] = useState<'Запас' | 'Мощность HPA' | 'Использование'>('Запас')
+  const [view, setView] = useState<'Margin' | 'HPA power' | 'Usage'>('Margin')
   const [result, setResult] = useState<SweepResult | null>(null)
   const { loading, error, run } = useAction()
 
@@ -96,11 +99,11 @@ function SweepPanel({ buildRequest }: AnalysisProps) {
     points: points.map((p) => ({ x: p.value, y: pick(p) })),
   })
   const charts = {
-    Запас: { y: 'Худший Excess margin, дБ', series: [line('Excess margin', '#1d4ed8', (m) => m.worst_excess_margin_db)], reference: 0 },
-    'Мощность HPA': { y: 'Мощность HPA, Вт', series: [line('Мощность HPA', '#b45309', (m) => m.hpa_power_w)], reference: undefined },
-    Использование: {
-      y: 'Транспондер, %',
-      series: [line('Полоса', '#15803d', (m) => m.bandwidth_used_pct), line('Мощность', '#b91c1c', (m) => m.power_used_pct)],
+    Margin: { y: 'Worst excess margin, dB', series: [line('Excess margin', '#1d4ed8', (m) => m.worst_excess_margin_db)], reference: 0 },
+    'HPA power': { y: 'HPA power, W', series: [line('HPA power', '#b45309', (m) => m.hpa_power_w)], reference: undefined },
+    Usage: {
+      y: 'Transponder usage, %',
+      series: [line('BW usage', '#15803d', (m) => m.bandwidth_used_pct), line('PEB usage', '#b91c1c', (m) => m.power_used_pct)],
       reference: 100,
     },
   }[view]
@@ -123,7 +126,10 @@ function SweepPanel({ buildRequest }: AnalysisProps) {
           {loading ? 'Считаю…' : 'Построить'}
         </button>
       </div>
-      <p className="hint">Каждая точка — полный бюджет с подбором, около секунды; пустое поле параметра в форме (AUTO) тоже можно перебирать.</p>
+      <p className="hint">
+        Каждая точка — полный бюджет с подбором, около секунды; пустое поле параметра в форме (AUTO) тоже можно перебирать.
+        BW usage — доля полосы транспондера, занятая несущей; PEB usage — доля мощности транспондера (power-equivalent bandwidth, отнесённая к его полосе).
+      </p>
       {(loadError || error) && <pre className="error">{loadError ?? error}</pre>}
 
       {result && (
@@ -134,20 +140,20 @@ function SweepPanel({ buildRequest }: AnalysisProps) {
           ))}
           {points.length > 0 && (
             <>
-              <Tabs tabs={['Запас', 'Мощность HPA', 'Использование'] as const} active={view} onChange={setView} />
+              <Tabs tabs={['Margin', 'HPA power', 'Usage'] as const} active={view} onChange={setView} />
               <Chart xLabel={label} yLabel={charts.y} series={charts.series} referenceY={charts.reference} />
               <table>
                 <thead>
                   <tr>
                     <th>{label}</th>
-                    <th>Excess margin, дБ</th>
-                    <th>Мощность HPA, Вт</th>
-                    <th>EIRP, дБВт</th>
-                    <th>Es/No Clear, дБ</th>
-                    <th>Скорость, Мбит/с</th>
-                    <th>Полоса, %</th>
-                    <th>Мощность, %</th>
-                    <th>Связь</th>
+                    <th>Excess margin, dB</th>
+                    <th>HPA power, W</th>
+                    <th>Uplink EIRP, dBW</th>
+                    <th>Es/No (Clear), dB</th>
+                    <th>Info rate, Mbit/s</th>
+                    <th>BW usage, %</th>
+                    <th>PEB usage, %</th>
+                    <th>Link</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -161,7 +167,7 @@ function SweepPanel({ buildRequest }: AnalysisProps) {
                       <td className="num">{fmt(p.information_rate_mbps)}</td>
                       <td className="num">{fmt(p.bandwidth_used_pct, 1)}</td>
                       <td className="num">{fmt(p.power_used_pct, 1)}</td>
-                      <td className={p.link_works ? 'cell-ok' : 'cell-bad'}>{p.link_works ? 'да' : 'нет'}</td>
+                      <td className={p.link_works ? 'cell-ok' : 'cell-bad'}>{p.link_works ? 'OK' : 'fails'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -209,14 +215,14 @@ function ModCodPanel({ buildRequest }: AnalysisProps) {
           <thead>
             <tr>
               <th>ModCod</th>
-              <th>η, бит/симв</th>
-              <th>Es/No треб., дБ</th>
-              <th>Excess margin, дБ</th>
-              <th>Мощность HPA, Вт</th>
-              <th>Полоса, МГц</th>
-              <th>Полоса, %</th>
-              <th>Мощность, %</th>
-              <th>Подходит</th>
+              <th>η, bit/sym</th>
+              <th>Required Es/No, dB</th>
+              <th>Excess margin, dB</th>
+              <th>HPA power, W</th>
+              <th>Allocated BW, MHz</th>
+              <th>BW usage, %</th>
+              <th>PEB usage, %</th>
+              <th>Fits</th>
             </tr>
           </thead>
           <tbody>
@@ -232,7 +238,7 @@ function ModCodPanel({ buildRequest }: AnalysisProps) {
                     <td className="num">{fmt(row.metrics.allocated_bandwidth_mhz)}</td>
                     <td className="num">{fmt(row.metrics.bandwidth_used_pct, 1)}</td>
                     <td className="num">{fmt(row.metrics.power_used_pct, 1)}</td>
-                    <td className={row.is_viable ? 'cell-ok' : 'cell-bad'}>{row.is_viable ? 'да' : 'нет'}</td>
+                    <td className={row.is_viable ? 'cell-ok' : 'cell-bad'}>{row.is_viable ? 'yes' : 'no'}</td>
                   </>
                 ) : (
                   <td colSpan={6} className="hint hint-error">{row.error}</td>
