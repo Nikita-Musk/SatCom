@@ -317,3 +317,41 @@ describe('neighbour satellites and reuse in the inputs', () => {
     expect(html).toContain('NEIGHBOUR-A')
   })
 })
+
+describe('DVB-S2X in the inputs', () => {
+  const modcods = [
+    { modulation: 'QPSK', fec_rate: '3/4', spectral_efficiency: 1.487473, ideal_es_n0_db: 4.03 },
+    { modulation: '256APSK', fec_rate: '3/4', spectral_efficiency: 5.900855, ideal_es_n0_db: 19.57, csat_hard_limiter_db: 24.02, plframe_efficiency: 0.99, plframe_efficiency_pilots: 0.97 },
+  ]
+
+  it('offers the standard with DVB-S2 as the AUTO choice, in both views', () => {
+    for (const html of [
+      text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)),
+      text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)),
+    ]) {
+      expect(html).toContain('Стандарт ModCod')
+      expect(html).toContain('AUTO (DVB-S2)')
+      expect(html).toContain('DVB-S2X')
+    }
+  })
+
+  it('shows the data of the chosen ModCod from the standard', () => {
+    const plain = text(renderToString(<QuickInputs {...props} modems={[]} modcods={modcods} />))
+    expect(plain).toContain('η = 1,487473')
+    expect(plain).toContain('требуемый Es/No 4,03 дБ')
+    expect(plain).not.toContain('жёсткий ограничитель')
+    const form = { ...defaultBudgetForm, standard: 'DVB-S2X', modulation: '256APSK', fec_rate: '3/4' }
+    const x = text(renderToString(<QuickInputs form={form} update={noop} modems={[]} modcods={modcods} />))
+    expect(x).toContain('жёсткий ограничитель 24,02 дБ')
+    expect(x).toContain('с пилотами 97 %')
+  })
+
+  it('says that a chosen modem replaces the standard', () => {
+    const form = { ...defaultBudgetForm, modem_id: '3' }
+    expect(text(renderToString(<QuickInputs form={form} update={noop} modems={[]} modcods={modcods} />))).toContain('стандарт не используется')
+  })
+
+  it('mentions the extra roll-offs', () => {
+    expect(text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))).toContain('0.15 / 0.10 / 0.05')
+  })
+})

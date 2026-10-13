@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.calculations.dvbs2 import DVBS2_MODCODS
+from app.calculations.dvbs2x import DVBS2X_MODCODS
 from app.calculations.modulation import (
     calculate_eb_n0,
     calculate_link_margin_db,
@@ -20,6 +21,7 @@ class ModCod:
     fec_rate: str
     spectral_efficiency: float  # информационных бит на символ
     ideal_es_n0_db: float
+    csat_hard_limiter_db: float | None = None  # Csat/(N0·Rs) через жёсткий ограничитель (DVB-S2X)
 
     @property
     def required_eb_n0_db(self) -> float:
@@ -38,6 +40,8 @@ class ModCodCatalog(Protocol):
 class Dvbs2Catalog:
     """ModCods of the DVB-S2 standard (ETSI EN 302 307-1, normal FECFRAME)."""
 
+    standard = "DVB-S2"
+
     def __init__(self) -> None:
         self._modcods = {
             key: ModCod(key[0], key[1], spec.spectral_efficiency, spec.ideal_es_n0_db)
@@ -49,12 +53,33 @@ class Dvbs2Catalog:
             return self._modcods[(modulation, fec_rate)]
         except KeyError:
             raise ValueError(
-                f"Unknown modulation/FEC combination: {modulation} with FEC {fec_rate}. "
+                f"Unknown modulation/FEC combination: {modulation} with FEC {fec_rate} in {self.standard}. "
                 f"Supported combinations: {list(self._modcods)}"
             ) from None
 
     def all(self) -> list[ModCod]:
         return list(self._modcods.values())
+
+
+class Dvbs2xCatalog(Dvbs2Catalog):
+    """ModCods of DVB-S2X (ETSI EN 302 307-2): the DVB-S2 ones and the 39 that S2X adds."""
+
+    standard = "DVB-S2X"
+
+    def __init__(self) -> None:
+        self._modcods = {
+            key: ModCod(
+                key[0],
+                key[1],
+                spec.spectral_efficiency,
+                spec.ideal_es_n0_db,
+                None if math.isnan(spec.csat_hard_limiter_db) else spec.csat_hard_limiter_db,
+            )
+            for key, spec in DVBS2X_MODCODS.items()
+        }
+
+
+STANDARDS = ("DVB-S2", "DVB-S2X")
 
 
 @dataclass(frozen=True)

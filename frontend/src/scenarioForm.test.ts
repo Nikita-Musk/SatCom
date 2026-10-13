@@ -125,6 +125,20 @@ describe('neighbours and reuse in the form', () => {
   })
 })
 
+describe('DVB-S2X standard in the form', () => {
+  it('is AUTO by default and not sent', () => {
+    expect(defaultBudgetForm.standard).toBe('')
+    expect(toBudgetRequest(defaultBudgetForm).carrier.standard).toBeUndefined()
+  })
+
+  it('is sent when chosen and read back from a scenario', () => {
+    const request = toBudgetRequest({ ...defaultBudgetForm, standard: 'DVB-S2X', modulation: '64APSK', fec_rate: '7/9' })
+    expect(request.carrier).toMatchObject({ standard: 'DVB-S2X', modulation: '64APSK', fec_rate: '7/9' })
+    expect(fromBudgetRequest(request).standard).toBe('DVB-S2X')
+    expect(fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm))).standard).toBe('')
+  })
+})
+
 describe('scenario comparison', () => {
   const response = budgetResponse as BudgetResponse
 

@@ -149,7 +149,7 @@ class BudgetAnalysis:
     def modcod_table(self, request: BudgetRequest, target_margin_db: float = 0.0) -> ModCodTable:
         rows: list[ModCodRow] = []
         mode = "sized"
-        for modcod in self._use_case.modcods_for(request.carrier.modem_id):
+        for modcod in self._use_case.modcods_for(request.carrier.modem_id, request.carrier.standard):
             row = ModCodRow(
                 modulation=modcod.modulation, fec_rate=modcod.fec_rate, spectral_efficiency=modcod.spectral_efficiency
             )

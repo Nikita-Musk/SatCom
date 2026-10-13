@@ -7,6 +7,7 @@ from app.validation.validators import (
     validate_positive_finite,
     validate_non_negative,
 )
+from app.calculations.dvbs2x import DVBS2X_NEW_MODCODS, recommended_ibo_s2x_db
 from app.calculations.constants import (
     RECOMMENDED_IBO_DB,
     TWTA_IBO_OBO,
@@ -66,12 +67,14 @@ def get_recommended_ibo(modulation: str, fec_rate: str) -> float:
         Recommended IBO in dB.
     """
     key = (modulation, fec_rate)
-    if key not in RECOMMENDED_IBO_DB:
-        raise ValueError(
-            f"Unknown ModCod: {modulation} {fec_rate}. "
-            f"Available: {list(RECOMMENDED_IBO_DB.keys())}"
-        )
-    return RECOMMENDED_IBO_DB[key]
+    if key in RECOMMENDED_IBO_DB:
+        return RECOMMENDED_IBO_DB[key]
+    if key in DVBS2X_NEW_MODCODS:
+        return recommended_ibo_s2x_db(modulation, fec_rate)
+    raise ValueError(
+        f"Unknown ModCod: {modulation} {fec_rate}. "
+        f"Available: {list(RECOMMENDED_IBO_DB.keys()) + list(DVBS2X_NEW_MODCODS.keys())}"
+    )
 
 def _interpolate_ibo_obo(ibo_db: float, table: dict[float, float]) -> float:
     """

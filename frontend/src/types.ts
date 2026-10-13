@@ -3,6 +3,10 @@ export interface ModCodInfo {
   fec_rate: string
   spectral_efficiency: number
   ideal_es_n0_db: number
+  /** Csat/(N0·Rs) через жёсткий ограничитель; только у ModCod, добавленных DVB-S2X */
+  csat_hard_limiter_db?: number | null
+  plframe_efficiency?: number | null
+  plframe_efficiency_pilots?: number | null
 }
 
 export interface ModemInfo {

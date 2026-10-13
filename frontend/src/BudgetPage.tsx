@@ -41,11 +41,11 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
     }
   }, [])
 
-  // ModCod зависят от выбранного модема (пустой выбор — стандарт DVB-S2)
+  // ModCod зависят от выбранного модема, а без него — от стандарта (пусто — DVB-S2)
   useEffect(() => {
     let cancelled = false
     const modemId = form.modem_id === '' ? undefined : Number(form.modem_id)
-    fetchModCods(modemId)
+    fetchModCods(modemId, form.standard)
       .then((list) => {
         if (cancelled) return
         setModcods(list)
@@ -58,8 +58,8 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
     return () => {
       cancelled = true
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- перезагружаем ModCod только при смене модема
-  }, [form.modem_id])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- перезагружаем ModCod только при смене модема или стандарта
+  }, [form.modem_id, form.standard])
 
   const missing = missingRequired(form)
 

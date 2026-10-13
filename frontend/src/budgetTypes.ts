@@ -83,6 +83,7 @@ export interface BudgetRequest {
   }
   carrier: {
     modem_id?: number
+    standard?: 'DVB-S2' | 'DVB-S2X'
     modulation: string
     fec_rate: string
     information_rate_mbps?: number

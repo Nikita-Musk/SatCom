@@ -83,7 +83,8 @@ export interface BudgetForm {
   obo_total_db: string // AUTO
   c_over_im_db: string // AUTO: нет интермодуляции
 
-  modem_id: string // AUTO: стандарт DVB-S2
+  modem_id: string // AUTO: стандарт ниже
+  standard: string // AUTO: DVB-S2
   modulation: string // обязательно
   fec_rate: string // обязательно
   rate_kind: RateKind
@@ -110,6 +111,7 @@ export interface BudgetForm {
 }
 
 export const RAINFALL_MAPS = ['ITU-R P.837-7', 'ITU-R P.837-6']
+export const STANDARDS = ['DVB-S2', 'DVB-S2X']
 export const AMPLIFIER_TYPES = ['TWTA', 'SSPA']
 
 const emptySite = (over: Partial<SiteForm>): SiteForm => ({
@@ -162,6 +164,7 @@ export const defaultBudgetForm: BudgetForm = {
   c_over_im_db: '',
 
   modem_id: '',
+  standard: '',
   modulation: 'QPSK',
   fec_rate: '3/4',
   rate_kind: 'information_rate',
@@ -361,6 +364,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
     },
     carrier: {
       modem_id: f.modem_id === '' ? undefined : Number(f.modem_id),
+      standard: f.standard === '' ? undefined : (f.standard as 'DVB-S2' | 'DVB-S2X'),
       modulation: f.modulation,
       fec_rate: f.fec_rate,
       ...rateFields(f),
@@ -460,6 +464,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     c_over_im_db: text(t.c_over_im_db),
 
     modem_id: text(c.modem_id),
+    standard: text(c.standard),
     modulation: c.modulation,
     fec_rate: c.fec_rate,
     rate_kind: rate[0],

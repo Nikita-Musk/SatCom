@@ -42,9 +42,13 @@ async function call<T>(url: string, options?: { method?: string; body?: unknown 
 
 export const fetchModems = () => call<ModemInfo[]>('/api/v1/modems')
 
-/** ModCod выбранного модема; без modemId — стандарт DVB-S2. */
-export const fetchModCods = (modemId?: number) =>
-  call<ModCodInfo[]>(modemId === undefined ? '/api/v1/modcods' : `/api/v1/modems/${modemId}/modcods`)
+/** ModCod выбранного модема; без модема — выбранный стандарт (по умолчанию DVB-S2). */
+export const fetchModCods = (modemId?: number, standard?: string) =>
+  call<ModCodInfo[]>(
+    modemId === undefined
+      ? `/api/v1/modcods?standard=${encodeURIComponent(standard || 'DVB-S2')}`
+      : `/api/v1/modems/${modemId}/modcods`,
+  )
 
 // --- сценарии ------------------------------------------------------------------------
 

@@ -9,7 +9,7 @@ from app.domain.modem import ModemRepository
 from app.domain.scenario import ScenarioRepository
 from app.domain.carrier_budget import BudgetPropagation
 from app.domain.propagation import ItuPropagationModel
-from app.domain.waveform import Dvbs2Catalog, ModCodCatalog
+from app.domain.waveform import Dvbs2Catalog, Dvbs2xCatalog, ModCodCatalog
 from app.domain.catalog import PlaceCatalog, SatelliteCatalog
 from app.infrastructure.db.catalog_repository import SqlAlchemyPlaceCatalog, SqlAlchemySatelliteCatalog
 from app.infrastructure.db.repository import SqlAlchemyModemRepository, SqlAlchemyScenarioRepository
@@ -19,6 +19,11 @@ from app.infrastructure.db.session import get_session
 @lru_cache
 def get_catalog() -> ModCodCatalog:
     return Dvbs2Catalog()
+
+
+@lru_cache
+def get_extended_catalog() -> ModCodCatalog:
+    return Dvbs2xCatalog()
 
 
 def get_modem_repository(session: Session = Depends(get_session)) -> ModemRepository:
@@ -36,7 +41,7 @@ def _itu_model(rainfall_map_version: int) -> BudgetPropagation:
 def get_carrier_budget_use_case(
     modems: ModemRepository = Depends(get_modem_repository),
 ) -> CalculateCarrierBudget:
-    return CalculateCarrierBudget(_itu_model, get_catalog(), modems)
+    return CalculateCarrierBudget(_itu_model, get_catalog(), modems, get_extended_catalog())
 
 
 def get_analysis(

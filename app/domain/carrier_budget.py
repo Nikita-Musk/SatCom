@@ -295,7 +295,7 @@ class CarrierSpec:
         return self.modcod.spectral_efficiency / self._bits_per_symbol()
 
     def _bits_per_symbol(self) -> float:
-        orders = {"BPSK": 1, "QPSK": 2, "8PSK": 3, "8APSK": 3, "16APSK": 4, "32APSK": 5, "64APSK": 6}
+        orders = {"BPSK": 1, "QPSK": 2, "8PSK": 3, "8APSK": 3, "16APSK": 4, "32APSK": 5, "64APSK": 6, "128APSK": 7, "256APSK": 8}
         bits = orders.get(self.modcod.modulation)
         if bits is None:
             raise ValueError(f"Unknown bits per symbol for modulation '{self.modcod.modulation}'")

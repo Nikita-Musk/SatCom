@@ -51,7 +51,7 @@ from app.domain.carrier_budget import (
 from app.domain.earth_station import GroundLocation
 from app.domain.modem import Modem, ModemRepository
 from app.domain.units import Distance, Frequency
-from app.domain.waveform import ModCod, ModCodCatalog
+from app.domain.waveform import Dvbs2xCatalog, ModCod, ModCodCatalog
 from app.schemas.budget import (
     AdjacentLegDto,
     AdjacentSatelliteResult,
@@ -119,10 +119,12 @@ class CalculateCarrierBudget:
         propagation_factory: PropagationFactory,
         default_catalog: ModCodCatalog,
         modems: ModemRepository | None = None,
+        extended_catalog: ModCodCatalog | None = None,
     ) -> None:
         self._propagation_factory = propagation_factory
         self._default_catalog = default_catalog
         self._modems = modems
+        self._extended_catalog = extended_catalog or Dvbs2xCatalog()
 
     def execute(self, request: BudgetRequest) -> BudgetResponse:
         """The budget; with `solve_for` the quantity asked for is found as well."""
@@ -168,13 +170,13 @@ class CalculateCarrierBudget:
 
     # --- DTO → domain -------------------------------------------------------------------
 
-    def modcods_for(self, modem_id: int | None) -> list[ModCod]:
-        """ModCods available with the given modem (the DVB-S2 standard if None)."""
-        return self._catalog(modem_id).all()
+    def modcods_for(self, modem_id: int | None, standard: str | None = None) -> list[ModCod]:
+        """ModCods available with the given modem, else of the chosen standard (DVB-S2 if None)."""
+        return self._catalog(modem_id, standard).all()
 
-    def _catalog(self, modem_id: int | None) -> ModCodCatalog:
+    def _catalog(self, modem_id: int | None, standard: str | None = None) -> ModCodCatalog:
         if modem_id is None:
-            return self._default_catalog
+            return self._extended_catalog if standard == "DVB-S2X" else self._default_catalog
         modem = self._modems.get(modem_id) if self._modems else None
         if modem is None:
             raise ValueError(f"Modem with id {modem_id} not found")
@@ -320,7 +322,7 @@ class CalculateCarrierBudget:
         auto = AutoInputs()
         up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
         propagation = self._propagation_factory(int(request.rainfall_map[-1]))
-        catalog = self._catalog(c.modem_id)
+        catalog = self._catalog(c.modem_id, c.standard)
         modcod = catalog.get(c.modulation, c.fec_rate)
         carrier = self._carrier(request, modcod, auto)
         if isinstance(catalog, Modem):

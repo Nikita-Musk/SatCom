@@ -6,6 +6,7 @@ import {
   emptyNeighbour,
   RAINFALL_MAPS,
   SOLVE_CHOICES,
+  STANDARDS,
   solveProblem,
   type BudgetForm,
   type DensityForm,
@@ -55,6 +56,18 @@ const POWER_MODES: [PowerMode, string][] = [
   ['eirp', 'Задать EIRP несущей'],
   ['hpa_power', 'Задать мощность HPA (BUC)'],
 ]
+
+/** Данные выбранного ModCod из стандарта (ETSI EN 302 307-1/-2). */
+function ModCodDetails({ modcod }: { modcod: ModCodInfo | undefined }) {
+  if (!modcod) return null
+  const num = (v: number, d = 2) => v.toLocaleString('ru-RU', { maximumFractionDigits: d })
+  const parts = [`η = ${num(modcod.spectral_efficiency, 6)} бит/симв`, `требуемый Es/No ${num(modcod.ideal_es_n0_db)} дБ`]
+  if (modcod.csat_hard_limiter_db != null) parts.push(`Csat/(N0·Rs) через жёсткий ограничитель ${num(modcod.csat_hard_limiter_db)} дБ`)
+  if (modcod.plframe_efficiency != null && modcod.plframe_efficiency_pilots != null) {
+    parts.push(`доля информационных символов в кадре ${num(modcod.plframe_efficiency * 100, 2)} % (с пилотами ${num(modcod.plframe_efficiency_pilots * 100, 2)} %)`)
+  }
+  return <p className="hint">{parts.join(' · ')}. Overhead кадра в расчёт добавляется полем Overhead.</p>
+}
 
 /** Пояснение: что значат «*» и «AUTO». */
 export function RequiredLegend() {
@@ -216,14 +229,23 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
       <label className="field">
         <span className="field-label">Модем</span>
         <select value={form.modem_id} onChange={(e) => update({ modem_id: e.target.value })}>
-          <option value="">AUTO: стандарт DVB-S2 (идеальные пороги)</option>
+          <option value="">AUTO: стандарт, выбранный ниже (идеальные пороги)</option>
           {modems.map((m) => (
             <option key={m.id} value={m.id}>{m.name}</option>
           ))}
         </select>
       </label>
+      <SelectField
+        label="Стандарт ModCod"
+        value={form.standard}
+        options={STANDARDS}
+        autoLabel="AUTO (DVB-S2)"
+        onChange={(standard) => update({ standard })}
+      />
+      {form.modem_id !== '' && <p className="hint">Выбран модем: берутся его ModCod, стандарт не используется.</p>}
       <SelectField label="Модуляция" required value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
       <SelectField label="Код FEC" required value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={(fec_rate) => update({ fec_rate })} />
+      <ModCodDetails modcod={modcods.find((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate)} />
       <ChoiceField
         label="Скорость задана как"
         value={form.rate_kind}
@@ -245,7 +267,7 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
         <>
           <NumberField label="Overhead" unit="%" hint="AUTO: 0" {...flat(props, 'overhead_pct')} />
           <NumberField label="Spreading gain" unit="дБ" hint="AUTO: 0" {...flat(props, 'spreading_gain_db')} />
-          <NumberField label="Roll-off" unit="0–1" hint="AUTO: 0.20" {...flat(props, 'roll_off')} />
+          <NumberField label="Roll-off" unit="0–1" hint="AUTO: 0.20. DVB-S2: 0.35 / 0.25 / 0.20; DVB-S2X ещё 0.15 / 0.10 / 0.05" {...flat(props, 'roll_off')} />
           <NumberField label="Carrier spacing factor" hint="AUTO: 1.3" {...flat(props, 'spacing_factor')} />
           <NumberField label="Шаг выделения полосы" unit="МГц" hint="AUTO: 0.01" {...flat(props, 'allocation_step_mhz')} />
           <NumberField label="Implementation loss" unit="дБ" hint="AUTO: 0 (идеальный демодулятор)" {...flat(props, 'implementation_loss_db')} />
