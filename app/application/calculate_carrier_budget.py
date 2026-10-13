@@ -17,6 +17,12 @@ from app.application.auto_inputs import (
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
 from app.calculations.constants import DEFAULT_LNB_NOISE_FIGURE_DB
+from app.calculations.transmitter import calculate_obo_from_ibo
+from app.calculations.multi_carrier import (
+    TYPICAL_MULTI_CARRIER_IBO_DB,
+    TYPICAL_MULTI_CARRIER_OBO_DB,
+    c_over_im_at_obo_db,
+)
 from app.calculations.station_losses import mispointing_loss_db, typical_coupling_loss_db, typical_mispointing_loss_db
 from app.domain.adjacent_satellite import (
     AdjacentLegAssessment,
@@ -70,6 +76,7 @@ from app.schemas.budget import (
     SpaceSegmentDto,
     StationPowerDto,
     StationSiteParams,
+    TransponderParams,
     UplinkCaseResult,
 )
 
@@ -217,6 +224,31 @@ class CalculateCarrierBudget:
         )
 
     @staticmethod
+    def _transponder_backoff(tp: TransponderParams, auto: AutoInputs) -> tuple[float | None, float | None, float | None]:
+        """
+        Back-off and C/IM of the transponder. One carrier: as given (the back-off by the ModCod, no intermodulation).
+        Several carriers: the typical multi-carrier TWTA point for whatever is not given, and the C/IM that goes
+        with the output back-off (third-order products: +2 dB per dB).
+        """
+        if (tp.carriers or 1) <= 1:
+            return tp.ibo_total_db, tp.obo_total_db, tp.c_over_im_db
+        ibo, obo = tp.ibo_total_db, tp.obo_total_db
+        if ibo is None and obo is None:
+            ibo = auto.pick("transponder.ibo_total_db", None, TYPICAL_MULTI_CARRIER_IBO_DB, "дБ")
+            obo = auto.pick("transponder.obo_total_db", None, TYPICAL_MULTI_CARRIER_OBO_DB, "дБ")
+        elif obo is None:
+            assert ibo is not None
+            obo = calculate_obo_from_ibo(ibo, tp.type or TYPICAL_TRANSPONDER_TYPE)
+        c_over_im = tp.c_over_im_db
+        if c_over_im is None:
+            assert obo is not None or ibo is not None
+            reference_obo = obo if obo is not None else calculate_obo_from_ibo(ibo or 0.0, tp.type or TYPICAL_TRANSPONDER_TYPE)
+            c_over_im = auto.pick(
+                "transponder.c_over_im_db", None, c_over_im_at_obo_db(reference_obo), "дБ", "computed"
+            )
+        return ibo, obo, c_over_im
+
+    @staticmethod
     def _mispoint_loss_db(p: StationSiteParams, leg: str, auto: AutoInputs) -> float:
         """The given loss, else the loss of the given pointing error, else the typical one for this antenna and band."""
         if p.mispoint_loss_db is not None:
@@ -348,9 +380,10 @@ class CalculateCarrierBudget:
         uplink_site = self._site(up.site, "uplink", auto, propagation)
         downlink_site = self._site(down.site, "downlink", auto, propagation)
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
+        ibo_total, obo_total, c_over_im = self._transponder_backoff(tp, auto)
         if up.hpa_c_over_imo_dbhz is None:
             auto.note("uplink.hpa_c_over_imo_dbhz", None, "дБ·Гц", "not_accounted")
-        if tp.c_over_im_db is None:
+        if c_over_im is None:
             auto.note("transponder.c_over_im_db", None, "дБ", "not_accounted")
         budget = CarrierBudget(
             uplink=UplinkSpec(
@@ -380,9 +413,9 @@ class CalculateCarrierBudget:
                 g_over_t_uplink_db_k=tp.g_over_t_uplink_db_k,
                 eirp_saturation_dbw=tp.eirp_saturation_dbw,
                 bandwidth=Frequency.from_mhz(tp.bandwidth_mhz),
-                obo_total_db=tp.obo_total_db,
-                c_over_im_db=tp.c_over_im_db,
-                ibo_total_db=tp.ibo_total_db,
+                obo_total_db=obo_total,
+                c_over_im_db=c_over_im,
+                ibo_total_db=ibo_total,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),

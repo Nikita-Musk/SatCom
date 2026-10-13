@@ -118,6 +118,14 @@ class TransponderParams(BaseModel):
     attenuator_pad_db: float | None = Field(None, ge=0, description="AUTO: 0")
     eirp_saturation_dbw: float = Field(..., description="Saturation EIRP towards the downlink station, dBW")
     bandwidth_mhz: float = Field(..., gt=0)
+    carriers: int | None = Field(
+        None,
+        ge=1,
+        description=(
+            "Carriers sharing the transponder; AUTO: 1. Above 1 the back-off and the intermodulation come from the "
+            "typical multi-carrier TWTA point (IBO 6, OBO 3.5 dB, C/IM 21 dB, +2 dB C/IM per dB of OBO) unless given"
+        ),
+    )
     ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived if omitted")
     obo_total_db: float | None = Field(
         None, ge=0, description="Total output back-off; derived if omitted (from the input back-off, else from the ModCod)"

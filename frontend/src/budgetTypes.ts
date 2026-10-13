@@ -80,6 +80,7 @@ export interface BudgetRequest {
       ibo_total_db?: number
       obo_total_db?: number
       c_over_im_db?: number
+      carriers?: number
     }
   }
   carrier: {

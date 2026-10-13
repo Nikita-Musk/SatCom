@@ -377,6 +377,11 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
           <NumberField label="Input back-off total" unit="дБ" hint="AUTO: если пусто и OBO — рабочая точка одной несущей через TWTA по ModCod (QPSK 0 дБ, 8PSK 1, 16APSK 4, 32APSK 7; EBU Tech. Review 2007). Несколько несущих в транспондере: задайте сами вместе с C/IM" {...flat(props, 'ibo_total_db')} />
           <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по IBO или по ModCod (QPSK 0.3 дБ, 8PSK 0.4, 16APSK 1.6, 32APSK 3.2 для одной несущей)" {...flat(props, 'obo_total_db')} />
+          <NumberField
+            label="Несущих в транспондере"
+            hint="AUTO: 1 (одна несущая, рабочая точка по ModCod). Больше 1: типовая точка TWTA IBO 6 / OBO 3.5 дБ и C/IM 21 дБ (+2 дБ на каждый дБ OBO), если не заданы свои значения"
+            {...flat(props, 'carriers')}
+          />
           <NumberField label="C/IM транспондера" unit="дБ" hint="AUTO: интермодуляции нет (одна несущая). Для многонесущего режима задайте по данным спутника" {...flat(props, 'c_over_im_db')} />
         </>
       )}

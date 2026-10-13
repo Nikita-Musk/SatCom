@@ -194,6 +194,22 @@ describe('satellite profile and the form', () => {
   })
 })
 
+describe('carriers in the transponder', () => {
+  it('are AUTO (not sent) by default', () => {
+    expect(toBudgetRequest(defaultBudgetForm).satellite.transponder.carriers).toBeUndefined()
+  })
+
+  it('are sent as a number and read back', () => {
+    const request = toBudgetRequest({ ...defaultBudgetForm, carriers: '4' })
+    expect(request.satellite.transponder.carriers).toBe(4)
+    expect(fromBudgetRequest(request).carriers).toBe('4')
+  })
+
+  it('must be a number', () => {
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, carriers: 'много' })).toThrow(/Несущих в транспондере/)
+  })
+})
+
 describe('scenario comparison', () => {
   const response = budgetResponse as BudgetResponse
 
