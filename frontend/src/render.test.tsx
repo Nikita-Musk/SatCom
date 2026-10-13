@@ -192,13 +192,13 @@ describe('report', () => {
   })
 
   it('shows the automatic back-off', () => {
-    expect(report).toContain('баланс мощности и полосы')
+    expect(report).toContain('у транспондера остаётся запас мощности')
   })
 
   it('shows the found value above the report', () => {
     const html = text(renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />))
     expect(html).toContain('Минимальный диаметр антенны uplink')
-    expect(html).toContain('0,815 м')
+    expect(html).toContain('0,833 м')
     expect(html).toContain('Запас при этом значении')
   })
 
@@ -376,8 +376,8 @@ describe('carriers in the transponder input', () => {
   it('is offered in the full form with the typical point explained, and not in the quick one', () => {
     const full = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(full).toContain('Несущих в транспондере')
-    expect(full).toContain('IBO 5 / OBO 3 дБ и C/IM 20 дБ')
-    expect(full).toContain('PEB = BW (balanced link)')
+    expect(full).toContain('C/IM следует за OBO')
+    expect(full).toContain('Подбирать рабочую точку транспондера по линии')
     expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))).not.toContain('Несущих в транспондере')
   })
 })

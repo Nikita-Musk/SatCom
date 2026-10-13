@@ -19,7 +19,7 @@ from app.calculations.constants import (
 )
 from app.calculations.fspl import calculate_fspl
 from app.calculations.multi_carrier import c_over_im_at_obo_db
-from app.calculations.transmitter import calculate_obo_from_ibo
+from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_from_ibo
 from app.calculations.noise import calculate_clear_sky_antenna_noise
 from app.calculations.transponder import (
     HOURS_PER_MONTH,
@@ -35,7 +35,7 @@ from app.calculations.transponder import (
     worst_month_unavailability_pct,
 )
 from app.domain.antenna import Antenna
-from app.domain.backoff import BackOff, resolve_backoff
+from app.domain.backoff import BackOff, BackoffSource, resolve_backoff
 from app.domain.earth_station import GroundLocation
 from app.domain.propagation import LinkGeometry, PathLoss, PropagationConditions, PropagationModel
 from app.domain.satellite import Satellite
@@ -219,8 +219,11 @@ class TransponderSpec:
     # В режиме balanced C/IM, если не задан, берётся по OBO: типовая точка и закон третьего порядка (+2 дБ на дБ)
     c_over_im_follows_back_off: bool = False
     backoff_is_typical: bool = False  # IBO/OBO выбраны автоматически (типовая точка), а не заданы пользователем
-    # В режиме balanced: не заходить ближе к насыщению, чем рабочая точка для ModCod (у одной несущей на весь транспондер)
+    # В режиме balanced: не заходить ближе к насыщению, чем рабочая точка для ModCod
     balanced_floor_at_modcod: bool = False
+    # В режиме balanced: не глубже этого OBO (типовая точка транспондера): если линии нужно меньше мощности, остаток
+    # остаётся у транспондера (PEB меньше полосы), а не уводит его в глубокий back-off
+    balanced_obo_ceiling_db: float | None = None
 
     def __post_init__(self) -> None:
         validate_finite(
@@ -670,16 +673,34 @@ class CarrierBudget:
         """
         Back-off and C/IM of the transponder for the carrier EIRP. Normally fixed; in the balanced mode the
         back-off follows the EIRP so that the carrier's power share equals its bandwidth share:
-            IBO_total = IBO_carrier + 10·log10(share),  OBO_total from the amplifier characteristic.
+            IBO_total = IBO_carrier + 10·log10(share),  OBO_total from the amplifier characteristic,
+        within two limits:
+          * not deeper than the typical point (`balanced_obo_ceiling_db`): a link that needs less power leaves the rest
+            of the transponder power unused (power share below the bandwidth share) instead of moving the whole
+            transponder into a deep back-off that no operator would plan;
+          * not closer to saturation than the ModCod allows (`balanced_floor_at_modcod`): a link that needs more
+            drive does not fit (power share above 100 %).
         """
         tp = self.transponder
         share = tp.balanced_bandwidth_share
         if share is None:
             return self.transponder_backoff, tp.c_over_im_db
         ibo_carrier = self.uplink_eirp_for_saturation_dbw - eirp_up_dbw
+        ibo_balanced = ibo_carrier + 10 * math.log10(share)
         floor = self.transponder_backoff.ibo_db if tp.balanced_floor_at_modcod else 0.0
-        ibo_total = max(floor, ibo_carrier + 10 * math.log10(share))
-        backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind), "balanced")
+        deepest = (
+            max(floor, calculate_ibo_from_obo(tp.balanced_obo_ceiling_db, tp.kind))
+            if tp.balanced_obo_ceiling_db is not None
+            else math.inf
+        )
+        source: BackoffSource
+        if ibo_balanced > deepest:
+            ibo_total, source = deepest, "spare_power"
+        elif ibo_balanced < floor:
+            ibo_total, source = floor, "power_limited"
+        else:
+            ibo_total, source = ibo_balanced, "balanced"
+        backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind), source)
         if tp.c_over_im_db is not None or not tp.c_over_im_follows_back_off:
             return backoff, tp.c_over_im_db
         return backoff, c_over_im_at_obo_db(backoff.obo_db)

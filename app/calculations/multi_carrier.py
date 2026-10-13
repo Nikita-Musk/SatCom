@@ -2,25 +2,29 @@
 A transponder shared by several carriers (FDMA / MCPC): the operating point is set by the bandwidth share and the
 intermodulation, not by the modulation of one carrier.
 
-What is physics and what is a typical value:
-  * The default operating point of a carrier that shares the transponder is IBO 5 dB / OBO 3 dB (the user's defaults,
-    in line with the practice of SatMaster Pro reports: OBO 3 dB). Optionally the balanced point can be chosen
-    instead: the carrier's share of the transponder power equals its share of the bandwidth
-    (CarrierBudget._transponder_point).
+What is physics and what is a typical value (the full logic: .claude/reference/transponder_operating_point.md):
+  * The operating point of the transponder is not a constant. Without IBO/OBO from the user it follows the link: the
+    carrier's share of the transponder power equals its share of the bandwidth (a balanced link, PEB = BW; a lone
+    carrier owns all the power), so that neither power nor bandwidth is wasted; within two limits:
+    not deeper than OBO 3 dB (SHARED_TRANSPONDER_OBO_DB, the user's typical point: a link that needs less power leaves
+    the rest to the transponder) and not closer to saturation than the modulation allows (single_carrier.py). The
+    fixed pair IBO 5 dB / OBO 3 dB is available as `balanced: false`.
   * Third-order intermodulation power grows as the cube of the drive, the carriers as its first power, so
     C/IM improves by 2 dB for every 1 dB of additional output back-off (the factor 2 of the usual
     "C/IM ≈ … + 2·OBO" rules of thumb, e.g. ITU-R SM.1446). This is the only relation used to move a C/IM
-    from one operating point to another.
+    from one operating point to another (valid from OBO of about 3 dB up; nearer to saturation the real slope is
+    smaller, so the law is optimistic there).
   * The reference point of that relation is a typical multi-carrier TWTA: C/IM about 21 dB at an output back-off of
     3.5 dB (satsig.net link-budget notes: "for a typical multi-carrier transponder the input back-off will be 6 dB
     and the output back-off 3.5 dB, C/IM around 21 dB"; CPI TWTA application notes give an output back-off of about
     3 dB for two carriers). Transponders with linearisers do better, saturated ones worse (a SatMaster report of the
     user has 17.4 dB at 3 dB): when the operator's figure is known, enter the C/IM; this reference is used only without it.
 
-The dependence of C/IM on the number of carriers is not modelled (no verified formula).
+The dependence of C/IM on the number of carriers is not modelled (no verified formula; counting the third-order
+products of N equal tones is exact only for a cubic non-linearity and says nothing about AM/PM and cross-modulation).
 Which case applies when the number of carriers is not given: a carrier whose allocated band takes at least 90 % of
-the transponder is alone in it (a single carrier at the operating point of single_carrier.py); a narrower one shares
-the transponder, and the balanced point above is used.
+the transponder is alone in it (no intermodulation, all of the transponder power is its power); a narrower one shares
+the transponder.
 """
 # Несущая считается «на весь транспондер», если её выделенная полоса не меньше этой доли полосы транспондера;
 # иначе в транспондере есть и другие несущие, и рабочую точку определяет интермодуляция

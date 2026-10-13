@@ -6,7 +6,7 @@ export interface Assumption {
   source: 'typical' | 'itu_map' | 'computed' | 'not_accounted'
 }
 
-export type BackoffSource = 'input' | 'curve' | 'modcod' | 'balanced' | 'typical'
+export type BackoffSource = 'input' | 'curve' | 'modcod' | 'balanced' | 'spare_power' | 'power_limited' | 'typical'
 
 /** Станция: обязательны координаты, частота и диаметр; остальное необязательно (AUTO). */
 export interface BudgetSite {

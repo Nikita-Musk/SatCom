@@ -204,12 +204,10 @@ class TestAutomaticBackoff:
     def test_everything_can_be_left_to_the_program(self, client, automatic):
         body = post(client, automatic)
         d, ss = body["derived"], body["space_segment"]
-        assert d["transponder_backoff_source"] == "balanced" and d["hpa_backoff_source"] == "typical"
-        # одна несущая — вся мощность транспондера её: PEB равен полосе транспондера, а IBO транспондера = IBO несущей
-        assert ss["power_used_pct"] == pytest.approx(100.0, abs=0.01)
-        assert ss["power_equivalent_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
-        assert d["transponder_ibo_db"] >= 2.5  # не ближе к насыщению, чем точка для QPSK 3/4
-        assert d["transponder_obo_db"] < d["transponder_ibo_db"]
+        # 10 Мбит/с QPSK 3/4 на антенну 2.4 м — у линии большой запас мощности: точка у предела OBO 3 дБ (IBO по характеристике)
+        assert d["transponder_backoff_source"] == "spare_power" and d["hpa_backoff_source"] == "typical"
+        assert d["transponder_obo_db"] == 3.0 and d["transponder_ibo_db"] == pytest.approx(4.62, abs=0.01)
+        assert ss["power_used_pct"] < ss["bandwidth_used_pct"]  # мощности нужно меньше, чем полосы
         assert body["link_works"] is True and ss["fits_transponder"] is True
 
     def test_there_is_no_intermodulation_without_c_over_im(self, client, automatic):
@@ -218,13 +216,11 @@ class TestAutomaticBackoff:
             assert case["downlink"]["interference"]["intermodulation_db"] is None
         assert body["cases"][0]["uplink"]["interference"]["intermodulation_db"] is not None  # HPA станции
 
-    def test_a_harder_modcod_drives_the_lone_carrier_closer_to_saturation(self, client, automatic):
+    def test_the_back_off_is_never_closer_to_saturation_than_the_modcod_allows(self, client, automatic):
         qpsk = post(client, automatic)
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
         apsk = post(client, automatic)
-        # 16APSK 3/4 требует больше мощности на downlink, чем QPSK 3/4 при той же скорости, но не меньше IBO ModCod (4 дБ)
-        assert 4.0 <= apsk["derived"]["transponder_ibo_db"] < qpsk["derived"]["transponder_ibo_db"]
-        assert apsk["derived"]["transponder_obo_db"] < qpsk["derived"]["transponder_obo_db"]
+        assert apsk["derived"]["transponder_ibo_db"] >= 4.0 > qpsk["derived"]["transponder_ibo_db"] - 1.0
         assert qpsk["derived"]["hpa_obo_db"] == 0.0  # по методике: одна несущая на HPA, QPSK → 0 дБ
         assert apsk["derived"]["hpa_obo_db"] == 1.6  # 16APSK: добавляется измеренный OBO одной несущей (EBU Technical Review 2007)
         assert apsk["station_power"]["hpa_output_backoff_db"] == 1.6

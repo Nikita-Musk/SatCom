@@ -89,7 +89,7 @@ describe('automatic back-off in the report', () => {
 
   it('shows where each back-off comes from', () => {
     const labels = derived.rows.map((x) => x.label)
-    expect(labels).toContain(`Транспондер: input back-off total (${BACKOFF_SOURCE.balanced})`)
+    expect(labels).toContain(`Транспондер: input back-off total (${BACKOFF_SOURCE.spare_power})`)
     expect(labels).toContain(`HPA станции: output back-off (${BACKOFF_SOURCE.typical})`)
   })
 
@@ -112,7 +112,7 @@ describe('automatic back-off in the report', () => {
   })
 
   it('has readable names for every source', () => {
-    expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['balanced', 'curve', 'input', 'modcod', 'typical'])
+    expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['balanced', 'curve', 'input', 'modcod', 'power_limited', 'spare_power', 'typical'])
   })
 })
 
@@ -124,7 +124,7 @@ describe('describeSolution', () => {
     const text = describeSolution(found.solution as Solution, found)
     expect(text.ok).toBe(true)
     expect(text.title).toBe('Минимальный диаметр антенны uplink')
-    expect(text.detail).toContain('0,815 м')
+    expect(text.detail).toContain('0,833 м')
     expect(text.detail).toContain('мощность HPA 40 Вт')
   })
 

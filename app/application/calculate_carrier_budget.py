@@ -140,6 +140,7 @@ class TransponderPoint(NamedTuple):
     c_over_im_follows: bool = False  # C/IM по OBO в режиме balanced
     is_typical: bool = False  # IBO/OBO — типовая точка по умолчанию
     floor_at_modcod: bool = False  # balanced: не ближе к насыщению, чем точка для ModCod
+    obo_ceiling_db: float | None = None  # balanced: не глубже этого OBO
 
 
 class CalculateCarrierBudget:
@@ -275,11 +276,19 @@ class CalculateCarrierBudget:
     ) -> "TransponderPoint":
         """
         Back-off and C/IM of the transponder.
-        One carrier: as given (the back-off by the ModCod, no intermodulation).
-        Several carriers and nothing given: IBO 5 dB / OBO 3 dB (the defaults of the methodology), the C/IM follows the
-        output back-off (third-order products, +2 dB per dB from the typical 21 dB at 3.5 dB). With `balanced` the point
-        is chosen instead so that the carrier's share of the transponder power equals its share of the bandwidth.
-        A given IBO or OBO fixes the point.
+
+        A given IBO or OBO fixes the point (the other one follows from the amplifier characteristic).
+        Otherwise the operating point is chosen from the loading of the transponder:
+          * the carrier's power share equals its bandwidth share (a transponder that is neither short of power nor
+            of bandwidth; a lone carrier owns all of the power: share 100 %), so the transponder's IBO follows the
+            carrier's EIRP and the link closes at one point — this is how a balanced link is tuned in SatMaster;
+          * not deeper than OBO 3 dB (the typical multi-carrier point): a link that needs less power leaves the rest of
+            the transponder power unused (PEB below BW);
+          * not closer to saturation than the ModCod allows (EBU Tech. Review 2007): a link that needs more power does
+            not fit (PEB above BW) — the calculation is impossible;
+          * the C/IM of a shared transponder follows the output back-off (third-order products); a lone carrier has none.
+        `balanced: false` switches the choice off: the fixed point of the methodology (a shared transponder IBO 5 dB /
+        OBO 3 dB, a lone carrier the point of its ModCod).
         Without the number of carriers it follows from the band: a carrier that takes the whole transponder is
         alone in it, a narrower one shares the transponder (while the rate itself is being searched for, one).
         """
@@ -294,52 +303,56 @@ class CalculateCarrierBudget:
                     "",
                     "computed",
                 )
-        if carriers <= 1:
-            if tp.ibo_total_db is None and tp.obo_total_db is None:
-                # Одна несущая: вся мощность транспондера — её мощность, поэтому IBO транспондера = IBO несущей, а рабочая
-                # точка следует за EIRP (PEB = полоса транспондера), но не ближе к насыщению, чем точка для ModCod
-                auto.note(
-                    "transponder.operating_point",
-                    "одна несущая: IBO транспондера = IBO несущей; не ближе к насыщению, чем рабочая точка для ModCod",
-                    "",
-                    "computed",
+        lone = carriers <= 1
+        given = tp.ibo_total_db is not None or tp.obo_total_db is not None
+        if given:
+            ibo, obo = tp.ibo_total_db, tp.obo_total_db
+            if lone:
+                return TransponderPoint(ibo, obo, tp.c_over_im_db)
+            if obo is None:
+                assert ibo is not None
+                obo = calculate_obo_from_ibo(ibo, tp.type or TYPICAL_TRANSPONDER_TYPE)
+            c_over_im = tp.c_over_im_db
+            if c_over_im is None:
+                reference_obo = obo if obo is not None else calculate_obo_from_ibo(ibo or 0.0, tp.type or TYPICAL_TRANSPONDER_TYPE)
+                c_over_im = auto.pick(
+                    "transponder.c_over_im_db", None, c_over_im_at_obo_db(reference_obo), "дБ", "computed"
                 )
-                return TransponderPoint(None, None, tp.c_over_im_db, 1.0, False, floor_at_modcod=True)
-            return TransponderPoint(tp.ibo_total_db, tp.obo_total_db, tp.c_over_im_db)
-        ibo, obo = tp.ibo_total_db, tp.obo_total_db
-        if ibo is None and obo is None and not tp.balanced:
+            return TransponderPoint(ibo, obo, c_over_im)
+
+        if tp.balanced is False:  # фиксированная точка методики вместо подбора по линии
+            if lone:
+                return TransponderPoint(None, None, tp.c_over_im_db)
             ibo = auto.pick("transponder.ibo_total_db", None, SHARED_TRANSPONDER_IBO_DB, "дБ")
             obo = auto.pick("transponder.obo_total_db", None, SHARED_TRANSPONDER_OBO_DB, "дБ")
             c_over_im = tp.c_over_im_db
             if c_over_im is None:
                 c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_obo_db(obo), "дБ", "computed")
             return TransponderPoint(ibo, obo, c_over_im, is_typical=True)
-        if ibo is None and obo is None:
-            share = min(1.0, carrier.allocated_bandwidth_hz / (tp.bandwidth_mhz * 1e6))
+
+        share = 1.0 if lone else min(1.0, carrier.allocated_bandwidth_hz / (tp.bandwidth_mhz * 1e6))
+        auto.note(
+            "transponder.operating_point",
+            (
+                "одна несущая: вся мощность транспондера её (доля 100 %, PEB = полоса транспондера)"
+                if lone
+                else f"доля мощности несущей = доле полосы ({share * 100:.1f} %)"
+            )
+            + f"; точка следует за EIRP, не глубже OBO {SHARED_TRANSPONDER_OBO_DB:g} дБ и не ближе к насыщению, чем допускает ModCod",
+            "",
+            "computed",
+        )
+        follows = not lone and tp.c_over_im_db is None
+        if follows:
             auto.note(
-                "transponder.operating_point",
-                f"баланс мощности и полосы: доля мощности несущей = доле полосы ({share * 100:.1f} %)",
+                "transponder.c_over_im_db",
+                f"по OBO: {TYPICAL_MULTI_CARRIER_C_OVER_IM_DB:g} дБ при OBO {TYPICAL_MULTI_CARRIER_OBO_DB:g} дБ, +2 дБ на каждый дБ OBO",
                 "",
-                "computed",
+                "typical",
             )
-            if tp.c_over_im_db is None:
-                auto.note(
-                    "transponder.c_over_im_db",
-                    f"по OBO: {TYPICAL_MULTI_CARRIER_C_OVER_IM_DB:g} дБ при OBO {TYPICAL_MULTI_CARRIER_OBO_DB:g} дБ, +2 дБ на каждый дБ OBO",
-                    "",
-                    "typical",
-                )
-            return TransponderPoint(None, None, tp.c_over_im_db, share, tp.c_over_im_db is None)
-        if obo is None:
-            assert ibo is not None
-            obo = calculate_obo_from_ibo(ibo, tp.type or TYPICAL_TRANSPONDER_TYPE)
-        c_over_im = tp.c_over_im_db
-        if c_over_im is None:
-            reference_obo = obo if obo is not None else calculate_obo_from_ibo(ibo or 0.0, tp.type or TYPICAL_TRANSPONDER_TYPE)
-            c_over_im = auto.pick(
-                "transponder.c_over_im_db", None, c_over_im_at_obo_db(reference_obo), "дБ", "computed"
-            )
-        return TransponderPoint(ibo, obo, c_over_im)
+        return TransponderPoint(
+            None, None, tp.c_over_im_db, share, follows, floor_at_modcod=True, obo_ceiling_db=SHARED_TRANSPONDER_OBO_DB
+        )
 
     @staticmethod
     def _mispoint_loss_db(p: StationSiteParams, leg: str, auto: AutoInputs) -> float:
@@ -551,6 +564,7 @@ class CalculateCarrierBudget:
                 c_over_im_follows_back_off=point.c_over_im_follows,
                 backoff_is_typical=point.is_typical,
                 balanced_floor_at_modcod=point.floor_at_modcod,
+                balanced_obo_ceiling_db=point.obo_ceiling_db,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),

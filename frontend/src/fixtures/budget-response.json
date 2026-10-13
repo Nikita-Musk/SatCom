@@ -130,7 +130,7 @@
   },
   {
    "key": "transponder.operating_point",
-   "value": "одна несущая: IBO транспондера = IBO несущей; не ближе к насыщению, чем рабочая точка для ModCod",
+   "value": "одна несущая: вся мощность транспондера её (доля 100 %, PEB = полоса транспондера); точка следует за EIRP, не глубже OBO 3 дБ и не ближе к насыщению, чем допускает ModCod",
    "unit": "",
    "source": "computed"
   },
@@ -209,9 +209,9 @@
  ],
  "derived": {
   "effective_sfd_dbw_m2": -87.5,
-  "transponder_ibo_db": 13.06,
-  "transponder_obo_db": 11.36,
-  "transponder_backoff_source": "balanced",
+  "transponder_ibo_db": 4.62,
+  "transponder_obo_db": 3.0,
+  "transponder_backoff_source": "spare_power",
   "hpa_ibo_db": 2.12,
   "hpa_obo_db": 1.6,
   "hpa_backoff_source": "typical",
@@ -219,8 +219,8 @@
   "spectral_efficiency": 2.966728,
   "fec_rate_effective": 0.7417,
   "required_es_n0_db": 10.21,
-  "uplink_availability_pct": 99.6639,
-  "downlink_availability_pct": 99.8356
+  "uplink_availability_pct": 99.6653,
+  "downlink_availability_pct": 99.8342
  },
  "saturation": {
   "gain_1m2_db": 44.5,
@@ -236,11 +236,11 @@
   "delay_s": 0.119648,
   "antenna_efficiency_pct": 59.88,
   "antenna_gain_dbi": 52.59,
-  "availability_pct": 99.6639,
-  "downtime_hours": 29.464,
-  "worst_month_availability_pct": 98.8962,
-  "worst_month_downtime_hours": 8.063,
-  "xpd_rain_db": 31.62
+  "availability_pct": 99.6653,
+  "downtime_hours": 29.343,
+  "worst_month_availability_pct": 98.9001,
+  "worst_month_downtime_hours": 8.035,
+  "xpd_rain_db": 31.6
  },
  "downlink_general": {
   "elevation_deg": 80.82,
@@ -249,20 +249,20 @@
   "delay_s": 0.119597,
   "antenna_efficiency_pct": 64.88,
   "antenna_gain_dbi": 47.35,
-  "availability_pct": 99.8356,
-  "downtime_hours": 14.415,
-  "worst_month_availability_pct": 99.4074,
-  "worst_month_downtime_hours": 4.329,
-  "xpd_rain_db": 31.32
+  "availability_pct": 99.8342,
+  "downtime_hours": 14.535,
+  "worst_month_availability_pct": 99.4031,
+  "worst_month_downtime_hours": 4.361,
+  "xpd_rain_db": 31.35
  },
  "cases": [
   {
    "name": "Clear",
    "uplink": {
-    "eirp_dbw": 62.72,
+    "eirp_dbw": 62.76,
     "power_control_used_db": 0.0,
-    "ibo_total_db": 13.06,
-    "ibo_per_carrier_db": 13.06,
+    "ibo_total_db": 4.62,
+    "ibo_per_carrier_db": 13.02,
     "mispoint_db": 1.07,
     "fspl_db": 206.59,
     "attenuation": {
@@ -273,23 +273,23 @@
      "total_db": 0.12
     },
     "other_losses_db": 0.0,
-    "c_over_no_dbhz": 86.04,
-    "c_over_n_db": 17.75,
+    "c_over_no_dbhz": 86.08,
+    "c_over_n_db": 17.79,
     "interference": {
-     "adjacent_channel_db": 60.65,
-     "adjacent_satellite_db": 31.48,
+     "adjacent_channel_db": 60.69,
+     "adjacent_satellite_db": 31.52,
      "co_channel_db": null,
      "intermodulation_db": 71.71,
      "cross_polar_db": 26.99
     },
-    "c_over_ni_db": 17.1,
-    "eb_over_nio_db": 12.38
+    "c_over_ni_db": 17.14,
+    "eb_over_nio_db": 12.42
    },
    "downlink": {
     "eirp_saturation_dbw": 49.0,
-    "obo_total_db": 11.36,
-    "obo_per_carrier_db": 11.36,
-    "eirp_per_carrier_dbw": 37.64,
+    "obo_total_db": 3.0,
+    "obo_per_carrier_db": 11.39,
+    "eirp_per_carrier_dbw": 37.61,
     "mispoint_db": 0.44,
     "fspl_db": 204.75,
     "attenuation": {
@@ -304,78 +304,78 @@
     "degradation_db": 0.0,
     "system_noise_k": 122.75,
     "g_over_t_db_k": 26.16,
-    "c_over_no_dbhz": 87.13,
-    "c_over_n_db": 18.84,
+    "c_over_no_dbhz": 87.1,
+    "c_over_n_db": 18.81,
     "interference": {
-     "adjacent_channel_db": 62.35,
-     "adjacent_satellite_db": 27.95,
+     "adjacent_channel_db": 62.32,
+     "adjacent_satellite_db": 27.92,
      "co_channel_db": null,
      "intermodulation_db": null,
      "cross_polar_db": 26.99
     },
-    "c_over_ni_db": 17.78,
-    "eb_over_nio_db": 13.06
+    "c_over_ni_db": 17.76,
+    "eb_over_nio_db": 13.03
    },
    "end_to_end": {
-    "c_over_no_dbhz": 83.54,
-    "c_over_n_db": 15.25,
+    "c_over_no_dbhz": 83.55,
+    "c_over_n_db": 15.26,
     "interference": {
-     "adjacent_channel_db": 58.41,
+     "adjacent_channel_db": 58.42,
      "adjacent_satellite_db": 26.35,
      "co_channel_db": null,
      "intermodulation_db": 71.71,
      "cross_polar_db": 23.98
     },
-    "c_over_i_db": 22.0,
+    "c_over_i_db": 21.99,
     "c_over_n0io_dbhz": 82.71,
-    "c_over_ni_db": 14.42,
+    "c_over_ni_db": 14.43,
     "eb_over_nio_db": 9.7,
     "implementation_loss_db": 0.0,
     "system_margin_db": 1.0,
-    "net_es_over_nio_db": 13.42,
+    "net_es_over_nio_db": 13.43,
     "required_es_over_nio_db": 10.21,
-    "excess_margin_db": 3.21
+    "excess_margin_db": 3.22
    },
    "eirp_density": {
-    "flange_transmit_dbw_hz": -58.16,
-    "satellite_dbw_hz": -30.65,
-    "flange_receive_dbw_hz": -188.57
+    "flange_transmit_dbw_hz": -58.12,
+    "satellite_dbw_hz": -30.68,
+    "flange_receive_dbw_hz": -188.6
    }
   },
   {
    "name": "Rain Up",
    "uplink": {
-    "eirp_dbw": 62.72,
+    "eirp_dbw": 62.76,
     "power_control_used_db": 0.0,
-    "ibo_total_db": 13.06,
-    "ibo_per_carrier_db": 16.5,
+    "ibo_total_db": 4.62,
+    "ibo_per_carrier_db": 16.47,
     "mispoint_db": 1.07,
     "fspl_db": 206.59,
     "attenuation": {
      "gaseous_db": 0.16,
      "scintillation_db": 0.18,
      "cloud_db": 0.46,
-     "rain_db": 2.94,
-     "total_db": 3.56
+     "rain_db": 2.95,
+     "total_db": 3.57
     },
     "other_losses_db": 0.0,
-    "c_over_no_dbhz": 82.6,
-    "c_over_n_db": 14.31,
+    "c_over_no_dbhz": 82.63,
+    "c_over_n_db": 14.35,
     "interference": {
-     "adjacent_channel_db": 57.21,
-     "adjacent_satellite_db": 28.04,
+     "adjacent_channel_db": 57.25,
+     "adjacent_satellite_db": 28.07,
      "co_channel_db": null,
      "intermodulation_db": 71.71,
      "cross_polar_db": 25.7
     },
-    "c_over_ni_db": 13.84,
-    "eb_over_nio_db": 9.11
+    "c_over_ni_db": 13.87,
+    "eb_over_nio_db": 9.15
    },
    "downlink": {
     "eirp_saturation_dbw": 49.0,
-    "obo_total_db": 11.36,
-    "obo_per_carrier_db": 14.8,
-    "eirp_per_carrier_dbw": 34.2,
+    "obo_total_db": 3.0,
+    "obo_per_carrier_db": 14.84,
+    "eirp_per_carrier_dbw": 34.16,
     "mispoint_db": 0.44,
     "fspl_db": 204.75,
     "attenuation": {
@@ -390,29 +390,29 @@
     "degradation_db": 0.0,
     "system_noise_k": 122.75,
     "g_over_t_db_k": 26.16,
-    "c_over_no_dbhz": 83.69,
-    "c_over_n_db": 15.4,
+    "c_over_no_dbhz": 83.65,
+    "c_over_n_db": 15.36,
     "interference": {
-     "adjacent_channel_db": 58.91,
-     "adjacent_satellite_db": 24.51,
+     "adjacent_channel_db": 58.87,
+     "adjacent_satellite_db": 24.47,
      "co_channel_db": null,
      "intermodulation_db": null,
      "cross_polar_db": 26.99
     },
-    "c_over_ni_db": 14.64,
-    "eb_over_nio_db": 9.92
+    "c_over_ni_db": 14.6,
+    "eb_over_nio_db": 9.88
    },
    "end_to_end": {
     "c_over_no_dbhz": 80.1,
     "c_over_n_db": 11.81,
     "interference": {
      "adjacent_channel_db": 54.97,
-     "adjacent_satellite_db": 22.92,
+     "adjacent_satellite_db": 22.9,
      "co_channel_db": null,
      "intermodulation_db": 71.71,
      "cross_polar_db": 23.29
     },
-    "c_over_i_db": 20.09,
+    "c_over_i_db": 20.08,
     "c_over_n0io_dbhz": 79.5,
     "c_over_ni_db": 11.21,
     "eb_over_nio_db": 6.49,
@@ -423,18 +423,18 @@
     "excess_margin_db": 0.0
    },
    "eirp_density": {
-    "flange_transmit_dbw_hz": -58.16,
-    "satellite_dbw_hz": -34.09,
-    "flange_receive_dbw_hz": -192.01
+    "flange_transmit_dbw_hz": -58.12,
+    "satellite_dbw_hz": -34.13,
+    "flange_receive_dbw_hz": -192.05
    }
   },
   {
    "name": "Rain Dn",
    "uplink": {
-    "eirp_dbw": 62.72,
+    "eirp_dbw": 62.76,
     "power_control_used_db": 0.0,
-    "ibo_total_db": 13.06,
-    "ibo_per_carrier_db": 13.06,
+    "ibo_total_db": 4.62,
+    "ibo_per_carrier_db": 13.02,
     "mispoint_db": 1.07,
     "fspl_db": 206.59,
     "attenuation": {
@@ -445,58 +445,58 @@
      "total_db": 0.12
     },
     "other_losses_db": 0.0,
-    "c_over_no_dbhz": 86.04,
-    "c_over_n_db": 17.75,
+    "c_over_no_dbhz": 86.08,
+    "c_over_n_db": 17.79,
     "interference": {
-     "adjacent_channel_db": 60.65,
-     "adjacent_satellite_db": 31.48,
+     "adjacent_channel_db": 60.69,
+     "adjacent_satellite_db": 31.52,
      "co_channel_db": null,
      "intermodulation_db": 71.71,
      "cross_polar_db": 26.99
     },
-    "c_over_ni_db": 17.1,
-    "eb_over_nio_db": 12.38
+    "c_over_ni_db": 17.14,
+    "eb_over_nio_db": 12.42
    },
    "downlink": {
     "eirp_saturation_dbw": 49.0,
-    "obo_total_db": 11.36,
-    "obo_per_carrier_db": 11.36,
-    "eirp_per_carrier_dbw": 37.64,
+    "obo_total_db": 3.0,
+    "obo_per_carrier_db": 11.39,
+    "eirp_per_carrier_dbw": 37.61,
     "mispoint_db": 0.44,
     "fspl_db": 204.75,
     "attenuation": {
      "gaseous_db": 0.08,
      "scintillation_db": 0.19,
      "cloud_db": 0.24,
-     "rain_db": 2.62,
-     "total_db": 2.95
+     "rain_db": 2.6,
+     "total_db": 2.94
     },
     "other_losses_db": 0.0,
-    "noise_increase_db": 3.11,
-    "degradation_db": 5.98,
-    "system_noise_k": 251.18,
+    "noise_increase_db": 3.1,
+    "degradation_db": 5.96,
+    "system_noise_k": 250.81,
     "g_over_t_db_k": 23.05,
-    "c_over_no_dbhz": 81.14,
-    "c_over_n_db": 12.85,
+    "c_over_no_dbhz": 81.13,
+    "c_over_n_db": 12.84,
     "interference": {
-     "adjacent_channel_db": 62.35,
-     "adjacent_satellite_db": 27.95,
+     "adjacent_channel_db": 62.32,
+     "adjacent_satellite_db": 27.92,
      "co_channel_db": null,
      "intermodulation_db": null,
      "cross_polar_db": 25.63
     },
-    "c_over_ni_db": 12.5,
-    "eb_over_nio_db": 7.78
+    "c_over_ni_db": 12.49,
+    "eb_over_nio_db": 7.77
    },
    "end_to_end": {
     "c_over_no_dbhz": 79.92,
     "c_over_n_db": 11.63,
     "interference": {
-     "adjacent_channel_db": 58.41,
+     "adjacent_channel_db": 58.42,
      "adjacent_satellite_db": 26.35,
      "co_channel_db": null,
      "intermodulation_db": 71.71,
-     "cross_polar_db": 23.24
+     "cross_polar_db": 23.25
     },
     "c_over_i_db": 21.52,
     "c_over_n0io_dbhz": 79.5,
@@ -509,23 +509,23 @@
     "excess_margin_db": 0.0
    },
    "eirp_density": {
-    "flange_transmit_dbw_hz": -58.16,
-    "satellite_dbw_hz": -30.65,
-    "flange_receive_dbw_hz": -194.54
+    "flange_transmit_dbw_hz": -58.12,
+    "satellite_dbw_hz": -30.68,
+    "flange_receive_dbw_hz": -194.56
    }
   }
  ],
  "station_power": {
-  "eirp_per_carrier_dbw": 62.72,
+  "eirp_per_carrier_dbw": 62.76,
   "power_control_db": 0.0,
-  "total_eirp_dbw": 62.72,
+  "total_eirp_dbw": 62.76,
   "antenna_gain_dbi": 52.59,
-  "flange_power_dbw": 10.13,
+  "flange_power_dbw": 10.17,
   "hpa_output_backoff_db": 1.6,
   "waveguide_loss_db": 0.3,
   "carriers_per_hpa": 1,
-  "hpa_power_dbw": 12.028,
-  "hpa_power_w": 15.9514
+  "hpa_power_dbw": 12.0709,
+  "hpa_power_w": 16.11
  },
  "space_segment": {
   "overall_availability_pct": 99.5,
@@ -537,13 +537,13 @@
   "occupied_bandwidth_mhz": 8.0897,
   "minimum_allocated_bandwidth_mhz": 8.0897,
   "allocated_bandwidth_mhz": 8.09,
-  "link_efficiency_bps_hz": 0.556,
+  "link_efficiency_bps_hz": 2.472,
   "bandwidth_used_pct": 22.47,
-  "used_power_dbw": 37.64,
-  "power_used_pct": 100.0,
-  "max_carriers": 1.0,
-  "limited_by": "Power",
-  "power_equivalent_bandwidth_mhz": 36.0,
+  "used_power_dbw": 37.61,
+  "power_used_pct": 14.48,
+  "max_carriers": 4.45,
+  "limited_by": "Bandwidth",
+  "power_equivalent_bandwidth_mhz": 5.2122,
   "fits_transponder": true
  },
  "adjacent_satellites": [

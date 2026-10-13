@@ -92,27 +92,41 @@ class TestPower:
 class TestLoneCarrier:
     """A carrier alone in the transponder has all its power: the operating point follows the carrier."""
 
-    def test_the_equivalent_bandwidth_is_the_whole_transponder(self, client, automatic):
+    @pytest.fixture
+    def demanding(self, automatic):
+        # слабая приёмная антенна: линии нужна вся мощность, которую транспондер может дать в рабочей точке
         automatic["satellite"]["transponder"]["carriers"] = 1
-        ss = post(client, automatic)["space_segment"]
+        automatic["downlink"]["site"]["antenna_diameter_m"] = 0.6
+        automatic["carrier"]["information_rate_mbps"] = 30.0
+        return automatic
+
+    def test_the_equivalent_bandwidth_is_the_whole_transponder(self, client, demanding):
+        body = post(client, demanding)
+        ss = body["space_segment"]
+        assert body["derived"]["transponder_backoff_source"] == "balanced"
         assert ss["power_used_pct"] == pytest.approx(100.0, abs=0.01)
         assert ss["power_equivalent_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
 
-    def test_the_operating_point_follows_the_uplink_power(self, client, automatic):
+    def test_a_link_with_power_to_spare_leaves_it_in_the_transponder(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 1
+        body = post(client, automatic)
+        assert body["derived"]["transponder_backoff_source"] == "spare_power"
+        assert body["derived"]["transponder_obo_db"] == 3.0  # не глубже типовой точки
+        assert body["space_segment"]["power_used_pct"] < 100.0 and body["link_works"] is True
+
+    def test_the_operating_point_follows_the_uplink_power(self, client, demanding):
         points = {}
-        for eirp in (60.0, 66.0):
-            automatic["uplink"]["eirp_dbw"] = eirp
-            d = post(client, automatic)["derived"]
+        for eirp in (71.0, 72.0):  # между пределом OBO 3 дБ (≈70.6 дБВт) и точкой ModCod (≈72.7 дБВт)
+            demanding["uplink"]["eirp_dbw"] = eirp
+            d = post(client, demanding)["derived"]
             points[eirp] = d["transponder_ibo_db"]
             assert d["transponder_backoff_source"] == "balanced"
-        assert points[60.0] - points[66.0] == pytest.approx(6.0, abs=0.01)  # на 6 дБ больше EIRP — на 6 дБ ближе к насыщению
+        assert points[71.0] - points[72.0] == pytest.approx(1.0, abs=0.01)  # на 1 дБ больше EIRP — на 1 дБ ближе к насыщению
 
-    def test_the_link_is_closed_by_the_operating_point_not_by_a_fixed_one(self, client, automatic):
+    def test_the_link_is_closed_by_the_operating_point_not_by_a_fixed_one(self, client, demanding):
         # Один и тот же результат при подборе мощности и при заданной найденной мощности
-        automatic["satellite"]["transponder"]["carriers"] = 1
-        sized = post(client, automatic)
-        checked = copy.deepcopy(automatic)
+        sized = post(client, demanding)
+        checked = copy.deepcopy(demanding)
         checked["uplink"]["hpa_power_w"] = sized["station_power"]["hpa_power_w"]
         again = post(client, checked)
         assert again["derived"]["transponder_ibo_db"] == pytest.approx(sized["derived"]["transponder_ibo_db"], abs=0.02)
@@ -124,6 +138,7 @@ class TestLoneCarrier:
         automatic["uplink"]["eirp_dbw"] = 74.0  # IBO несущей около 1 дБ, а 16APSK требует не меньше 4 дБ
         body = post(client, automatic)
         assert body["derived"]["transponder_ibo_db"] == pytest.approx(4.0)
+        assert body["derived"]["transponder_backoff_source"] == "power_limited"
         assert body["space_segment"]["power_used_pct"] > 100.0 and body["link_works"] is False
 
     def test_a_link_that_needs_more_power_than_the_transponder_has_is_impossible(self, client, automatic):
@@ -133,3 +148,78 @@ class TestLoneCarrier:
         automatic["carrier"] |= {"modulation": "16APSK", "fec_rate": "3/4", "information_rate_mbps": 40.0}
         body = post(client, automatic)
         assert body["space_segment"]["power_used_pct"] > 100.0 and body["link_works"] is False
+
+
+class TestSharedCarrier:
+    """A carrier that shares the transponder: its share of the power follows its share of the bandwidth."""
+
+    @pytest.fixture
+    def demanding(self, automatic):
+        automatic["downlink"]["site"]["antenna_diameter_m"] = 1.2
+        automatic["carrier"] |= {"modulation": "8PSK", "fec_rate": "3/4"}
+        return automatic
+
+    def test_the_share_of_the_power_equals_the_share_of_the_bandwidth(self, client, demanding):
+        body = post(client, demanding)
+        ss = body["space_segment"]
+        assert body["derived"]["transponder_backoff_source"] == "balanced"
+        assert ss["power_used_pct"] == pytest.approx(ss["bandwidth_used_pct"], abs=0.05)
+        assert ss["power_equivalent_bandwidth_mhz"] == pytest.approx(ss["allocated_bandwidth_mhz"], abs=0.02)
+
+    def test_the_operating_point_does_not_depend_on_the_rate(self, client, demanding):
+        # В сбалансированной линии важна спектральная плотность мощности, а не ширина несущей
+        ibo = {}
+        for rate in (10.0, 20.0, 40.0):
+            demanding["carrier"]["information_rate_mbps"] = rate
+            ibo[rate] = post(client, demanding)["derived"]["transponder_ibo_db"]
+        assert max(ibo.values()) - min(ibo.values()) < 0.05
+
+    def test_a_weaker_downlink_antenna_moves_the_point_closer_to_saturation(self, client, demanding):
+        points = []
+        for dish in (2.4, 1.8, 1.2):
+            demanding["downlink"]["site"]["antenna_diameter_m"] = dish
+            body = post(client, demanding)
+            points.append((body["derived"]["transponder_obo_db"], body["derived"]["transponder_backoff_source"]))
+        obos = [p[0] for p in points]
+        assert obos == sorted(obos, reverse=True) and obos[0] > obos[-1]
+        assert points[0][1] == "spare_power" and points[-1][1] == "balanced"
+
+    def test_the_intermodulation_gets_worse_when_the_point_moves_closer_to_saturation(self, client, demanding):
+        demanding["downlink"]["site"]["antenna_diameter_m"] = 2.4
+        far = post(client, demanding)["cases"][0]["downlink"]["interference"]["intermodulation_db"]
+        demanding["downlink"]["site"]["antenna_diameter_m"] = 1.2
+        near = post(client, demanding)["cases"][0]["downlink"]["interference"]["intermodulation_db"]
+        assert near < far
+
+    def test_the_fixed_point_of_the_methodology_is_available(self, client, demanding):
+        demanding["satellite"]["transponder"]["balanced"] = False
+        body = post(client, demanding)
+        d = body["derived"]
+        assert (d["transponder_ibo_db"], d["transponder_obo_db"], d["transponder_backoff_source"]) == (5.0, 3.0, "typical")
+        # у этой линии мощности нужно больше доли полосы: при фиксированной точке получается перегруз
+        assert body["space_segment"]["power_used_pct"] > body["space_segment"]["bandwidth_used_pct"]
+
+
+class TestContinuityOfTheOperatingPoint:
+    """The solver bisects on the EIRP: the margin must grow with it and the point must have no jumps."""
+
+    @pytest.mark.parametrize("carriers", [1, 3])
+    def test_the_margin_grows_with_the_eirp_and_the_point_has_no_jumps(self, client, automatic, carriers):
+        automatic["satellite"]["transponder"]["carriers"] = carriers
+        automatic["downlink"]["site"]["antenna_diameter_m"] = 1.2
+        automatic["carrier"] |= {"modulation": "8PSK", "fec_rate": "3/4"}
+        margins, obos, ibos = [], [], []
+        for step in range(0, 26):
+            automatic["uplink"]["eirp_dbw"] = 60.0 + 0.5 * step
+            body = post(client, automatic)
+            margins.append(min(c["end_to_end"]["excess_margin_db"] for c in body["cases"][1:]))
+            obos.append(body["derived"]["transponder_obo_db"])
+            ibos.append(body["derived"]["transponder_ibo_db"])
+        # запас растёт вместе с EIRP (до перехода через предел ModCod он не падает)
+        for before, after in zip(margins, margins[1:], strict=False):
+            assert after >= before - 1e-6
+        # ни IBO, ни OBO не прыгают: за шаг 0.5 дБ они меняются не больше, чем на 0.5 дБ, и не растут
+        for before, after in zip(obos, obos[1:], strict=False):
+            assert -0.5 - 1e-6 <= after - before <= 1e-6
+        for before, after in zip(ibos, ibos[1:], strict=False):
+            assert -0.5 - 1e-6 <= after - before <= 1e-6

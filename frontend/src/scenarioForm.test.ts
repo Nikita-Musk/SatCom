@@ -263,17 +263,21 @@ describe('station type and the switch for typical interference', () => {
   })
 })
 
-describe('the balanced option of a shared transponder', () => {
-  it('is off by default and not sent', () => {
-    expect(defaultBudgetForm.balanced).toBe(false)
+describe('the choice of the transponder operating point', () => {
+  it('follows the link by default and then nothing is sent', () => {
+    expect(defaultBudgetForm.balanced).toBe(true)
     expect(toBudgetRequest(defaultBudgetForm).satellite.transponder.balanced).toBeUndefined()
   })
 
-  it('is sent when ticked and read back', () => {
-    const request = toBudgetRequest({ ...defaultBudgetForm, balanced: true })
-    expect(request.satellite.transponder.balanced).toBe(true)
-    expect(fromBudgetRequest(request).balanced).toBe(true)
-    expect(fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm))).balanced).toBe(false)
+  it('the fixed point of the methodology is sent when the choice is switched off, and read back', () => {
+    const request = toBudgetRequest({ ...defaultBudgetForm, balanced: false })
+    expect(request.satellite.transponder.balanced).toBe(false)
+    expect(fromBudgetRequest(request).balanced).toBe(false)
+    expect(fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm))).balanced).toBe(true)
+  })
+
+  it('a scenario saved with the old explicit option still reads as the choice by the link', () => {
+    expect(fromBudgetRequest(asServerJson({ ...toBudgetRequest(defaultBudgetForm), satellite: { ...toBudgetRequest(defaultBudgetForm).satellite, transponder: { ...toBudgetRequest(defaultBudgetForm).satellite.transponder, balanced: true } } })).balanced).toBe(true)
   })
 
   it('the hidden station fields still travel with a saved scenario', () => {

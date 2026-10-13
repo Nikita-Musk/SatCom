@@ -89,7 +89,7 @@ class TestBudgetWithDvbs2x:
         body = post(client, budget_data)
         # 256APSK требует линейного транспондера (IBO 12.5 дБ), а для запаса на downlink 2.4 м антенне нужна мощность
         # ближе к насыщению: линия неосуществима — энергетики транспондера не хватает
-        assert body["derived"]["transponder_backoff_source"] == "balanced"
+        assert body["derived"]["transponder_backoff_source"] == "power_limited"
         assert body["derived"]["transponder_ibo_db"] == pytest.approx(12.5)
         assert body["space_segment"]["power_used_pct"] > 100.0
         assert body["space_segment"]["fits_transponder"] is False and body["link_works"] is False

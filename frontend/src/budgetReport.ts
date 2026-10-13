@@ -26,6 +26,8 @@ export const BACKOFF_SOURCE: Record<BackoffSource, string> = {
   curve: 'по характеристике усилителя',
   modcod: 'авто по ModCod',
   balanced: 'баланс мощности и полосы',
+  spare_power: 'предел OBO 3 дБ: у транспондера остаётся запас мощности',
+  power_limited: 'предел по ModCod: ближе к насыщению нельзя',
   typical: 'типовое по методике',
 }
 

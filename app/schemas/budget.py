@@ -133,15 +133,18 @@ class TransponderParams(BaseModel):
         None,
         ge=1,
         description=(
-            "Carriers sharing the transponder; AUTO: 1. Above 1 the back-off and the intermodulation come from the "
-            "typical multi-carrier TWTA point (IBO 6, OBO 3.5 dB, C/IM 21 dB, +2 dB C/IM per dB of OBO) unless given"
+            "Carriers sharing the transponder; AUTO: by the allocated band (a carrier that takes at least 90 % of the "
+            "transponder is alone). Above 1 the intermodulation follows the output back-off (C/IM 21 dB at 3.5 dB, "
+            "+2 dB per dB) unless given"
         ),
     )
     balanced: bool | None = Field(
         None,
         description=(
-            "For a carrier that shares the transponder and no IBO/OBO given: choose the operating point so that the "
-            "carrier's power share equals its bandwidth share (balanced link). Default: IBO 5 dB / OBO 3 dB"
+            "No IBO/OBO given. AUTO (true): the operating point follows the link: the carrier's power share equals its "
+            "bandwidth share (a lone carrier owns all of the power), within the typical point (not deeper than OBO 3 dB) "
+            "and the point the ModCod allows (not closer to saturation). false: the fixed point of the methodology "
+            "(shared transponder IBO 5 dB / OBO 3 dB, lone carrier the point of its ModCod)"
         ),
     )
     ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived if omitted")
@@ -415,10 +418,10 @@ class DerivedInputsDto(BaseModel):
     effective_sfd_dbw_m2: float
     transponder_ibo_db: float
     transponder_obo_db: float
-    transponder_backoff_source: Literal["input", "curve", "modcod", "balanced", "typical"]
+    transponder_backoff_source: Literal["input", "curve", "modcod", "balanced", "spare_power", "power_limited", "typical"]
     hpa_ibo_db: float
     hpa_obo_db: float
-    hpa_backoff_source: Literal["input", "curve", "modcod", "balanced", "typical"]
+    hpa_backoff_source: Literal["input", "curve", "modcod", "balanced", "spare_power", "power_limited", "typical"]
     antenna_noise_k: float  # шум антенны downlink в ясную погоду (введённый или рассчитанный)
     spectral_efficiency: float
     fec_rate_effective: float
