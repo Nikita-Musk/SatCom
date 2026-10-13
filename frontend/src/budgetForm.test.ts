@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultBudgetForm, solveProblem, toBudgetRequest, type BudgetForm } from './budgetForm'
+import { defaultBudgetForm, fromBudgetRequest, missingRequired, solveProblem, toBudgetRequest, type BudgetForm } from './budgetForm'
 
 describe('toBudgetRequest', () => {
   it('maps the default form', () => {
@@ -153,7 +153,6 @@ describe('what to find', () => {
 
   it('sends the chosen task', () => {
     expect(toBudgetRequest({ ...withPower, solve_for: 'uplink_antenna_diameter' }).solve_for).toBe('uplink_antenna_diameter')
-    expect(toBudgetRequest({ ...withPower, solve_for: 'availability' }).solve_for).toBe('availability')
   })
 
   it('ignores the power input when the power itself is being found', () => {
@@ -170,7 +169,7 @@ describe('what to find', () => {
   })
 
   it('asks for a given uplink power for the other tasks', () => {
-    for (const task of ['downlink_antenna_diameter', 'information_rate', 'availability'] as const) {
+    for (const task of ['downlink_antenna_diameter', 'information_rate'] as const) {
       expect(solveProblem({ ...defaultBudgetForm, solve_for: task }), task).toMatch(/мощность uplink/)
       expect(solveProblem({ ...defaultBudgetForm, power_mode: 'eirp', solve_for: task }), task).toBe('')
     }
@@ -183,5 +182,52 @@ describe('what to find', () => {
 
   it('stops building the request when the task lacks its inputs', () => {
     expect(() => toBudgetRequest({ ...defaultBudgetForm, solve_for: 'information_rate' })).toThrow(/мощность uplink/)
+  })
+})
+
+describe('availability: a number is a hard requirement, empty is AUTO', () => {
+  const withPower: BudgetForm = { ...defaultBudgetForm, power_mode: 'hpa_power', power_value: '40' }
+
+  it('a number goes into the request as it is', () => {
+    expect(toBudgetRequest({ ...defaultBudgetForm, overall_availability_pct: '99,99' }).availability.overall_pct).toBe(99.99)
+    expect(toBudgetRequest(defaultBudgetForm).availability.overall_pct).toBe(99.5)
+  })
+
+  it('is not a required field any more', () => {
+    expect(missingRequired({ ...defaultBudgetForm, overall_availability_pct: '' })).toEqual([])
+  })
+
+  it('empty means AUTO: no value is sent and the server finds the maximal availability', () => {
+    const request = toBudgetRequest({ ...withPower, overall_availability_pct: '' })
+    expect(request.availability.overall_pct).toBeUndefined()
+    expect(request.solve_for).toBeUndefined()
+  })
+
+  it('AUTO needs the uplink power', () => {
+    expect(solveProblem({ ...defaultBudgetForm, overall_availability_pct: '' })).toMatch(/Доступность AUTO.*мощност/)
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, overall_availability_pct: '' })).toThrow(/Доступность AUTO/)
+    expect(solveProblem({ ...withPower, overall_availability_pct: '' })).toBe('')
+  })
+
+  it('AUTO cannot be combined with another unknown', () => {
+    expect(solveProblem({ ...withPower, overall_availability_pct: '', solve_for: 'information_rate' })).toMatch(/именно она и ищется/)
+  })
+
+  it('a text is not a number', () => {
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, overall_availability_pct: 'много' })).toThrow(/Общая доступность/)
+  })
+
+  it('a scenario saved with the availability searched opens as AUTO', () => {
+    const request = toBudgetRequest({ ...withPower, overall_availability_pct: '' })
+    const asServer = { ...request, solve_for: 'availability' as const, availability: { overall_pct: null as unknown as undefined } }
+    const form = fromBudgetRequest(asServer)
+    expect(form.overall_availability_pct).toBe('')
+    expect(form.solve_for).toBe('none')
+    const old = fromBudgetRequest({ ...request, solve_for: 'availability', availability: { overall_pct: 99 } })
+    expect(old.overall_availability_pct).toBe('')
+  })
+
+  it('a scenario with a number keeps it', () => {
+    expect(fromBudgetRequest(toBudgetRequest({ ...defaultBudgetForm, overall_availability_pct: '99.99' })).overall_availability_pct).toBe('99.99')
   })
 })

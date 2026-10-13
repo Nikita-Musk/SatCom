@@ -101,7 +101,7 @@ export interface BudgetForm {
   implementation_loss_db: string // AUTO: 0
   system_margin_db: string // AUTO: 0
 
-  overall_availability_pct: string // обязательно
+  overall_availability_pct: string // число — жёсткое требование (ровно столько); пусто — AUTO: максимальная при заданной мощности
   uplink_availability_pct: string // AUTO: подбирается
   rainfall_map: string
 
@@ -270,7 +270,6 @@ export const SOLVE_CHOICES: [SolveChoice, string][] = [
   ['uplink_antenna_diameter', 'Диаметр антенны uplink (при заданной мощности HPA)'],
   ['downlink_antenna_diameter', 'Диаметр антенны downlink (при заданной мощности uplink)'],
   ['information_rate', 'Максимальную скорость (при заданной мощности uplink)'],
-  ['availability', 'Максимальную доступность (при заданной мощности uplink)'],
 ]
 
 /** Что нужно ввести для выбранной задачи; пустая строка — всё в порядке. */
@@ -278,7 +277,15 @@ export function solveProblem(f: BudgetForm): string {
   if (f.solve_for === 'uplink_antenna_diameter' && f.power_mode !== 'hpa_power') {
     return 'Чтобы найти диаметр антенны uplink, задайте мощность HPA (BUC): в блоке «Мощность» выберите «Задать мощность HPA».'
   }
-  const needsPower = ['downlink_antenna_diameter', 'information_rate', 'availability']
+  if (f.overall_availability_pct.trim() === '') {
+    if (f.solve_for !== 'none') {
+      return 'Доступность оставлена пустой (AUTO): тогда именно она и ищется. Выберите в «Что подобрать» пункт «Ничего» или введите доступность.'
+    }
+    if (f.power_mode === 'sized') {
+      return 'Доступность AUTO: максимальная доступность ищется при заданной мощности. В блоке «Мощность» выберите «Задать EIRP» или «Задать мощность HPA», либо введите доступность.'
+    }
+  }
+  const needsPower = ['downlink_antenna_diameter', 'information_rate']
   if (needsPower.includes(f.solve_for) && f.power_mode === 'sized') {
     return 'Для этой задачи мощность uplink должна быть задана: в блоке «Мощность» выберите «Задать EIRP» или «Задать мощность HPA».'
   }
@@ -302,7 +309,6 @@ export function missingRequired(f: BudgetForm): string[] {
   need(f.bandwidth_mhz, 'Полоса транспондера')
   if (!(f.solve_for === 'information_rate')) need(f.rate_value, RATE_LABELS[f.rate_kind])
   need(f.standard, 'Стандарт ModCod')
-  need(f.overall_availability_pct, 'Общая доступность')
   f.neighbours.forEach((n, i) => need(n.longitude, `Долгота соседнего спутника ${i + 1}`))
   if (f.power_mode !== 'sized' && f.solve_for !== 'uplink_power') need(f.power_value, f.power_mode === 'eirp' ? 'EIRP несущей' : 'Мощность HPA')
   return missing
@@ -393,7 +399,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       system_margin_db: optional(f.system_margin_db, 'System margin'),
     },
     availability: {
-      overall_pct: required(f.overall_availability_pct, 'Общая доступность'),
+      overall_pct: optional(f.overall_availability_pct, 'Общая доступность'),
       uplink_pct: optional(f.uplink_availability_pct, 'Доступность uplink'),
     },
     adjacent_satellites: f.neighbours.length === 0 ? undefined : f.neighbours.map(neighbour),
@@ -405,7 +411,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         }
       : undefined,
     rainfall_map: f.rainfall_map,
-    solve_for: f.solve_for === 'none' ? undefined : f.solve_for,
+    solve_for: f.solve_for === 'none' || f.solve_for === 'availability' ? undefined : f.solve_for, // AUTO-доступность сервер понимает сам
   }
 }
 
@@ -497,7 +503,8 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     implementation_loss_db: text(c.implementation_loss_db),
     system_margin_db: text(c.system_margin_db),
 
-    overall_availability_pct: text(r.availability.overall_pct),
+    // solve_for = availability — доступность искали (AUTO): введённое число было лишь стартовым и значения не имело
+    overall_availability_pct: r.solve_for === 'availability' ? '' : text(r.availability.overall_pct),
     uplink_availability_pct: text(r.availability.uplink_pct),
     rainfall_map: r.rainfall_map,
 
@@ -514,7 +521,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     station_xpd_db: text(r.frequency_reuse?.station_xpd_db),
     satellite_xpd_db: text(r.frequency_reuse?.satellite_xpd_db),
 
-    solve_for: r.solve_for ?? 'none',
+    solve_for: r.solve_for === 'availability' ? 'none' : (r.solve_for ?? 'none'),
   }
 }
 

@@ -40,7 +40,7 @@ describe('required fields and AUTO', () => {
   it('marks every field of the quick form that is required', () => {
     const html = renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)
     // 4 поля на станцию ×2, 5 у спутника, модуляция, FEC, скорость, доступность
-    expect(countStars(html)).toBe(1 + 4 * 2 + 5 + 4 + 1) // + пояснение в легенде
+    expect(countStars(html)).toBe(1 + 4 * 2 + 5 + 4) // + пояснение в легенде
   })
 
   it('shows only the required fields in the quick form', () => {
@@ -116,7 +116,7 @@ describe('quick and full views', () => {
 describe('inputs of the full form', () => {
   it('offers the rate in three forms and the list of tasks', () => {
     const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
-    for (const part of ['информационная скорость', 'символьная скорость', 'занимаемая полоса', 'Что подобрать', 'Диаметр антенны uplink', 'Максимальную скорость', 'Максимальную доступность']) {
+    for (const part of ['информационная скорость', 'символьная скорость', 'занимаемая полоса', 'Что подобрать', 'Диаметр антенны uplink', 'Максимальную скорость']) {
       expect(html).toContain(part)
     }
   })
@@ -390,5 +390,29 @@ describe('modem choice and the default', () => {
   it('with a modem it shows where the data come from', () => {
     const html = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, modem_id: '3' }} update={noop} modems={modems} modcods={[]} />))
     expect(html).toContain('Источник: synthetic datasheet')
+  })
+})
+
+describe('availability input', () => {
+  it('explains that a number is hard and empty is AUTO, and is not marked required', () => {
+    const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    expect(html).toContain('жёсткое требование')
+    expect(html).toContain('Пусто — AUTO: ищется максимальная доступность')
+    expect(html).not.toContain('Максимальную доступность (при заданной мощности uplink)')
+  })
+
+  it('empty availability without a power is reported before the button', () => {
+    const form: BudgetForm = { ...defaultBudgetForm, overall_availability_pct: '' }
+    const html = text(renderToString(<BudgetPage view="quick" form={form} onFormChange={noop} response={null} onResponse={noop} />))
+    expect(html).toContain('Доступность AUTO')
+  })
+})
+
+describe('availability in the verdict', () => {
+  it('shows the overall value as the product of the legs', () => {
+    const html = text(renderToString(<BudgetReportView response={response} />))
+    expect(html).toContain('Общая доступность: <strong>99,5000 %</strong>')
+    expect(html).toContain('Uplink')
+    expect(html).toContain('Downlink')
   })
 })

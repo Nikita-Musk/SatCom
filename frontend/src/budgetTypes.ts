@@ -99,7 +99,7 @@ export interface BudgetRequest {
     implementation_loss_db?: number
     system_margin_db?: number
   }
-  availability: { overall_pct: number; uplink_pct?: number }
+  availability: { overall_pct?: number; uplink_pct?: number }
   adjacent_satellites?: AdjacentSatelliteParams[]
   antenna_pattern?: AntennaPattern
   frequency_reuse?: FrequencyReuseParams

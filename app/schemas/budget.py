@@ -160,7 +160,15 @@ class CarrierParams(BaseModel):
 
 
 class AvailabilityParams(BaseModel):
-    overall_pct: float = Field(..., ge=95, le=99.99, description="Overall availability of the link in an average year")
+    overall_pct: float | None = Field(
+        None,
+        ge=95,
+        le=99.99,
+        description=(
+            "Overall availability of the link in an average year: a hard requirement, the result is exactly this value. "
+            "AUTO (omitted): the maximal availability the given uplink power allows is found (the uplink power must be given)"
+        ),
+    )
     uplink_pct: float | None = Field(None, ge=95, le=99.999, description="Uplink share; found automatically if omitted")
 
 
@@ -218,6 +226,13 @@ class BudgetRequest(BaseModel):
             )
 
         has_power = up.eirp_dbw is not None or up.hpa_power_w is not None
+        if self.availability.overall_pct is None:
+            # AUTO: доступность — искомая величина (максимальная при заданной мощности)
+            if self.solve_for not in (None, "availability"):
+                raise ValueError("The availability is AUTO (the unknown); another quantity cannot be searched for at the same time")
+            if not has_power:
+                raise ValueError("The availability is AUTO: give the uplink power (EIRP or HPA power) to find the maximal availability")
+            self.solve_for = "availability"
         if self.solve_for == "uplink_antenna_diameter":
             if up.hpa_power_w is None:
                 raise ValueError("To find the uplink antenna diameter give the HPA power (uplink.hpa_power_w)")

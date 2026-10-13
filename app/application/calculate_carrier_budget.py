@@ -230,6 +230,13 @@ class CalculateCarrierBudget:
         )
 
     @staticmethod
+    def _overall_availability(request: BudgetRequest) -> float:
+        value = request.availability.overall_pct
+        if value is None:
+            raise ValueError("The availability is AUTO (the unknown): it is found by the solver, a single calculation needs a value")
+        return value
+
+    @staticmethod
     def _transponder_backoff(
         tp: TransponderParams, auto: AutoInputs, carrier: CarrierSpec, rate_is_unknown: bool
     ) -> tuple[float | None, float | None, float | None]:
@@ -442,7 +449,7 @@ class CalculateCarrierBudget:
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),
             carrier=carrier,
-            availability=AvailabilityTarget(request.availability.overall_pct, request.availability.uplink_pct),
+            availability=AvailabilityTarget(self._overall_availability(request), request.availability.uplink_pct),
             propagation=propagation,
             frequency_reuse=self._frequency_reuse(request, auto),
         )

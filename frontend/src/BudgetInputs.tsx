@@ -316,7 +316,12 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
   return (
     <fieldset className="card">
       <legend>Доступность</legend>
-      <NumberField label="Общая доступность (средний год)" unit="%" required hint="95 – 99.99. Погода берётся из карт ITU-R по координатам станций" {...flat(props, 'overall_availability_pct')} />
+      <NumberField
+        label="Общая доступность (средний год)"
+        unit="%"
+        hint="Число (95 – 99.99) — жёсткое требование: расчёт даёт ровно его, оно делится между Uplink и Downlink так, что произведение равно этому числу. Пусто — AUTO: ищется максимальная доступность при заданной мощности uplink. Погода — из карт ITU-R по координатам станций"
+        {...flat(props, 'overall_availability_pct')}
+      />
       {full && (
         <>
           <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально между участками" {...flat(props, 'uplink_availability_pct')} />

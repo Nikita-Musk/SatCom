@@ -70,7 +70,8 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
         <div className="verdict-margin">
           EIRP несущей: <strong>{fmt(sp.eirp_per_carrier_dbw)} дБВт</strong>
           {' · '}HPA: <strong>{fmt(sp.hpa_power_w)} Вт</strong>
-          {' · '}Доступность uplink / downlink: <strong>{fmt(d.uplink_availability_pct, 4)} % / {fmt(d.downlink_availability_pct, 4)} %</strong>
+          {' · '}Общая доступность: <strong>{fmt(response.space_segment.overall_availability_pct, 4)} %</strong>
+          {' = '}Uplink {fmt(d.uplink_availability_pct, 4)} % × Downlink {fmt(d.downlink_availability_pct, 4)} %
         </div>
         <div className="verdict-margin">
           Запас сверх требуемого Es/No: ясно <strong>{fmt(clear)} дБ</strong>
