@@ -326,6 +326,7 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
         <>
           <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально между участками" {...flat(props, 'uplink_availability_pct')} />
           <SelectField label="Карта интенсивности дождя" value={form.rainfall_map} options={RAINFALL_MAPS} onChange={(rainfall_map) => update({ rainfall_map })} />
+          <p className="hint">P.837-7 — действующая рекомендация ITU-R; SatMaster Pro считает по P.837-6. При сверке с SatMaster выбирайте P.837-6: на 99.99 % разница в мощности может достигать десятков процентов.</p>
         </>
       )}
     </fieldset>
@@ -470,7 +471,7 @@ export function BudgetDownlinkInputs(props: BaseProps) {
           choices={[['noise_figure', 'шум-фактор, дБ'], ['temperature', 'шумовая температура, К']]}
           onChange={(lnb_kind) => update({ lnb_kind: lnb_kind as BudgetForm['lnb_kind'] })}
         />
-        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} hint="AUTO: шум-фактор 1.0 дБ" {...flat(props, 'lnb_value')} />
+        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} hint="AUTO: по диапазону приёма — C: 25 К, Ku: 0.8 дБ (максимум по паспортам LNB), иначе 1.0 дБ" {...flat(props, 'lnb_value')} />
         <NumberField label="Опорная температура T0" unit="К" hint="AUTO: 290" {...flat(props, 'reference_temperature_k')} />
         <NumberField label="Средняя радиационная температура дождя" unit="К" hint="AUTO: приземная температура по ITU-R P.1510" {...flat(props, 'mean_radiating_temperature_k')} />
       </fieldset>

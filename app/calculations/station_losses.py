@@ -103,3 +103,21 @@ def typical_spillover_noise_k(frequency_ghz: float) -> float:
     from app.calculations.constants import SPILLOVER_NOISE_K as DEFAULT
 
     return SPILLOVER_NOISE_K.get(band_of(frequency_ghz) or "", DEFAULT)
+
+
+# Малошумящий конвертер (LNB) по паспортам: C-диапазон 20 К типовой, 25 К максимальный; Ku-диапазон 0.7 дБ типовой,
+# 0.8 дБ максимальный (Norsat 3000C / 8000R, HS1000A / 1000-series; у разных ревизий и моделей значения разные).
+# Для расчёта берётся гарантируемое (максимальное) значение паспорта.
+LNB_C_BAND_TEMPERATURE_K = 25.0
+LNB_KU_BAND_NOISE_FIGURE_DB = 0.8
+LNB_FALLBACK_NOISE_FIGURE_DB = 1.0  # другие диапазоны: типовых паспортных данных здесь нет
+
+
+def typical_lnb(frequency_ghz: float) -> tuple[str, float]:
+    """Typical LNB for the receive band: ("temperature", K) for C-band, ("noise_figure", dB) otherwise."""
+    band = band_of(frequency_ghz)
+    if band == "C":
+        return "temperature", LNB_C_BAND_TEMPERATURE_K
+    if band == "Ku":
+        return "noise_figure", LNB_KU_BAND_NOISE_FIGURE_DB
+    return "noise_figure", LNB_FALLBACK_NOISE_FIGURE_DB

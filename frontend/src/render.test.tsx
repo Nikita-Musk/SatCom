@@ -60,7 +60,7 @@ describe('required fields and AUTO', () => {
     expect(uplink).toContain('AUTO (SSPA)')
     const downlink = text(renderToString(<BudgetDownlinkInputs {...props} />))
     expect(downlink).toContain('Шум-фактор LNB')
-    expect(downlink).toContain('AUTO: шум-фактор 1.0 дБ')
+    expect(downlink).toContain('AUTO: по диапазону приёма')
   })
 
   it('does not mark optional fields as required', () => {
@@ -397,6 +397,7 @@ describe('availability input', () => {
   it('explains that a number is hard and empty is AUTO, and is not marked required', () => {
     const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(html).toContain('жёсткое требование')
+    expect(html).toContain('SatMaster Pro считает по P.837-6')
     expect(html).toContain('Пусто — AUTO: ищется максимальная доступность')
     expect(html).not.toContain('Максимальную доступность (при заданной мощности uplink)')
   })

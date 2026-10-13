@@ -104,7 +104,7 @@ class TestAssumptions:
         assert found["uplink.mispoint_loss_db"]["value"] == pytest.approx(0.48, abs=0.01)  # 20 % ширины луча
         assert found["uplink.hpa_type"]["value"] == "SSPA"
         assert found["transponder.type"]["value"] == "TWTA"
-        assert found["downlink.lnb_noise_figure_db"]["value"] == 1.0
+        assert found["downlink.lnb_noise_figure_db"]["value"] == 0.8  # Ku: паспорта LNB, максимум 0.8 дБ
         assert found["carrier.roll_off"]["value"] == 0.2
         assert found["uplink.altitude_m"]["source"] == "itu_map"
         assert found["downlink.antenna_noise_temperature_k"]["source"] == "computed"
@@ -328,3 +328,41 @@ class TestStationLossesFollowTheStation:
         data = minimal()
         data["uplink"]["site"] |= {"pointing_error_deg": 0.3, "mispoint_loss_db": 0.7}
         assert "uplink.mispoint_loss_db" not in assumptions(post(client, data))
+
+
+class TestLnbFollowsTheBand:
+    def test_ku_downlink_gets_a_noise_figure(self, client):
+        found = assumptions(post(client, minimal()))
+        assert found["downlink.lnb_noise_figure_db"]["value"] == 0.8 and found["downlink.lnb_noise_figure_db"]["source"] == "typical"
+        assert "downlink.lnb_temperature_k" not in found
+
+    def test_c_band_downlink_gets_a_noise_temperature(self, client):
+        data = minimal()
+        data["uplink"]["site"]["frequency_ghz"] = 6.2
+        data["downlink"]["site"]["frequency_ghz"] = 3.9
+        found = assumptions(post(client, data))
+        assert found["downlink.lnb_temperature_k"]["value"] == 25.0 and found["downlink.lnb_temperature_k"]["unit"] == "К"
+        assert "downlink.lnb_noise_figure_db" not in found
+
+    def test_other_bands_keep_the_old_default(self, client):
+        data = minimal()
+        data["uplink"]["site"]["frequency_ghz"] = 7.9
+        data["downlink"]["site"]["frequency_ghz"] = 7.3
+        assert assumptions(post(client, data))["downlink.lnb_noise_figure_db"]["value"] == 1.0
+
+    def test_a_given_lnb_is_not_replaced_and_not_listed(self, client):
+        data = minimal()
+        data["downlink"]["lnb_temperature_k"] = 60.0
+        found = assumptions(post(client, data))
+        assert not any(k.startswith("downlink.lnb") for k in found)
+
+    def test_the_c_band_lnb_is_the_25k_one_not_a_1_db_noise_figure(self, client):
+        data = minimal()
+        data["uplink"]["site"]["frequency_ghz"] = 6.2
+        data["downlink"]["site"]["frequency_ghz"] = 3.9
+        auto = post(client, data)["station_power"]["hpa_power_w"]
+        data["downlink"]["lnb_noise_figure_db"] = 1.0
+        assert post(client, data)["station_power"]["hpa_power_w"] > auto  # шумный LNB 75 К требует больше мощности
+        data["downlink"].pop("lnb_noise_figure_db")
+        data["downlink"]["lnb_temperature_k"] = 25.0
+        assert post(client, data)["station_power"]["hpa_power_w"] == pytest.approx(auto, rel=1e-9)

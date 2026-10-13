@@ -16,7 +16,6 @@ from app.application.auto_inputs import (
 )
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
-from app.calculations.constants import DEFAULT_LNB_NOISE_FIGURE_DB
 from app.calculations.transmitter import calculate_obo_from_ibo
 from app.calculations.multi_carrier import (
     TYPICAL_MULTI_CARRIER_IBO_DB,
@@ -27,6 +26,7 @@ from app.calculations.multi_carrier import (
 from app.calculations.station_losses import (
     mispointing_loss_db,
     typical_coupling_loss_db,
+    typical_lnb,
     typical_mispointing_loss_db,
     typical_spillover_noise_k,
 )
@@ -72,6 +72,7 @@ from app.schemas.budget import (
     BudgetResponse,
     CaseResultDto,
     DerivedInputsDto,
+    DownlinkParams,
     DownlinkCaseResult,
     EirpDensityResult,
     EndToEndResult,
@@ -163,8 +164,6 @@ class CalculateCarrierBudget:
         notes = list(run.assumptions)
         if run.result.antenna_noise_is_automatic:
             notes.append(Assumption("downlink.antenna_noise_temperature_k", _r(run.result.antenna_noise_k), "К", "computed"))
-        if run.result.lnb_is_automatic:
-            notes.append(Assumption("downlink.lnb_noise_figure_db", DEFAULT_LNB_NOISE_FIGURE_DB, "дБ", "typical"))
         response.assumptions = [
             AssumptionDto(key=n.key, value=n.value, unit=n.unit, source=n.source) for n in notes
         ]
@@ -228,6 +227,16 @@ class CalculateCarrierBudget:
             mispoint_loss_db=CalculateCarrierBudget._mispoint_loss_db(p, leg, auto),
             other_losses_db=auto.pick(f"{leg}.other_losses_db", p.other_losses_db, 0.0, "дБ", record=False),
         )
+
+    @staticmethod
+    def _lnb(down: DownlinkParams, auto: AutoInputs) -> tuple[float | None, float | None]:
+        """The given LNB, else the typical one for the band of the downlink (recorded as an automatic choice)."""
+        if down.lnb_noise_figure_db is not None or down.lnb_temperature_k is not None:
+            return down.lnb_noise_figure_db, down.lnb_temperature_k
+        kind, value = typical_lnb(down.site.frequency_ghz)
+        if kind == "temperature":
+            return None, auto.pick("downlink.lnb_temperature_k", None, value, "К")
+        return auto.pick("downlink.lnb_noise_figure_db", None, value, "дБ"), None
 
     @staticmethod
     def _overall_availability(request: BudgetRequest) -> float:
@@ -408,6 +417,7 @@ class CalculateCarrierBudget:
         uplink_site = self._site(up.site, "uplink", auto, propagation)
         downlink_site = self._site(down.site, "downlink", auto, propagation)
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
+        lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto)
         ibo_total, obo_total, c_over_im = self._transponder_backoff(tp, auto, carrier, c.information_rate_mbps is None)
         if up.hpa_c_over_imo_dbhz is None:
             auto.note("uplink.hpa_c_over_imo_dbhz", None, "дБ·Гц", "not_accounted")
@@ -427,8 +437,8 @@ class CalculateCarrierBudget:
                 site=downlink_site,
                 interference=self._densities(down.interference, "downlink", auto, [a.downlink.density_dbhz for a in adjacent]),
                 antenna_noise_temperature_k=down.antenna_noise_temperature_k,
-                lnb_noise_figure_db=down.lnb_noise_figure_db,
-                lnb_temperature_k=down.lnb_temperature_k,
+                lnb_noise_figure_db=lnb_noise_figure_db,
+                lnb_temperature_k=lnb_temperature_k,
                 reference_temperature_k=down.reference_temperature_k,
                 mean_radiating_temperature_k=down.mean_radiating_temperature_k,
                 spillover_noise_k=typical_spillover_noise_k(down.site.frequency_ghz),

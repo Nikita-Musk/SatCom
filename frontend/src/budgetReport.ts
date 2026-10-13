@@ -359,6 +359,7 @@ const ASSUMPTION_LABELS: Record<string, string> = {
   'interference.co_channel': 'Помеха от совмещённого канала (Csat/CCIo)',
   antenna_noise_temperature_k: 'Шумовая температура антенны (ясное небо)',
   lnb_noise_figure_db: 'Шум-фактор LNB',
+  lnb_temperature_k: 'Шумовая температура LNB',
   type: 'Усилитель транспондера',
   carriers: 'Несущих в транспондере (по занятой полосе)',
   ibo_total_db: 'Input back-off total',

@@ -1,6 +1,7 @@
 import pytest
 
 from app.calculations.station_losses import (
+    typical_lnb,
     MAX_POINTING_ERROR_DEG,
     band_of,
     beamwidth_3db_deg,
@@ -65,3 +66,11 @@ class TestMispointing:
             mispointing_loss_db(1.0, 12.0, -0.1)
         with pytest.raises(ValueError):
             beamwidth_3db_deg(0.0, 12.0)
+
+
+class TestLnb:
+    def test_by_band(self):
+        assert typical_lnb(3.9) == ("temperature", 25.0)
+        assert typical_lnb(11.5) == ("noise_figure", 0.8)
+        assert typical_lnb(19.0) == ("noise_figure", 1.0)
+        assert typical_lnb(7.5) == ("noise_figure", 1.0)
