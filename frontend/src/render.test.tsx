@@ -45,7 +45,7 @@ describe('required fields and AUTO', () => {
 
   it('shows only the required fields in the quick form', () => {
     const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
-    for (const optional of ['Coupling loss', 'Antenna mispoint loss', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo', 'System margin', 'Шум-фактор LNB']) {
+    for (const optional of ['Coupling loss', 'Antenna mispoint loss', 'Ошибка наведения', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo', 'System margin', 'Шум-фактор LNB']) {
       expect(html, optional).not.toContain(optional)
     }
     for (const required of ['Широта', 'Частота', 'Диаметр антенны', 'SFD reference', 'EIRP насыщения', 'Полоса транспондера', 'Модуляция', 'Общая доступность']) {
@@ -55,7 +55,9 @@ describe('required fields and AUTO', () => {
 
   it('shows the optional fields with an AUTO placeholder in the full form', () => {
     const uplink = text(renderToString(<BudgetUplinkInputs {...props} />))
-    for (const label of ['Coupling loss', 'Antenna mispoint loss', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo']) expect(uplink).toContain(label)
+    for (const label of ['КПД антенны', 'HPA C/IMo', 'Csat/ACIo']) expect(uplink).toContain(label)
+    // coupling loss и ошибка наведения — под капотом: пользователь выбирает только VSAT или HUB
+    for (const hidden of ['Coupling loss', 'Antenna mispoint loss', 'Ошибка наведения антенны']) expect(uplink, hidden).not.toContain(hidden)
     expect(uplink).toContain('placeholder="AUTO"')
     expect(uplink).toContain('AUTO (SSPA)')
     const downlink = text(renderToString(<BudgetDownlinkInputs {...props} />))
@@ -374,7 +376,8 @@ describe('carriers in the transponder input', () => {
   it('is offered in the full form with the typical point explained, and not in the quick one', () => {
     const full = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(full).toContain('Несущих в транспондере')
-    expect(full).toContain('IBO 6 / OBO 3.5 дБ и C/IM 21 дБ')
+    expect(full).toContain('IBO 5 / OBO 3 дБ и C/IM 20 дБ')
+    expect(full).toContain('PEB = BW (balanced link)')
     expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))).not.toContain('Несущих в транспондере')
   })
 })
@@ -515,7 +518,7 @@ describe('station type, interference and HPA hints in the inputs', () => {
     const html = text(renderToString(<BudgetUplinkInputs {...props} />))
     expect(html).toContain('0 дБ для одной несущей на HPA, 1 дБ для нескольких')
     expect(html).toContain('AUTO: 140 дБ·Гц')
-    expect(html).toContain('AUTO: по типу станции — VSAT 0.3 дБ, HUB 1 дБ')
+    expect(html).toContain('Единственное, что нужно указать о станции')
   })
 
   it('the report says how much fade a power control would have to compensate', () => {

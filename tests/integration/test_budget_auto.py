@@ -128,8 +128,8 @@ class TestAssumptions:
         assert found["uplink.hpa_c_over_imo_dbhz"]["value"] == 140.0 and found["uplink.hpa_c_over_imo_dbhz"]["source"] == "typical"
         # carrier 10 Мбит/с занимает малую часть транспондера 36 МГц → в нём есть другие несущие, интермодуляция считается
         assert found["transponder.carriers"]["source"] == "computed"
-        assert found["transponder.operating_point"]["source"] == "computed"  # баланс мощности и полосы
-        assert found["transponder.c_over_im_db"]["source"] == "typical"
+        assert found["transponder.ibo_total_db"]["value"] == 5.0 and found["transponder.obo_total_db"]["value"] == 3.0
+        assert found["transponder.c_over_im_db"]["source"] == "computed"
         alone = assumptions(post(client, single_carrier(minimal())))
         assert alone["transponder.c_over_im_db"]["source"] == "not_accounted" and alone["transponder.c_over_im_db"]["value"] is None
 

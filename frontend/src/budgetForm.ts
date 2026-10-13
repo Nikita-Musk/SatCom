@@ -88,6 +88,7 @@ export interface BudgetForm {
   obo_total_db: string // AUTO
   c_over_im_db: string // AUTO: нет интермодуляции (одна несущая) или по рабочей точке (несколько)
   carriers: string // AUTO: 1
+  balanced: boolean // несущая делит транспондер: подобрать точку PEB = BW вместо IBO 5 / OBO 3
 
   modem_id: string // AUTO: стандарт ниже
   standard: string // обязательно: DVB-S2 или DVB-S2X
@@ -190,6 +191,7 @@ export const defaultBudgetForm: BudgetForm = {
   obo_total_db: '',
   c_over_im_db: '',
   carriers: '',
+  balanced: false,
 
   modem_id: '',
   standard: 'DVB-S2',
@@ -409,6 +411,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         obo_total_db: optional(f.obo_total_db, 'OBO total'),
         c_over_im_db: optional(f.c_over_im_db, 'C/IM транспондера'),
         carriers: optional(f.carriers, 'Несущих в транспондере'),
+        balanced: f.balanced ? true : undefined,
       },
     },
     carrier: {
@@ -517,6 +520,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     obo_total_db: text(t.obo_total_db),
     c_over_im_db: text(t.c_over_im_db),
     carriers: text(t.carriers),
+    balanced: t.balanced === true,
 
     modem_id: text(c.modem_id),
     standard: c.standard ?? 'DVB-S2',

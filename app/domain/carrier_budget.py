@@ -215,6 +215,7 @@ class TransponderSpec:
     balanced_bandwidth_share: float | None = None
     # В режиме balanced C/IM, если не задан, берётся по OBO: типовая точка и закон третьего порядка (+2 дБ на дБ)
     c_over_im_follows_back_off: bool = False
+    backoff_is_typical: bool = False  # IBO/OBO выбраны автоматически (типовая точка), а не заданы пользователем
 
     def __post_init__(self) -> None:
         validate_finite(
@@ -595,6 +596,8 @@ class CarrierBudget:
         self.transponder_backoff = resolve_backoff(
             transponder.kind, carrier.modcod, transponder.ibo_total_db, transponder.obo_total_db
         )
+        if transponder.backoff_is_typical and self.transponder_backoff.source == "input":
+            self.transponder_backoff = replace(self.transponder_backoff, source="typical")
         self.hpa_backoff = resolve_backoff(uplink.hpa_type, carrier.modcod, None, uplink.hpa_output_backoff_db)
         if uplink.hpa_backoff_is_typical and self.hpa_backoff.source == "curve":
             self.hpa_backoff = replace(self.hpa_backoff, source="typical")

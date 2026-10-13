@@ -262,3 +262,24 @@ describe('station type and the switch for typical interference', () => {
     expect(fromBudgetRequest(toBudgetRequest(form)).uplink_density.none).toBe(true)
   })
 })
+
+describe('the balanced option of a shared transponder', () => {
+  it('is off by default and not sent', () => {
+    expect(defaultBudgetForm.balanced).toBe(false)
+    expect(toBudgetRequest(defaultBudgetForm).satellite.transponder.balanced).toBeUndefined()
+  })
+
+  it('is sent when ticked and read back', () => {
+    const request = toBudgetRequest({ ...defaultBudgetForm, balanced: true })
+    expect(request.satellite.transponder.balanced).toBe(true)
+    expect(fromBudgetRequest(request).balanced).toBe(true)
+    expect(fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm))).balanced).toBe(false)
+  })
+
+  it('the hidden station fields still travel with a saved scenario', () => {
+    const form = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, coupling_loss_db: '0,8', pointing_error_deg: '0.1', mispoint_loss_db: '0.4' } }
+    const request = toBudgetRequest(form)
+    expect(request.uplink.site).toMatchObject({ coupling_loss_db: 0.8, pointing_error_deg: 0.1, mispoint_loss_db: 0.4 })
+    expect(fromBudgetRequest(request).uplink).toMatchObject({ coupling_loss_db: '0.8', pointing_error_deg: '0.1', mispoint_loss_db: '0.4' })
+  })
+})

@@ -137,6 +137,13 @@ class TransponderParams(BaseModel):
             "typical multi-carrier TWTA point (IBO 6, OBO 3.5 dB, C/IM 21 dB, +2 dB C/IM per dB of OBO) unless given"
         ),
     )
+    balanced: bool | None = Field(
+        None,
+        description=(
+            "For a carrier that shares the transponder and no IBO/OBO given: choose the operating point so that the "
+            "carrier's power share equals its bandwidth share (balanced link). Default: IBO 5 dB / OBO 3 dB"
+        ),
+    )
     ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived if omitted")
     obo_total_db: float | None = Field(
         None, ge=0, description="Total output back-off; derived if omitted (from the input back-off, else from the ModCod)"

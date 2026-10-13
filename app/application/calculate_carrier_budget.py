@@ -18,6 +18,8 @@ from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
 from app.calculations.transmitter import calculate_obo_from_ibo
 from app.calculations.multi_carrier import (
+    SHARED_TRANSPONDER_IBO_DB,
+    SHARED_TRANSPONDER_OBO_DB,
     TYPICAL_MULTI_CARRIER_C_OVER_IM_DB,
     TYPICAL_MULTI_CARRIER_OBO_DB,
     c_over_im_at_obo_db,
@@ -136,6 +138,7 @@ class TransponderPoint(NamedTuple):
     c_over_im_db: float | None
     balanced_share: float | None = None  # режим balanced: доля полосы несущей
     c_over_im_follows: bool = False  # C/IM по OBO в режиме balanced
+    is_typical: bool = False  # IBO/OBO — типовая точка по умолчанию
 
 
 class CalculateCarrierBudget:
@@ -272,10 +275,10 @@ class CalculateCarrierBudget:
         """
         Back-off and C/IM of the transponder.
         One carrier: as given (the back-off by the ModCod, no intermodulation).
-        Several carriers and nothing given: a balanced link — the operating point is chosen so that the carrier's
-        share of the transponder power equals its share of the bandwidth (the way a link is designed when the
-        transponder is shared in proportion to the bandwidth); the C/IM follows the output back-off (third-order
-        products, +2 dB per dB from the typical 21 dB at 3.5 dB). A given IBO or OBO fixes the point instead.
+        Several carriers and nothing given: IBO 5 dB / OBO 3 dB (the defaults of the methodology), the C/IM follows the
+        output back-off (third-order products, +2 dB per dB from the typical 21 dB at 3.5 dB). With `balanced` the point
+        is chosen instead so that the carrier's share of the transponder power equals its share of the bandwidth.
+        A given IBO or OBO fixes the point.
         Without the number of carriers it follows from the band: a carrier that takes the whole transponder is
         alone in it, a narrower one shares the transponder (while the rate itself is being searched for, one).
         """
@@ -293,6 +296,13 @@ class CalculateCarrierBudget:
         if carriers <= 1:
             return TransponderPoint(tp.ibo_total_db, tp.obo_total_db, tp.c_over_im_db)
         ibo, obo = tp.ibo_total_db, tp.obo_total_db
+        if ibo is None and obo is None and not tp.balanced:
+            ibo = auto.pick("transponder.ibo_total_db", None, SHARED_TRANSPONDER_IBO_DB, "дБ")
+            obo = auto.pick("transponder.obo_total_db", None, SHARED_TRANSPONDER_OBO_DB, "дБ")
+            c_over_im = tp.c_over_im_db
+            if c_over_im is None:
+                c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_obo_db(obo), "дБ", "computed")
+            return TransponderPoint(ibo, obo, c_over_im, is_typical=True)
         if ibo is None and obo is None:
             share = min(1.0, carrier.allocated_bandwidth_hz / (tp.bandwidth_mhz * 1e6))
             auto.note(
@@ -527,6 +537,7 @@ class CalculateCarrierBudget:
                 ibo_total_db=point.ibo_db,
                 balanced_bandwidth_share=point.balanced_share,
                 c_over_im_follows_back_off=point.c_over_im_follows,
+                backoff_is_typical=point.is_typical,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),

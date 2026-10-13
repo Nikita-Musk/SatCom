@@ -3,8 +3,10 @@ A transponder shared by several carriers (FDMA / MCPC): the operating point is s
 intermodulation, not by the modulation of one carrier.
 
 What is physics and what is a typical value:
-  * The operating point of a carrier that shares the transponder is the balanced one: its share of the transponder
-    power equals its share of the bandwidth (see CarrierBudget._transponder_point); nothing here fixes an IBO.
+  * The default operating point of a carrier that shares the transponder is IBO 5 dB / OBO 3 dB (the user's defaults,
+    in line with the practice of SatMaster Pro reports: OBO 3 dB). Optionally the balanced point can be chosen
+    instead: the carrier's share of the transponder power equals its share of the bandwidth
+    (CarrierBudget._transponder_point).
   * Third-order intermodulation power grows as the cube of the drive, the carriers as its first power, so
     C/IM improves by 2 dB for every 1 dB of additional output back-off (the factor 2 of the usual
     "C/IM ≈ … + 2·OBO" rules of thumb, e.g. ITU-R SM.1446). This is the only relation used to move a C/IM
@@ -23,6 +25,10 @@ the transponder, and the balanced point above is used.
 # Несущая считается «на весь транспондер», если её выделенная полоса не меньше этой доли полосы транспондера;
 # иначе в транспондере есть и другие несущие, и рабочую точку определяет интермодуляция
 FULL_TRANSPONDER_SHARE = 0.9
+# Рабочая точка по умолчанию для несущей, которая делит транспондер с другими (IBO / OBO, дБ)
+SHARED_TRANSPONDER_IBO_DB = 5.0
+SHARED_TRANSPONDER_OBO_DB = 3.0
+# Опорная точка закона третьего порядка для C/IM
 TYPICAL_MULTI_CARRIER_OBO_DB = 3.5
 TYPICAL_MULTI_CARRIER_C_OVER_IM_DB = 21.0
 IM3_SLOPE_DB_PER_DB = 2.0
