@@ -57,16 +57,16 @@ class TestResolveBackoff:
     def test_nothing_given_follows_the_modcod(self):
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"))
         assert b.source == "modcod"
-        assert (b.ibo_db, b.obo_db) == (0.0, 0.3)  # одна несущая QPSK через TWTA: IBO 0 / OBO 0.3 дБ
+        assert (b.ibo_db, b.obo_db) == (pytest.approx(2.5), 1.0)  # одна несущая на весь транспондер: OBO не меньше 1 дБ
 
     @pytest.mark.parametrize(
         "modulation, fec, ibo, obo",
-        [("QPSK", "1/2", 0.0, 0.3), ("QPSK", "9/10", 0.0, 0.3), ("8PSK", "3/4", 1.0, 0.4), ("16APSK", "3/4", 4.0, 1.6), ("32APSK", "9/10", 7.0, 3.2)],
+        [("QPSK", "1/2", 2.5, 1.0), ("QPSK", "9/10", 2.5, 1.0), ("8PSK", "3/4", 2.5, 1.0), ("16APSK", "3/4", 4.0, 1.6), ("32APSK", "9/10", 7.0, 3.2)],
     )
     def test_a_single_carrier_through_a_twta_follows_the_published_optimum(self, modulation, fec, ibo, obo):
-        # EBU Technical Review, January 2007 (Bertella et al.): QPSK 0/0.3, 8PSK 1/0.4, 16APSK 4/1.6, 32APSK 7/3.2
+        # EBU Technical Review 2007 (QPSK 0/0.3, 8PSK 1/0.4, 16APSK 4/1.6, 32APSK 7/3.2), OBO не меньше 1 дБ на весь транспондер
         b = resolve_backoff("TWTA", modcod(modulation, fec))
-        assert (b.ibo_db, b.obo_db, b.source) == (ibo, obo, "modcod")
+        assert (b.ibo_db, b.obo_db, b.source) == (pytest.approx(ibo), pytest.approx(obo), "modcod")
 
     @pytest.mark.parametrize(
         "modulation, fec, ibo",
@@ -77,7 +77,7 @@ class TestResolveBackoff:
 
     def test_higher_order_modulations_get_more_back_off(self):
         values = [resolve_backoff("TWTA", modcod(m, "3/4")).obo_db for m in ("QPSK", "8PSK", "16APSK", "32APSK")]
-        assert values == sorted(values) and len(set(values)) == 4
+        assert values == sorted(values) and values == [1.0, 1.0, 1.6, 3.2]
 
     def test_a_higher_code_rate_gets_more_back_off_from_the_table(self):
         assert resolve_backoff("SSPA", modcod("16APSK", "9/10")).ibo_db > resolve_backoff("SSPA", modcod("16APSK", "2/3")).ibo_db
@@ -117,7 +117,7 @@ class TestSingleCarrierCharacteristic:
         from app.calculations.single_carrier import single_carrier_twta_point
         from app.calculations.dvbs2x import recommended_ibo_s2x_db
 
-        assert single_carrier_twta_point("8APSK", "5/9-L") == (1.0, 0.4)
+        assert single_carrier_twta_point("8APSK", "5/9-L") == single_carrier_twta_point("8PSK", "2/3")
         ibo, obo = single_carrier_twta_point("64APSK", "7/9")
         assert ibo == recommended_ibo_s2x_db("64APSK", "7/9") and obo > 3.2
 
@@ -125,3 +125,21 @@ class TestSingleCarrierCharacteristic:
         from app.calculations.single_carrier import single_carrier_twta_point
 
         assert single_carrier_twta_point("8-QAM", "3/4") is None
+
+
+class TestOneDecibelFloor:
+    def test_the_inverse_characteristic(self):
+        from app.calculations.single_carrier import SINGLE_CARRIER_TWTA_POINTS, single_carrier_twta_ibo_db, single_carrier_twta_obo_db
+
+        for ibo, obo in SINGLE_CARRIER_TWTA_POINTS.values():
+            assert single_carrier_twta_ibo_db(obo) == pytest.approx(ibo)
+        for obo in (0.35, 1.0, 2.0, 4.0, 6.0):
+            assert single_carrier_twta_obo_db(single_carrier_twta_ibo_db(obo)) == pytest.approx(obo)
+
+    def test_qpsk_and_8psk_are_held_one_decibel_below_saturation_the_rest_keep_their_optimum(self):
+        from app.calculations.single_carrier import MIN_OPERATING_OBO_DB, single_carrier_twta_point
+
+        assert MIN_OPERATING_OBO_DB == 1.0
+        assert single_carrier_twta_point("QPSK", "1/2")[1] == 1.0
+        assert single_carrier_twta_point("8PSK", "3/4")[1] == 1.0
+        assert single_carrier_twta_point("16APSK", "3/4") == (4.0, 1.6)

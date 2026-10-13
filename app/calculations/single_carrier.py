@@ -13,6 +13,9 @@ point — the one that minimises the sum of the non-linear degradation and the o
 
 QPSK and 8PSK have a nearly constant envelope and run close to saturation. 16APSK and 32APSK need more
 back-off, or pre-distortion in the modulator, which lets them run closer to saturation (not covered here).
+The practical rule for a carrier that takes the whole transponder is an output back-off of at least 1 dB:
+QPSK and 8PSK are therefore run at OBO 1 dB (the measured optimum is closer to saturation), 16APSK and 32APSK at
+their higher measured optimum.
 With several carriers in the transponder the back-off is set by the intermodulation instead: enter the
 input/output back-off and the C/IM of the transponder yourself.
 
@@ -30,6 +33,8 @@ SINGLE_CARRIER_TWTA_POINTS: dict[str, tuple[float, float]] = {
     "16APSK": (4.0, 1.6),
     "32APSK": (7.0, 3.2),
 }
+# Практическая нижняя граница OBO несущей на весь транспондер, дБ (запас от насыщения: ALC, стабильность)
+MIN_OPERATING_OBO_DB = 1.0
 _SAME_AS = {"8APSK": "8PSK"}  # 8APSK-L (DVB-S2X) — почти постоянная огибающая, как 8PSK
 
 
@@ -45,12 +50,29 @@ def single_carrier_twta_obo_db(ibo_db: float) -> float:
     return y1 + (y1 - y0) / (x1 - x0) * (ibo_db - x1)
 
 
+def single_carrier_twta_ibo_db(obo_db: float) -> float:
+    """Input back-off of the reference TWTA that gives the output back-off (inverse of the characteristic)."""
+    points = sorted(SINGLE_CARRIER_TWTA_POINTS.values())
+    if obo_db <= points[0][1]:
+        return points[0][0]
+    for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False):
+        if obo_db <= y1:
+            return x0 + (x1 - x0) * (obo_db - y0) / (y1 - y0)
+    (x0, y0), (x1, y1) = points[-2], points[-1]
+    return x1 + (x1 - x0) / (y1 - y0) * (obo_db - y1)
+
+
 def single_carrier_twta_point(modulation: str, fec_rate: str) -> tuple[float, float] | None:
     """(IBO, OBO) of a single carrier through a TWTA, or None if the modulation is not known here."""
     family = _SAME_AS.get(modulation, modulation)
     if family in SINGLE_CARRIER_TWTA_POINTS:
-        return SINGLE_CARRIER_TWTA_POINTS[family]
-    if (modulation, fec_rate) in DVBS2X_NEW_MODCODS:  # 64/128/256APSK: оценка IBO
+        ibo, obo = SINGLE_CARRIER_TWTA_POINTS[family]
+    elif (modulation, fec_rate) in DVBS2X_NEW_MODCODS:  # 64/128/256APSK: оценка IBO
         ibo = recommended_ibo_s2x_db(modulation, fec_rate)
-        return ibo, single_carrier_twta_obo_db(ibo)
-    return None
+        obo = single_carrier_twta_obo_db(ibo)
+    else:
+        return None
+    if obo < MIN_OPERATING_OBO_DB:
+        # Оптимум замера лежит у самого насыщения; на практике несущую на весь транспондер держат не ближе 1 дБ
+        return single_carrier_twta_ibo_db(MIN_OPERATING_OBO_DB), MIN_OPERATING_OBO_DB
+    return ibo, obo

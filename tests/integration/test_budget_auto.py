@@ -33,6 +33,12 @@ def minimal():
     }
 
 
+def single_carrier(data):
+    """The same request with one carrier in the transponder (no intermodulation of other carriers)."""
+    data["satellite"]["transponder"]["carriers"] = 1
+    return data
+
+
 def post(client, data, expected=200):
     response = client.post("/api/v1/budget", json=data)
     assert response.status_code == expected, response.text
@@ -106,8 +112,13 @@ class TestAssumptions:
 
     def test_effects_that_are_left_out_are_marked_as_not_accounted(self, client):
         found = assumptions(post(client, minimal()))
-        for key in ("uplink.interference", "downlink.interference", "uplink.hpa_c_over_imo_dbhz", "transponder.c_over_im_db"):
+        for key in ("uplink.interference", "downlink.interference", "uplink.hpa_c_over_imo_dbhz"):
             assert found[key]["source"] == "not_accounted" and found[key]["value"] is None, key
+        # carrier 10 Мбит/с занимает малую часть транспондера 36 МГц → в нём есть другие несущие, интермодуляция считается
+        assert found["transponder.carriers"]["source"] == "computed"
+        assert found["transponder.c_over_im_db"]["source"] == "computed"
+        alone = assumptions(post(client, single_carrier(minimal())))
+        assert alone["transponder.c_over_im_db"]["source"] == "not_accounted" and alone["transponder.c_over_im_db"]["value"] is None
 
     def test_neutral_zero_defaults_are_not_listed(self, client):
         found = assumptions(post(client, minimal()))
@@ -134,6 +145,7 @@ class TestAssumptions:
         data["uplink"]["interference"] = data["downlink"]["interference"] = {"adjacent_channel_dbhz": 142.0, "adjacent_satellite_dbhz": 110.0, "co_channel_dbhz": 115.0}
         data["uplink"]["hpa_c_over_imo_dbhz"] = 140.0
         data["satellite"]["transponder"]["c_over_im_db"] = 18.0
+        data["satellite"]["transponder"]["carriers"] = 1
         assert assumptions(post(client, data)) == {}
 
 
@@ -213,7 +225,7 @@ class TestAutomaticValues:
 
 class TestInterferenceIsOptional:
     def test_without_densities_no_interference_is_reported(self, client):
-        for case in post(client, minimal())["cases"]:
+        for case in post(client, single_carrier(minimal()))["cases"]:
             for leg in ("uplink", "downlink", "end_to_end"):
                 interference = case[leg]["interference"]
                 assert interference["adjacent_channel_db"] is None
@@ -241,7 +253,7 @@ class TestInterferenceIsOptional:
 
     def test_the_report_stays_valid_json(self, client):
         # раньше «бесконечная» помеха ломала JSON; теперь вместо неё null
-        assert client.post("/api/v1/budget", json=minimal()).json()["cases"][0]["end_to_end"]["c_over_i_db"] is None
+        assert client.post("/api/v1/budget", json=single_carrier(minimal())).json()["cases"][0]["end_to_end"]["c_over_i_db"] is None
 
 
 class TestBackwardCompatibility:

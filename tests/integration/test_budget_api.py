@@ -198,13 +198,14 @@ class TestAutomaticBackoff:
     def automatic(self, budget_data):
         t = budget_data["satellite"]["transponder"]
         del t["ibo_total_db"], t["obo_total_db"], t["c_over_im_db"]
+        t["carriers"] = 1  # одна несущая: рабочая точка по ModCod, без интермодуляции
         return budget_data
 
     def test_everything_can_be_left_to_the_program(self, client, automatic):
         body = post(client, automatic)
         d = body["derived"]
         assert d["transponder_backoff_source"] == "modcod" and d["hpa_backoff_source"] == "modcod"
-        assert (d["transponder_ibo_db"], d["transponder_obo_db"]) == (0.0, 0.3)  # QPSK 3/4, одна несущая через TWTA
+        assert (d["transponder_ibo_db"], d["transponder_obo_db"]) == (2.5, 1.0)  # QPSK 3/4, одна несущая на весь транспондер: OBO 1 дБ
         assert body["link_works"] is True
 
     def test_there_is_no_intermodulation_without_c_over_im(self, client, automatic):

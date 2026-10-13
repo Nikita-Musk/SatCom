@@ -215,3 +215,17 @@ describe('neighbours and cross-polar reuse in the report', () => {
     expect(find('frequency_reuse.station_xpd_db').value).toContain('30')
   })
 })
+
+describe('carriers in the transponder in the AUTO list', () => {
+  it('names the choice made from the carrier band', () => {
+    const row = describeAssumption({ key: 'transponder.carriers', value: 'несколько (несущая уже транспондера)', unit: '', source: 'computed' })
+    expect(row.label).toBe('Транспондер: Несущих в транспондере (по занятой полосе)')
+    expect(row.value).toContain('несколько')
+  })
+
+  it('names the typical multi-carrier back-off', () => {
+    const row = describeAssumption({ key: 'transponder.obo_total_db', value: 3.5, unit: 'дБ', source: 'typical' })
+    expect(row.label).toBe('Транспондер: Output back-off total')
+    expect(row.value).toBe('3,5 дБ')
+  })
+})

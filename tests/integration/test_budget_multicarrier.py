@@ -42,10 +42,11 @@ class TestFormula:
 
 
 class TestMultiCarrierTransponder:
-    def test_one_carrier_is_the_old_behaviour(self, client, automatic):
-        single = post(client, automatic)
+    def test_one_carrier_has_the_single_carrier_point_and_no_intermodulation(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 1
-        assert post(client, automatic) == single
+        body = post(client, automatic)
+        assert body["derived"]["transponder_backoff_source"] == "modcod"
+        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] is None
 
     def test_several_carriers_get_the_typical_point_and_its_intermodulation(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 4
@@ -60,7 +61,7 @@ class TestMultiCarrierTransponder:
 
     def test_the_intermodulation_costs_power_at_the_same_operating_point(self, client, automatic):
         # то же IBO/OBO, но без интермодуляции (одна несущая) и с ней (несколько несущих)
-        automatic["satellite"]["transponder"] |= {"ibo_total_db": 6.0, "obo_total_db": 3.5}
+        automatic["satellite"]["transponder"] |= {"ibo_total_db": 6.0, "obo_total_db": 3.5, "carriers": 1}
         without = post(client, automatic)["station_power"]["hpa_power_w"]
         automatic["satellite"]["transponder"]["carriers"] = 4
         assert post(client, automatic)["station_power"]["hpa_power_w"] > without
@@ -96,3 +97,43 @@ class TestMultiCarrierTransponder:
         automatic["satellite"]["transponder"]["carriers"] = 5
         saved = client.post("/api/v1/scenarios", json={"name": "MC", "request": automatic}).json()
         assert saved["request"]["satellite"]["transponder"]["carriers"] == 5
+
+
+class TestSingleOrSharedDecidedByTheBand:
+    """Without the number of carriers: a carrier that takes the whole transponder is alone in it."""
+
+    def whole_transponder(self, data):
+        # QPSK 3/4: η = 1.487 → 36 МГц / 1.3 (spacing) ≈ 27.7 Мбод ≈ 41 Мбит/с занимают весь транспондер
+        data["carrier"]["information_rate_mbps"] = 41.0
+        return data
+
+    def test_a_carrier_on_the_whole_transponder_is_alone_with_obo_1_db(self, client, automatic):
+        body = post(client, self.whole_transponder(automatic))
+        assert (body["derived"]["transponder_ibo_db"], body["derived"]["transponder_obo_db"]) == (pytest.approx(2.5), 1.0)
+        notes = assumptions(body)
+        assert "одна" in notes["transponder.carriers"]["value"]
+        assert "transponder.c_over_im_db" in notes and notes["transponder.c_over_im_db"]["value"] is None  # интермодуляции нет
+
+    def test_a_narrower_carrier_shares_the_transponder(self, client, automatic):
+        body = post(client, automatic)  # 10 Мбит/с — четверть транспондера
+        assert (body["derived"]["transponder_ibo_db"], body["derived"]["transponder_obo_db"]) == (6.0, 3.5)
+        assert "несколько" in assumptions(body)["transponder.carriers"]["value"]
+        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(21.0, abs=0.01)
+
+    def test_the_boundary_is_90_percent_of_the_transponder(self, client, automatic):
+        automatic["carrier"]["information_rate_mbps"] = 38.0  # выделено ≈ 33.2 МГц ≈ 92 %
+        assert "одна" in assumptions(post(client, automatic))["transponder.carriers"]["value"]
+        automatic["carrier"]["information_rate_mbps"] = 36.0  # выделено ≈ 31.5 МГц ≈ 87 %
+        assert "несколько" in assumptions(post(client, automatic))["transponder.carriers"]["value"]
+
+    def test_the_given_number_of_carriers_wins(self, client, automatic):
+        automatic["satellite"]["transponder"]["carriers"] = 1
+        body = post(client, automatic)  # узкая несущая, но пользователь сказал «одна»
+        assert body["derived"]["transponder_obo_db"] == 1.0 and "transponder.carriers" not in assumptions(body)
+
+    def test_while_the_rate_is_searched_the_decision_does_not_jump(self, client, automatic):
+        automatic["carrier"]["information_rate_mbps"] = None
+        automatic["uplink"]["hpa_power_w"] = 100.0
+        automatic["solve_for"] = "information_rate"
+        body = post(client, automatic)
+        assert body["derived"]["transponder_obo_db"] == 1.0  # поиск ведётся для одной несущей на весь транспондер

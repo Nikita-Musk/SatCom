@@ -44,6 +44,7 @@ def clean(budget_data):
     budget_data["downlink"].pop("interference")
     budget_data["downlink"]["site"]["antenna_diameter_m"] = 7.0
     budget_data["satellite"]["transponder"].pop("c_over_im_db")
+    budget_data["satellite"]["transponder"]["carriers"] = 1
     return budget_data
 
 
@@ -84,6 +85,7 @@ class TestBudgetWithDvbs2x:
         budget_data["carrier"] |= {"standard": "DVB-S2X", "modulation": "256APSK", "fec_rate": "3/4"}
         for key in ("ibo_total_db", "obo_total_db", "c_over_im_db"):
             budget_data["satellite"]["transponder"].pop(key)
+        budget_data["satellite"]["transponder"]["carriers"] = 1
         body = post(client, budget_data)
         assert body["derived"]["transponder_backoff_source"] == "modcod"
         assert body["derived"]["transponder_ibo_db"] == pytest.approx(12.5)

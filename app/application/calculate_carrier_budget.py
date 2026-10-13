@@ -22,6 +22,7 @@ from app.calculations.multi_carrier import (
     TYPICAL_MULTI_CARRIER_IBO_DB,
     TYPICAL_MULTI_CARRIER_OBO_DB,
     c_over_im_at_obo_db,
+    fills_transponder,
 )
 from app.calculations.station_losses import mispointing_loss_db, typical_coupling_loss_db, typical_mispointing_loss_db
 from app.domain.adjacent_satellite import (
@@ -224,13 +225,28 @@ class CalculateCarrierBudget:
         )
 
     @staticmethod
-    def _transponder_backoff(tp: TransponderParams, auto: AutoInputs) -> tuple[float | None, float | None, float | None]:
+    def _transponder_backoff(
+        tp: TransponderParams, auto: AutoInputs, carrier: CarrierSpec, rate_is_unknown: bool
+    ) -> tuple[float | None, float | None, float | None]:
         """
         Back-off and C/IM of the transponder. One carrier: as given (the back-off by the ModCod, no intermodulation).
         Several carriers: the typical multi-carrier TWTA point for whatever is not given, and the C/IM that goes
         with the output back-off (third-order products: +2 dB per dB).
+        Without the number of carriers it follows from the band: a carrier that takes the whole transponder is
+        alone in it, a narrower one shares the transponder (while the rate itself is being searched for, one).
         """
-        if (tp.carriers or 1) <= 1:
+        carriers = tp.carriers
+        if carriers is None:
+            alone = rate_is_unknown or fills_transponder(carrier.allocated_bandwidth_hz, tp.bandwidth_mhz * 1e6)
+            carriers = 1 if alone else 2
+            if not rate_is_unknown:
+                auto.note(
+                    "transponder.carriers",
+                    "одна (несущая занимает весь транспондер)" if alone else "несколько (несущая уже транспондера)",
+                    "",
+                    "computed",
+                )
+        if carriers <= 1:
             return tp.ibo_total_db, tp.obo_total_db, tp.c_over_im_db
         ibo, obo = tp.ibo_total_db, tp.obo_total_db
         if ibo is None and obo is None:
@@ -380,7 +396,7 @@ class CalculateCarrierBudget:
         uplink_site = self._site(up.site, "uplink", auto, propagation)
         downlink_site = self._site(down.site, "downlink", auto, propagation)
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
-        ibo_total, obo_total, c_over_im = self._transponder_backoff(tp, auto)
+        ibo_total, obo_total, c_over_im = self._transponder_backoff(tp, auto, carrier, c.information_rate_mbps is None)
         if up.hpa_c_over_imo_dbhz is None:
             auto.note("uplink.hpa_c_over_imo_dbhz", None, "дБ·Гц", "not_accounted")
         if c_over_im is None:
