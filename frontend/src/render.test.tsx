@@ -376,3 +376,19 @@ describe('carriers in the transponder input', () => {
     expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))).not.toContain('Несущих в транспондере')
   })
 })
+
+describe('modem choice and the default', () => {
+  const modems = [{ id: 3, name: 'Test Modem', manufacturer: 'Acme', source: 'synthetic datasheet', modcod_count: 2, min_symbol_rate_msps: null, max_symbol_rate_msps: null }]
+
+  it('without a modem the standard is the default and the list says so', () => {
+    const html = text(renderToString(<QuickInputs {...props} modems={modems} modcods={[]} />))
+    expect(html).toContain('По умолчанию: стандарт ниже')
+    expect(html).toContain('Если нужного модема в списке нет, оставьте так')
+    expect(html).toContain('Test Modem')
+  })
+
+  it('with a modem it shows where the data come from', () => {
+    const html = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, modem_id: '3' }} update={noop} modems={modems} modcods={[]} />))
+    expect(html).toContain('Источник: synthetic datasheet')
+  })
+})

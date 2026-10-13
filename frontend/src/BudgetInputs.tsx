@@ -255,7 +255,7 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
       <label className="field">
         <span className="field-label">Модем</span>
         <select value={form.modem_id} onChange={(e) => update({ modem_id: e.target.value })}>
-          <option value="">AUTO: стандарт, выбранный ниже (идеальные пороги)</option>
+          <option value="">По умолчанию: стандарт ниже (идеальные пороги ETSI)</option>
           {modems.map((m) => (
             <option key={m.id} value={m.id}>{m.name}</option>
           ))}
@@ -268,7 +268,14 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
         options={STANDARDS}
         onChange={(standard) => update({ standard })}
       />
-      {form.modem_id !== '' && <p className="hint">Выбран модем: берутся его ModCod, стандарт не используется.</p>}
+      {form.modem_id === '' ? (
+        <p className="hint">Модем не выбран: используется стандарт (идеальные пороги ETSI). Если нужного модема в списке нет, оставьте так.</p>
+      ) : (
+        <p className="hint">
+          Выбран модем: берутся его ModCod и пределы символьной скорости, стандарт не используется.
+          {modems.find((m) => String(m.id) === form.modem_id)?.source ? ` Источник: ${modems.find((m) => String(m.id) === form.modem_id)?.source}` : ''}
+        </p>
+      )}
       <SelectField label="Модуляция" required value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
       <SelectField label="Код FEC" required value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={(fec_rate) => update({ fec_rate })} />
       <ModCodDetails modcod={modcods.find((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate)} />
