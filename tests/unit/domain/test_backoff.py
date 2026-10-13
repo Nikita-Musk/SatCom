@@ -57,27 +57,36 @@ class TestResolveBackoff:
     def test_nothing_given_follows_the_modcod(self):
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"))
         assert b.source == "modcod"
-        assert (b.ibo_db, b.obo_db) == (1.0, 0.5)  # рекомендованный IBO QPSK 3/4 = 1.0 дБ
+        assert (b.ibo_db, b.obo_db) == (0.0, 0.3)  # одна несущая QPSK через TWTA: IBO 0 / OBO 0.3 дБ
+
+    @pytest.mark.parametrize(
+        "modulation, fec, ibo, obo",
+        [("QPSK", "1/2", 0.0, 0.3), ("QPSK", "9/10", 0.0, 0.3), ("8PSK", "3/4", 1.0, 0.4), ("16APSK", "3/4", 4.0, 1.6), ("32APSK", "9/10", 7.0, 3.2)],
+    )
+    def test_a_single_carrier_through_a_twta_follows_the_published_optimum(self, modulation, fec, ibo, obo):
+        # EBU Technical Review, January 2007 (Bertella et al.): QPSK 0/0.3, 8PSK 1/0.4, 16APSK 4/1.6, 32APSK 7/3.2
+        b = resolve_backoff("TWTA", modcod(modulation, fec))
+        assert (b.ibo_db, b.obo_db, b.source) == (ibo, obo, "modcod")
 
     @pytest.mark.parametrize(
         "modulation, fec, ibo",
         [("QPSK", "1/2", 0.0), ("QPSK", "9/10", 2.0), ("8PSK", "3/4", 3.5), ("16APSK", "3/4", 6.0), ("32APSK", "9/10", 9.5)],
     )
-    def test_recommended_values_come_from_the_dvbs2_table(self, modulation, fec, ibo):
-        assert resolve_backoff("TWTA", modcod(modulation, fec)).ibo_db == ibo
+    def test_other_amplifiers_use_the_recommended_input_back_off_table(self, modulation, fec, ibo):
+        assert resolve_backoff("SSPA", modcod(modulation, fec)).ibo_db == ibo
 
     def test_higher_order_modulations_get_more_back_off(self):
         values = [resolve_backoff("TWTA", modcod(m, "3/4")).obo_db for m in ("QPSK", "8PSK", "16APSK", "32APSK")]
         assert values == sorted(values) and len(set(values)) == 4
 
-    def test_a_higher_code_rate_gets_more_back_off(self):
-        assert resolve_backoff("TWTA", modcod("16APSK", "9/10")).ibo_db > resolve_backoff("TWTA", modcod("16APSK", "2/3")).ibo_db
+    def test_a_higher_code_rate_gets_more_back_off_from_the_table(self):
+        assert resolve_backoff("SSPA", modcod("16APSK", "9/10")).ibo_db > resolve_backoff("SSPA", modcod("16APSK", "2/3")).ibo_db
 
     def test_the_amplifier_type_changes_the_output_back_off(self):
         twta = resolve_backoff("TWTA", modcod("16APSK", "3/4"))
         sspa = resolve_backoff("SSPA", modcod("16APSK", "3/4"))
-        assert twta.ibo_db == sspa.ibo_db == 6.0
-        assert twta.obo_db == pytest.approx(4.2) and sspa.obo_db == pytest.approx(5.3)
+        assert (twta.ibo_db, twta.obo_db) == (4.0, 1.6)  # измеренная рабочая точка TWTA
+        assert (sspa.ibo_db, sspa.obo_db) == (6.0, pytest.approx(5.3))  # таблица рекомендаций и характеристика SSPA
 
     def test_a_modcod_without_a_recommendation_asks_for_values(self):
         custom = ModCod("8-QAM", "3/4", 2.0, 9.0)  # не DVB-S2
@@ -88,3 +97,31 @@ class TestResolveBackoff:
     def test_negative_values_are_rejected(self):
         with pytest.raises(ValueError):
             resolve_backoff("TWTA", modcod("QPSK", "3/4"), ibo_db=-1.0)
+
+
+class TestSingleCarrierCharacteristic:
+    def test_it_passes_through_the_measured_points(self):
+        from app.calculations.single_carrier import SINGLE_CARRIER_TWTA_POINTS, single_carrier_twta_obo_db
+
+        for ibo, obo in SINGLE_CARRIER_TWTA_POINTS.values():
+            assert single_carrier_twta_obo_db(ibo) == pytest.approx(obo)
+
+    def test_it_interpolates_and_continues_the_last_slope(self):
+        from app.calculations.single_carrier import single_carrier_twta_obo_db
+
+        assert single_carrier_twta_obo_db(2.5) == pytest.approx(0.4 + (1.6 - 0.4) * 0.5)
+        slope = (3.2 - 1.6) / 3
+        assert single_carrier_twta_obo_db(10.0) == pytest.approx(3.2 + slope * 3)
+
+    def test_8apsk_is_treated_like_8psk_and_the_high_orders_get_an_estimate(self):
+        from app.calculations.single_carrier import single_carrier_twta_point
+        from app.calculations.dvbs2x import recommended_ibo_s2x_db
+
+        assert single_carrier_twta_point("8APSK", "5/9-L") == (1.0, 0.4)
+        ibo, obo = single_carrier_twta_point("64APSK", "7/9")
+        assert ibo == recommended_ibo_s2x_db("64APSK", "7/9") and obo > 3.2
+
+    def test_an_unknown_modulation_has_no_point(self):
+        from app.calculations.single_carrier import single_carrier_twta_point
+
+        assert single_carrier_twta_point("8-QAM", "3/4") is None

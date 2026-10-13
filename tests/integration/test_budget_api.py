@@ -204,7 +204,7 @@ class TestAutomaticBackoff:
         body = post(client, automatic)
         d = body["derived"]
         assert d["transponder_backoff_source"] == "modcod" and d["hpa_backoff_source"] == "modcod"
-        assert (d["transponder_ibo_db"], d["transponder_obo_db"]) == (1.0, 0.5)  # QPSK 3/4
+        assert (d["transponder_ibo_db"], d["transponder_obo_db"]) == (0.0, 0.3)  # QPSK 3/4, одна несущая через TWTA
         assert body["link_works"] is True
 
     def test_there_is_no_intermodulation_without_c_over_im(self, client, automatic):
@@ -226,7 +226,7 @@ class TestAutomaticBackoff:
         sspa = post(client, automatic)["derived"]["hpa_obo_db"]  # по умолчанию BUC — твердотельный
         automatic["uplink"]["hpa_type"] = "TWTA"
         twta = post(client, automatic)["derived"]["hpa_obo_db"]
-        assert twta == 4.2 and sspa > twta
+        assert twta == 1.6 and sspa > twta
 
     def test_a_given_output_back_off_gets_its_input_back_off_from_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"]["obo_total_db"] = 2.9

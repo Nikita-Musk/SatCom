@@ -344,9 +344,9 @@ class TestEirpDensityAndStationPower:
         gain = 20 * math.log10(3.0) + 20 * math.log10(14) + 10 * math.log10(0.65) + 20 * math.log10(math.pi * 1e9 / C)
         assert sp.antenna_gain_dbi == pytest.approx(gain)
         assert sp.flange_power_dbw == pytest.approx(EIRP_UP - gain)
-        # потери волновода 0.5 дБ + output back-off усилителя для QPSK 3/4 (IBO 1.0 → OBO 0.5 дБ у TWTA)
-        assert sp.hpa_output_backoff_db == pytest.approx(0.5)
-        assert sp.hpa_power_dbw == pytest.approx(EIRP_UP - gain + 0.5 + 0.5)
+        # потери волновода 0.5 дБ + output back-off TWTA с одной несущей QPSK (IBO 0 → OBO 0.3 дБ)
+        assert sp.hpa_output_backoff_db == pytest.approx(0.3)
+        assert sp.hpa_power_dbw == pytest.approx(EIRP_UP - gain + 0.5 + 0.3)
         assert sp.hpa_power_w == pytest.approx(10 ** (sp.hpa_power_dbw / 10))
 
     def test_hpa_backoff_and_multiple_carriers_raise_the_hpa_power(self):
@@ -552,8 +552,8 @@ class TestAutomaticBackoff:
     def test_nothing_given_follows_the_modcod(self):
         r = automatic_budget("QPSK", "3/4").evaluate(EIRP_UP, 0.2)
         assert r.transponder_backoff.source == "modcod" and r.hpa_backoff.source == "modcod"
-        assert (r.transponder_backoff.ibo_db, r.transponder_backoff.obo_db) == (1.0, 0.5)
-        assert r.hpa_backoff.obo_db == 0.5
+        assert (r.transponder_backoff.ibo_db, r.transponder_backoff.obo_db) == (0.0, 0.3)  # EBU Tech. Review 2007
+        assert r.hpa_backoff.obo_db == 0.3
 
     def test_the_back_off_grows_with_the_modulation_order(self):
         qpsk = automatic_budget("QPSK", "3/4").evaluate(EIRP_UP, 0.2)
@@ -561,12 +561,12 @@ class TestAutomaticBackoff:
         assert apsk.transponder_backoff.obo_db > qpsk.transponder_backoff.obo_db
         assert apsk.station_power.hpa_output_backoff_db > qpsk.station_power.hpa_output_backoff_db
         # больший back-off HPA → больше требуемая мощность HPA при той же EIRP
-        assert apsk.station_power.hpa_power_dbw - qpsk.station_power.hpa_power_dbw == pytest.approx(4.2 - 0.5)
+        assert apsk.station_power.hpa_power_dbw - qpsk.station_power.hpa_power_dbw == pytest.approx(1.6 - 0.3)
 
     def test_the_transponder_total_output_power_follows_the_automatic_back_off(self):
         r = automatic_budget("16APSK", "3/4").evaluate(EIRP_UP, 0.2)
         clear = r.case("Clear").downlink
-        transponder_power = 50.0 - 4.2
+        transponder_power = 50.0 - 1.6
         assert r.space_segment.power_used_pct == pytest.approx(
             10 ** ((clear.eirp_per_carrier_dbw - transponder_power) / 10) * 100
         )

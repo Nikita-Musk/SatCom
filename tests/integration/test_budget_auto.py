@@ -93,8 +93,9 @@ class TestAssumptions:
         found = assumptions(post(client, minimal()))
         assert found["uplink.polarization_tilt_deg"]["value"] == 45.0
         assert found["uplink.antenna_efficiency"]["value"] == 0.65
-        assert found["uplink.coupling_loss_db"]["value"] == 0.3
-        assert found["uplink.mispoint_loss_db"]["value"] == 0.5
+        assert found["uplink.coupling_loss_db"]["value"] == 0.2  # Ku, передача
+        assert found["downlink.coupling_loss_db"]["value"] == 0.4  # Ku, приём
+        assert found["uplink.mispoint_loss_db"]["value"] == pytest.approx(0.48, abs=0.01)  # 20 % ширины луча
         assert found["uplink.hpa_type"]["value"] == "SSPA"
         assert found["transponder.type"]["value"] == "TWTA"
         assert found["downlink.lnb_noise_figure_db"]["value"] == 1.0
@@ -124,8 +125,8 @@ class TestAssumptions:
 
     def test_a_fully_specified_request_has_only_the_inherent_assumptions(self, client):
         data = minimal()
-        data["uplink"]["site"].update(altitude_m=100.0, polarization_tilt_deg=45.0, antenna_efficiency=0.65, coupling_loss_db=0.3, mispoint_loss_db=0.5, other_losses_db=0.0)
-        data["downlink"]["site"].update(altitude_m=50.0, polarization_tilt_deg=45.0, antenna_efficiency=0.65, coupling_loss_db=0.3, mispoint_loss_db=0.5, other_losses_db=0.0)
+        data["uplink"]["site"].update(altitude_m=100.0, polarization_tilt_deg=45.0, antenna_efficiency=0.65, coupling_loss_db=0.2, mispoint_loss_db=0.48, other_losses_db=0.0)
+        data["downlink"]["site"].update(altitude_m=50.0, polarization_tilt_deg=45.0, antenna_efficiency=0.65, coupling_loss_db=0.4, mispoint_loss_db=0.48, other_losses_db=0.0)
         data["uplink"]["hpa_type"] = "SSPA"
         data["satellite"]["transponder"]["type"] = "TWTA"
         data["downlink"].update(antenna_noise_temperature_k=45.0, lnb_noise_figure_db=1.0)
@@ -272,3 +273,36 @@ class TestPartialInterference:
         data = minimal()
         data["downlink"]["interference"] = {}
         assert "downlink.interference" in assumptions(post(client, data))
+
+
+class TestStationLossesFollowTheStation:
+    def test_coupling_loss_follows_band_and_direction(self, client):
+        data = minimal()
+        data["uplink"]["site"]["frequency_ghz"] = 6.2  # C-band, передача
+        data["downlink"]["site"]["frequency_ghz"] = 3.9  # C-band, приём
+        found = assumptions(post(client, data))
+        assert found["uplink.coupling_loss_db"]["value"] == 0.3
+        assert found["downlink.coupling_loss_db"]["value"] == 0.5
+
+    def test_mispointing_depends_on_the_size_of_the_antenna(self, client):
+        data = minimal()
+        data["uplink"]["site"]["antenna_diameter_m"] = 0.6
+        small = assumptions(post(client, data))["uplink.mispoint_loss_db"]["value"]
+        large = assumptions(post(client, minimal()))["uplink.mispoint_loss_db"]["value"]
+        assert small < large
+
+    def test_a_given_pointing_error_becomes_the_loss(self, client):
+        data = minimal()
+        data["uplink"]["site"]["pointing_error_deg"] = 0.1  # 3.7 м, 14.2 ГГц: луч 0.399° → 12·(0.1/0.399)²
+        body = post(client, data)
+        entry = assumptions(body)["uplink.mispoint_loss_db"]
+        assert entry["source"] == "computed" and entry["value"] == pytest.approx(12 * (0.1 / 0.3993) ** 2, abs=0.01)
+        # то же, что ввести потерю напрямую
+        direct = minimal()
+        direct["uplink"]["site"]["mispoint_loss_db"] = 12 * (0.1 / (70 * 299792458 / 14.2e9 / 3.7)) ** 2
+        assert post(client, direct)["station_power"]["hpa_power_w"] == pytest.approx(body["station_power"]["hpa_power_w"], rel=1e-3)
+
+    def test_an_explicit_loss_wins_over_the_error(self, client):
+        data = minimal()
+        data["uplink"]["site"] |= {"pointing_error_deg": 0.3, "mispoint_loss_db": 0.7}
+        assert "uplink.mispoint_loss_db" not in assumptions(post(client, data))

@@ -12,8 +12,8 @@ Source = Literal["typical", "itu_map", "computed", "not_accounted"]
 # Типовые значения для необязательных данных
 TYPICAL_POLARIZATION_TILT_DEG = 45.0  # круговая: нейтральное допущение, пока поляризация не задана
 TYPICAL_ANTENNA_EFFICIENCY = 0.65
-TYPICAL_COUPLING_LOSS_DB = 0.3  # волновод / фидер станции
-TYPICAL_MISPOINT_LOSS_DB = 0.5  # ошибка наведения 20 % ширины луча: 12·0.2² = 0.48 дБ
+# Потеря связи с облучателем и потеря наведения зависят от диапазона, направления и размера антенны:
+# app/calculations/station_losses.py
 TYPICAL_HPA_TYPE = "SSPA"  # BUC — твердотельный усилитель
 TYPICAL_TRANSPONDER_TYPE = "TWTA"
 TYPICAL_ROLL_OFF = 0.20

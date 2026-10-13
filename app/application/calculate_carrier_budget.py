@@ -4,9 +4,7 @@ from app.application.auto_inputs import (
     TYPICAL_ALLOCATION_STEP_MHZ,
     TYPICAL_ANTENNA_EFFICIENCY,
     TYPICAL_ANTENNA_PATTERN,
-    TYPICAL_COUPLING_LOSS_DB,
     TYPICAL_HPA_TYPE,
-    TYPICAL_MISPOINT_LOSS_DB,
     TYPICAL_POLARIZATION_TILT_DEG,
     TYPICAL_ROLL_OFF,
     TYPICAL_SATELLITE_XPD_DB,
@@ -19,6 +17,7 @@ from app.application.auto_inputs import (
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
 from app.calculations.constants import DEFAULT_LNB_NOISE_FIGURE_DB
+from app.calculations.station_losses import mispointing_loss_db, typical_coupling_loss_db, typical_mispointing_loss_db
 from app.domain.adjacent_satellite import (
     AdjacentLegAssessment,
     AdjacentSatellite,
@@ -207,9 +206,27 @@ class CalculateCarrierBudget:
                 f"{leg}.polarization_tilt_deg", p.polarization_tilt_deg, TYPICAL_POLARIZATION_TILT_DEG, "°"
             ),
             antenna_gain_dbi=p.antenna_gain_dbi,
-            coupling_loss_db=auto.pick(f"{leg}.coupling_loss_db", p.coupling_loss_db, TYPICAL_COUPLING_LOSS_DB, "дБ"),
-            mispoint_loss_db=auto.pick(f"{leg}.mispoint_loss_db", p.mispoint_loss_db, TYPICAL_MISPOINT_LOSS_DB, "дБ"),
+            coupling_loss_db=auto.pick(
+                f"{leg}.coupling_loss_db",
+                p.coupling_loss_db,
+                typical_coupling_loss_db(p.frequency_ghz, "transmit" if leg == "uplink" else "receive"),
+                "дБ",
+            ),
+            mispoint_loss_db=CalculateCarrierBudget._mispoint_loss_db(p, leg, auto),
             other_losses_db=auto.pick(f"{leg}.other_losses_db", p.other_losses_db, 0.0, "дБ", record=False),
+        )
+
+    @staticmethod
+    def _mispoint_loss_db(p: StationSiteParams, leg: str, auto: AutoInputs) -> float:
+        """The given loss, else the loss of the given pointing error, else the typical one for this antenna and band."""
+        if p.mispoint_loss_db is not None:
+            return p.mispoint_loss_db
+        if p.pointing_error_deg is not None:
+            loss = mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz, p.pointing_error_deg)
+            auto.note(f"{leg}.mispoint_loss_db", round(loss, 3), "дБ", "computed")
+            return loss
+        return auto.pick(
+            f"{leg}.mispoint_loss_db", None, typical_mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz), "дБ"
         )
 
     @staticmethod

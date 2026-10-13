@@ -144,3 +144,20 @@ class TestItuRainCoefficients:
         k, alpha = itu838.rain_specific_attenuation_coefficients(12.0, 0.0, 90.0)
         assert float(k) == pytest.approx(0.02455, abs=1e-5)
         assert float(alpha) == pytest.approx(1.1216, abs=1e-4)
+
+
+class TestRainDepolarizationOutsideItsRange:
+    def test_a_c_band_downlink_does_not_fail_and_equals_the_4_ghz_value(self):
+        from app.domain.earth_station import GroundLocation
+        from app.domain.propagation import ItuPropagationModel, LinkGeometry, PropagationConditions
+        from app.domain.satellite import Satellite
+        from app.domain.units import Frequency
+
+        model = ItuPropagationModel()
+        geometry = LinkGeometry.between(
+            GroundLocation(5.0, 35.0), Satellite(longitude_deg=42.0, eirp_dbw=50.0, g_over_t_db_k=2.0)
+        )
+        conditions = PropagationConditions(99.9)
+        at_3_9 = model.rain_cross_polar_discrimination_db(Frequency.from_ghz(3.9), geometry, conditions, 0.5)
+        at_4 = model.rain_cross_polar_discrimination_db(Frequency.from_ghz(4.0), geometry, conditions, 0.5)
+        assert at_3_9 == at_4 and at_3_9 > 0

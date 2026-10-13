@@ -106,8 +106,19 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
           />
           <NumberField label="КПД антенны" unit="0–1" hint="AUTO: 0.65" {...text('antenna_efficiency')} />
           <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="AUTO: по диаметру и КПД" {...text('antenna_gain_dbi')} />
-          <NumberField label="Coupling loss (волновод)" unit="дБ" hint="AUTO: 0.3" {...text('coupling_loss_db')} />
-          <NumberField label="Antenna mispoint loss" unit="дБ" hint="AUTO: 0.5 (ошибка наведения 20 % ширины луча)" {...text('mispoint_loss_db')} />
+          <NumberField
+            label="Coupling loss (облучатель, OMT, волновод)"
+            unit="дБ"
+            hint="AUTO: типовое для диапазона и направления (Ku: передача 0.2, приём 0.4; C: 0.3 / 0.5; Ka: 0.65). Длинный волновод до выносного HPA добавьте сами"
+            {...text('coupling_loss_db')}
+          />
+          <NumberField
+            label="Ошибка наведения антенны"
+            unit="°"
+            hint="AUTO: 20 % ширины луча (70λ/D), но не более 0.4°. Если знаете точность своей антенны, введите её: потеря = 12·(ошибка/ширина луча)²"
+            {...text('pointing_error_deg')}
+          />
+          <NumberField label="Antenna mispoint loss" unit="дБ" hint="AUTO: по ошибке наведения выше. Заданное здесь значение главнее" {...text('mispoint_loss_db')} />
           <NumberField label="Прочие потери" unit="дБ" hint="AUTO: 0. Выигрыш от разнесения — отрицательный" {...text('other_losses_db')} />
         </>
       )}
@@ -364,8 +375,8 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           <SelectField label="Усилитель транспондера" value={form.transponder_type} options={AMPLIFIER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
           <NumberField label="G/T reference" unit="дБ/К" hint="AUTO: 0" {...flat(props, 'g_over_t_reference_db_k')} />
           <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
-          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: из OBO по характеристике усилителя, а если и OBO пусто — по ModCod" {...flat(props, 'ibo_total_db')} />
-          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по IBO или по ModCod" {...flat(props, 'obo_total_db')} />
+          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: если пусто и OBO — рабочая точка одной несущей через TWTA по ModCod (QPSK 0 дБ, 8PSK 1, 16APSK 4, 32APSK 7; EBU Tech. Review 2007). Несколько несущих в транспондере: задайте сами вместе с C/IM" {...flat(props, 'ibo_total_db')} />
+          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по IBO или по ModCod (QPSK 0.3 дБ, 8PSK 0.4, 16APSK 1.6, 32APSK 3.2 для одной несущей)" {...flat(props, 'obo_total_db')} />
           <NumberField label="C/IM транспондера" unit="дБ" hint="AUTO: интермодуляции нет (одна несущая). Для многонесущего режима задайте по данным спутника" {...flat(props, 'c_over_im_db')} />
         </>
       )}

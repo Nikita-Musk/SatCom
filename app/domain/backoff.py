@@ -6,6 +6,7 @@ from app.calculations.transmitter import (
     calculate_obo_from_ibo,
     get_recommended_ibo,
 )
+from app.calculations.single_carrier import single_carrier_twta_point
 from app.domain.waveform import ModCod
 from app.validation.validators import validate_non_negative
 
@@ -18,7 +19,9 @@ class BackOff:
     Input and output back-off of an amplifier and where they come from:
       input  — both given by the user;
       curve  — one given, the other taken from the amplifier characteristic;
-      modcod — none given: the DVB-S2 recommended input back-off of the ModCod, output via the characteristic.
+      modcod — none given: the operating point for the ModCod (a single carrier through a TWTA: the measured
+               optimum of EBU Technical Review 2007, see app/calculations/single_carrier.py; any other amplifier:
+               the recommended input back-off of the ModCod and the output back-off from its characteristic).
     """
 
     ibo_db: float
@@ -40,8 +43,10 @@ def resolve_backoff(
     """
     Operating point of an amplifier, filling in whatever is not given.
 
-    Higher-order modulations tolerate less non-linearity, so without explicit values the back-off
-    follows the ModCod (QPSK ≈ 0–2 dB, 8PSK ≈ 2.5–5, 16APSK ≈ 5–8, 32APSK ≈ 7–9.5 dB of input back-off).
+    Higher-order modulations tolerate less non-linearity, so without explicit values the back-off follows
+    the modulation. A TWTA carrying one carrier runs at the published optimum: QPSK IBO 0 / OBO 0.3 dB,
+    8PSK 1 / 0.4, 16APSK 4 / 1.6, 32APSK 7 / 3.2. With several carriers in the transponder the
+    intermodulation decides: give the back-off yourself.
     """
     if ibo_db is not None:
         validate_non_negative(ibo_db=ibo_db)
@@ -54,6 +59,11 @@ def resolve_backoff(
         return BackOff(calculate_ibo_from_obo(obo_db, amplifier_type), obo_db, "curve")
     if ibo_db is not None:
         return BackOff(ibo_db, calculate_obo_from_ibo(ibo_db, amplifier_type), "curve")
+
+    if amplifier_type.upper() == "TWTA":
+        point = single_carrier_twta_point(modcod.modulation, modcod.fec_rate)
+        if point is not None:
+            return BackOff(point[0], point[1], "modcod")
 
     try:
         recommended = get_recommended_ibo(modcod.modulation, modcod.fec_rate)

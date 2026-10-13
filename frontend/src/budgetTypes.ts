@@ -19,6 +19,7 @@ export interface BudgetSite {
   antenna_efficiency?: number
   antenna_gain_dbi?: number
   coupling_loss_db?: number
+  pointing_error_deg?: number
   mispoint_loss_db?: number
   other_losses_db?: number
 }

@@ -232,12 +232,16 @@ class ItuPropagationModel:
         conditions: PropagationConditions,
         rain_attenuation_db: float,
     ) -> float:
-        """ITU-R P.618 rain depolarization (valid to 55 GHz; elevation above 60° is evaluated at 60°)."""
+        """
+        ITU-R P.618 rain depolarization. The method is valid for 4–55 GHz and elevations up to 60°: outside
+        them the value at the nearest limit is used (below 4 GHz — C-band downlinks — that is conservative,
+        as depolarization falls with frequency).
+        """
         if rain_attenuation_db <= 0:
             return math.inf
         xpd = itur.models.itu618.rain_cross_polarization_discrimination(
             rain_attenuation_db,
-            frequency.ghz,
+            min(max(frequency.ghz, 4.0), 55.0),
             min(geometry.elevation.degrees, 60.0),
             100.0 - conditions.availability_pct,
             conditions.polarization_tilt_deg,

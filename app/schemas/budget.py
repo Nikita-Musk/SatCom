@@ -28,8 +28,15 @@ class StationSiteParams(BaseModel):
     antenna_diameter_m: float = Field(..., gt=0)
     antenna_efficiency: float | None = Field(None, gt=0, le=1, description="AUTO: 0.65")
     antenna_gain_dbi: float | None = Field(None, description="Fixed gain instead of diameter and efficiency, dBi")
-    coupling_loss_db: float | None = Field(None, ge=0, description="Waveguide / coupling loss, dB; AUTO: 0.3")
-    mispoint_loss_db: float | None = Field(None, ge=0, description="AUTO: 0.5 (pointing error of 20 % of the beamwidth)")
+    coupling_loss_db: float | None = Field(
+        None, ge=0, description="Waveguide / coupling loss, dB; AUTO: typical value for the band and the direction (transmit on the uplink)"
+    )
+    pointing_error_deg: float | None = Field(
+        None, ge=0, description="Pointing error of the antenna, degrees; the mispointing loss follows from it. Ignored when mispoint_loss_db is given"
+    )
+    mispoint_loss_db: float | None = Field(
+        None, ge=0, description="AUTO: 12·(error/beamwidth)² with the error 20 % of the beamwidth, at most 0.4° (depends on size and band)"
+    )
     other_losses_db: float | None = Field(None, description="Other path losses; site diversity gain is negative; AUTO: 0")
 
 

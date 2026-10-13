@@ -20,8 +20,9 @@ export interface SiteForm {
   antenna_diameter_m: string // обязательно
   antenna_efficiency: string // AUTO: 0.65
   antenna_gain_dbi: string // AUTO: по диаметру и КПД
-  coupling_loss_db: string // AUTO: 0.3
-  mispoint_loss_db: string // AUTO: 0.5
+  coupling_loss_db: string // AUTO: по диапазону и направлению
+  pointing_error_deg: string // AUTO: 20 % ширины луча, не более 0.4°
+  mispoint_loss_db: string // AUTO: по ошибке наведения
   other_losses_db: string // AUTO: 0
 }
 
@@ -126,6 +127,7 @@ const emptySite = (over: Partial<SiteForm>): SiteForm => ({
   antenna_efficiency: '',
   antenna_gain_dbi: '',
   coupling_loss_db: '',
+  pointing_error_deg: '',
   mispoint_loss_db: '',
   other_losses_db: '',
   ...over,
@@ -235,6 +237,7 @@ function site(f: SiteForm, name: string): BudgetSite {
     antenna_efficiency: optional(f.antenna_efficiency, `КПД антенны (${name})`),
     antenna_gain_dbi: optional(f.antenna_gain_dbi, `Усиление антенны (${name})`),
     coupling_loss_db: optional(f.coupling_loss_db, `Coupling loss (${name})`),
+    pointing_error_deg: optional(f.pointing_error_deg, `Ошибка наведения (${name})`),
     mispoint_loss_db: optional(f.mispoint_loss_db, `Mispoint loss (${name})`),
     other_losses_db: optional(f.other_losses_db, `Прочие потери (${name})`),
   }
@@ -416,6 +419,7 @@ function siteForm(s: BudgetSite): SiteForm {
     antenna_efficiency: text(s.antenna_efficiency),
     antenna_gain_dbi: text(s.antenna_gain_dbi),
     coupling_loss_db: text(s.coupling_loss_db),
+    pointing_error_deg: text(s.pointing_error_deg),
     mispoint_loss_db: text(s.mispoint_loss_db),
     other_losses_db: text(s.other_losses_db),
   }
