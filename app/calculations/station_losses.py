@@ -54,6 +54,10 @@ COUPLING_LOSS_DB: dict[str, tuple[float, float]] = {
 }
 COUPLING_LOSS_FALLBACK_DB = 0.3
 
+# Шум антенны, не относящийся к небу (перелив облучателя за край зеркала, земля, боковые лепестки), К.
+# По паспортам антенн (antenna_reference.py): C 35–39 К (среднее 37.5 → 38), Ku медиана 21 К (разброс 7–41, производители сильно расходятся)
+SPILLOVER_NOISE_K = {"C": 38.0, "Ku": 21.0}
+
 
 def band_of(frequency_ghz: float) -> str | None:
     """C, X, Ku or Ka for a frequency in GHz; None outside the commercial satellite bands."""
@@ -92,3 +96,10 @@ def mispointing_loss_db(diameter_m: float, frequency_ghz: float, pointing_error_
 
 def typical_mispointing_loss_db(diameter_m: float, frequency_ghz: float) -> float:
     return mispointing_loss_db(diameter_m, frequency_ghz, typical_pointing_error_deg(diameter_m, frequency_ghz))
+
+
+def typical_spillover_noise_k(frequency_ghz: float) -> float:
+    """Antenna noise from spillover and ground for the band (30 K outside C and Ku)."""
+    from app.calculations.constants import SPILLOVER_NOISE_K as DEFAULT
+
+    return SPILLOVER_NOISE_K.get(band_of(frequency_ghz) or "", DEFAULT)

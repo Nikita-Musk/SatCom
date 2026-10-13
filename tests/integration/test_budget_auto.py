@@ -204,9 +204,19 @@ class TestAutomaticValues:
         gas_db = body["cases"][0]["downlink"]["attenuation"]["gaseous_db"]
         surface_k = float(itur.surface_mean_temperature(6.0, 37.0).value)
         inverse = 10 ** (-gas_db / 10)
-        expected = surface_k * (1 - inverse) + 2.725 * inverse + 30.0
+        expected = surface_k * (1 - inverse) + 2.725 * inverse + 21.0  # перелив в Ku-диапазоне (11.5 ГГц) — медиана по паспортам
         assert body["derived"]["antenna_noise_k"] == pytest.approx(expected, abs=0.2)
-        assert 30.0 < body["derived"]["antenna_noise_k"] < 80.0
+        assert 20.0 < body["derived"]["antenna_noise_k"] < 80.0
+
+    def test_the_spillover_follows_the_band(self, client):
+        data = minimal()
+        data["downlink"]["site"]["frequency_ghz"] = 3.9  # C-band
+        data["uplink"]["site"]["frequency_ghz"] = 6.2
+        body = post(client, data)
+        gas_db = body["cases"][0]["downlink"]["attenuation"]["gaseous_db"]
+        surface_k = float(itur.surface_mean_temperature(6.0, 37.0).value)
+        inverse = 10 ** (-gas_db / 10)
+        assert body["derived"]["antenna_noise_k"] == pytest.approx(surface_k * (1 - inverse) + 2.725 * inverse + 38.0, abs=0.2)
 
     def test_a_given_antenna_noise_is_used(self, client):
         data = minimal()

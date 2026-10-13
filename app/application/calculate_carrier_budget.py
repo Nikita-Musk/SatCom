@@ -24,7 +24,12 @@ from app.calculations.multi_carrier import (
     c_over_im_at_obo_db,
     fills_transponder,
 )
-from app.calculations.station_losses import mispointing_loss_db, typical_coupling_loss_db, typical_mispointing_loss_db
+from app.calculations.station_losses import (
+    mispointing_loss_db,
+    typical_coupling_loss_db,
+    typical_mispointing_loss_db,
+    typical_spillover_noise_k,
+)
 from app.domain.adjacent_satellite import (
     AdjacentLegAssessment,
     AdjacentSatellite,
@@ -419,6 +424,7 @@ class CalculateCarrierBudget:
                 lnb_temperature_k=down.lnb_temperature_k,
                 reference_temperature_k=down.reference_temperature_k,
                 mean_radiating_temperature_k=down.mean_radiating_temperature_k,
+                spillover_noise_k=typical_spillover_noise_k(down.site.frequency_ghz),
             ),
             satellite_longitude_deg=request.satellite.longitude_deg,
             transponder=TransponderSpec(

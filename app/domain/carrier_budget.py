@@ -15,6 +15,7 @@ from app.calculations.constants import (
     DEFAULT_LNB_NOISE_FIGURE_DB,
     LIGHT_SPEED_KM_S,
     REFERENCE_TEMPERATURE_K,
+    SPILLOVER_NOISE_K,
 )
 from app.calculations.fspl import calculate_fspl
 from app.calculations.noise import calculate_clear_sky_antenna_noise
@@ -166,9 +167,11 @@ class DownlinkSpec:
     lnb_temperature_k: float | None = None
     reference_temperature_k: float = REFERENCE_TEMPERATURE_K  # T0 для шума фидера и LNB
     mean_radiating_temperature_k: float | None = None  # None → приземная температура по ITU-R P.1510
+    spillover_noise_k: float = SPILLOVER_NOISE_K  # шум антенны не от неба (перелив, земля), если антенна не задана
 
     def __post_init__(self) -> None:
         validate_positive_finite(reference_temperature_k=self.reference_temperature_k)
+        validate_non_negative(spillover_noise_k=self.spillover_noise_k)
         if self.antenna_noise_temperature_k is not None:
             validate_positive_finite(antenna_noise_temperature_k=self.antenna_noise_temperature_k)
         if self.mean_radiating_temperature_k is not None:
@@ -592,7 +595,7 @@ class CarrierBudget:
         )
         self.antenna_noise_is_automatic = downlink.antenna_noise_temperature_k is None
         self.antenna_noise_k = (
-            calculate_clear_sky_antenna_noise(self._clear_down.gaseous_db, self._surface_k)
+            calculate_clear_sky_antenna_noise(self._clear_down.gaseous_db, self._surface_k, self.downlink.spillover_noise_k)
             if downlink.antenna_noise_temperature_k is None
             else downlink.antenna_noise_temperature_k
         )

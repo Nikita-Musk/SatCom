@@ -104,7 +104,7 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
             hint="Для расчёта дождя. У SatMaster подписи H/V для дождя обратные — сверяйте по наклону."
             onChange={(polarization_tilt_deg) => onChange({ ...site, polarization_tilt_deg })}
           />
-          <NumberField label="КПД антенны" unit="0–1" hint="AUTO: 0.65" {...text('antenna_efficiency')} />
+          <NumberField label="КПД антенны" unit="0–1" hint="AUTO: 0.65 (паспорта антенн 1.2–3.7 м в C и Ku дают 0.63–0.69)" {...text('antenna_efficiency')} />
           <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="AUTO: по диаметру и КПД" {...text('antenna_gain_dbi')} />
           <NumberField
             label="Coupling loss (облучатель, OMT, волновод)"
@@ -458,7 +458,7 @@ export function BudgetDownlinkInputs(props: BaseProps) {
       </fieldset>
       <fieldset className="card">
         <legend>Шум приёмника</legend>
-        <NumberField label="Шум антенны (ясное небо)" unit="К" hint="AUTO: рассчитывается по газам ITU-R для места станции + 30 К перелива" {...flat(props, 'antenna_noise_temperature_k')} />
+        <NumberField label="Шум антенны (ясное небо)" unit="К" hint="AUTO: рассчитывается по газам ITU-R для места станции + шум перелива и земли по паспортам антенн (C-диапазон 38 К, Ku 21 К, иначе 30 К)" {...flat(props, 'antenna_noise_temperature_k')} />
         <ChoiceField
           label="LNB задан как"
           value={form.lnb_kind}
