@@ -114,9 +114,9 @@ class TestMultiCarrierTransponder:
         automatic["satellite"]["transponder"]["carriers"] = 3
         body = post(client, automatic)
         d, ss = body["derived"], body["space_segment"]
-        assert d["transponder_backoff_source"] == "spare_power" and d["transponder_obo_db"] == pytest.approx(3.0)
+        assert d["transponder_backoff_source"] == "spare_power" and d["transponder_obo_db"] == pytest.approx(6.0)
         assert ss["power_used_pct"] < ss["bandwidth_used_pct"]  # остаток мощности остаётся у транспондера
-        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(20.0, abs=0.01)
+        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(21.0 + 2.0 * (6.0 - 3.5), abs=0.01)
 
     def test_a_given_back_off_is_never_balanced(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "ibo_total_db": 6.0, "obo_total_db": 3.5}
@@ -188,14 +188,14 @@ class TestSingleOrSharedDecidedByTheBand:
 
     def test_a_narrower_carrier_shares_the_transponder(self, client, automatic):
         body = post(client, automatic)  # 10 Мбит/с — четверть транспондера
-        assert body["derived"]["transponder_obo_db"] == 3.0 and body["derived"]["transponder_backoff_source"] == "spare_power"
+        assert body["derived"]["transponder_obo_db"] == 6.0 and body["derived"]["transponder_backoff_source"] == "spare_power"
         assert "несколько" in assumptions(body)["transponder.carriers"]["value"]
         assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] is not None
 
     def test_the_rate_given_as_a_symbol_rate_or_a_bandwidth_is_known_too(self, client, automatic):
         automatic["carrier"].update(information_rate_mbps=None, symbol_rate_msps=6.0)
         body = post(client, automatic)
-        assert body["derived"]["transponder_obo_db"] == 3.0
+        assert body["derived"]["transponder_obo_db"] == 6.0
         assert "несколько" in assumptions(body)["transponder.carriers"]["value"]
         assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] is not None
         automatic["carrier"].update(symbol_rate_msps=None, occupied_bandwidth_mhz=8.0)
@@ -229,7 +229,7 @@ class TestSingleOrSharedDecidedByTheBand:
 
 
 class TestDefaultPointOfASharedTransponder:
-    """The point follows the link; the typical point (OBO 3 dB) is its deepest limit; the fixed methodology point on request."""
+    """The point follows the link; OBO 6 dB is its deepest limit; the fixed methodology point on request."""
 
     def test_the_default_does_not_depend_on_a_fixed_pair(self, client, demanding):
         demanding["satellite"]["transponder"]["carriers"] = 4

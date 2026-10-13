@@ -26,7 +26,7 @@ export const BACKOFF_SOURCE: Record<BackoffSource, string> = {
   curve: 'по характеристике усилителя',
   modcod: 'авто по ModCod',
   balanced: 'баланс мощности и полосы',
-  spare_power: 'предел OBO 3 дБ: у транспондера остаётся запас мощности',
+  spare_power: 'предел OBO 6 дБ: у транспондера остаётся запас мощности',
   power_limited: 'предел по ModCod: ближе к насыщению нельзя',
   typical: 'типовое по методике',
 }
@@ -170,6 +170,7 @@ export function buildReport(r: BudgetResponse): ReportSection[] {
       title: 'Вычисленные исходные данные',
       columns: ['Значение'],
       rows: [
+        ...(d.band ? [row('Диапазон расчёта (по нему типовые значения)', '', [d.band])] : []),
         row('Effective SFD', 'дБВт/м²', [d.effective_sfd_dbw_m2]),
         row(`Транспондер: input back-off total (${BACKOFF_SOURCE[d.transponder_backoff_source]})`, 'дБ', [d.transponder_ibo_db]),
         row(`Транспондер: output back-off total (${BACKOFF_SOURCE[d.transponder_backoff_source]})`, 'дБ', [d.transponder_obo_db]),

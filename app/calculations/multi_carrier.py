@@ -6,9 +6,9 @@ What is physics and what is a typical value (the full logic: .claude/reference/t
   * The operating point of the transponder is not a constant. Without IBO/OBO from the user it follows the link: the
     carrier's share of the transponder power equals its share of the bandwidth (a balanced link, PEB = BW; a lone
     carrier owns all the power), so that neither power nor bandwidth is wasted; within two limits:
-    not deeper than OBO 3 dB (SHARED_TRANSPONDER_OBO_DB, the user's typical point: a link that needs less power leaves
-    the rest to the transponder) and not closer to saturation than the modulation allows (single_carrier.py). The
-    fixed pair IBO 5 dB / OBO 3 dB is available as `balanced: false`.
+    not deeper than OBO 6 dB (PLANNED_OBO_CEILING_DB, the upper end of the typical range of a multi-carrier TWTA: a
+    link that needs less power leaves the rest to the transponder) and not closer to saturation than the modulation
+    allows (single_carrier.py). The fixed pair IBO 5 dB / OBO 3 dB is available as `balanced: false`.
   * Third-order intermodulation power grows as the cube of the drive, the carriers as its first power, so
     C/IM improves by 2 dB for every 1 dB of additional output back-off (the factor 2 of the usual
     "C/IM ≈ … + 2·OBO" rules of thumb, e.g. ITU-R SM.1446). This is the only relation used to move a C/IM
@@ -32,6 +32,10 @@ FULL_TRANSPONDER_SHARE = 0.9
 # Рабочая точка по умолчанию для несущей, которая делит транспондер с другими (IBO / OBO, дБ)
 SHARED_TRANSPONDER_IBO_DB = 5.0
 SHARED_TRANSPONDER_OBO_DB = 3.0
+# Самая глубокая рабочая точка, которую подбор планирует по линии: верх типичного диапазона OBO 3–7 дБ у лампового усилителя
+# при нескольких несущих (CPI: 3–7 дБ; satsig: OBO 3.5 при IBO 6). Если линии нужно меньше мощности, остаток остаётся
+# у транспондера. Опыт владельца: сбалансированная одиночная несущая на всю полосу получилась при IBO ≈ 6.7 / OBO ≈ 4.8
+PLANNED_OBO_CEILING_DB = 6.0
 # Опорная точка закона третьего порядка для C/IM
 TYPICAL_MULTI_CARRIER_OBO_DB = 3.5
 TYPICAL_MULTI_CARRIER_C_OVER_IM_DB = 21.0

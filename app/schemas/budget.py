@@ -203,6 +203,14 @@ SolveFor = Literal[
 
 
 class BudgetRequest(BaseModel):
+    band: Literal["C", "Ku"] | None = Field(
+        None,
+        description=(
+            "Band of the calculation. It picks the typical values (antenna gain table, mispointing table, LNB noise "
+            "figure, cross-polar/co-channel density, spillover noise) and every frequency must lie in it "
+            "(C 3.4–7.1 GHz, Ku 10.7–14.8 GHz). AUTO: the band of each station frequency"
+        ),
+    )
     uplink: UplinkParams
     downlink: DownlinkParams
     satellite: SatelliteBudgetParams
@@ -428,6 +436,7 @@ class DerivedInputsDto(BaseModel):
     required_es_n0_db: float
     uplink_availability_pct: float
     downlink_availability_pct: float
+    band: str | None = Field(None, description="Band whose typical values were used: the chosen one, else by the frequencies")
 
 
 class SolutionDto(BaseModel):

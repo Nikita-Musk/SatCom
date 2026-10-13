@@ -39,18 +39,31 @@ describe('required fields and AUTO', () => {
 
   it('marks every field of the quick form that is required', () => {
     const html = renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)
-    // 4 поля на станцию ×2, 5 у спутника, модуляция, FEC, скорость, доступность
-    expect(countStars(html)).toBe(1 + 4 * 2 + 5 + 4) // + пояснение в легенде
+    // диапазон, 4 поля на станцию ×2, 5 у спутника, модуляция, FEC, скорость, доступность
+    expect(countStars(html)).toBe(1 + 1 + 4 * 2 + 5 + 4) // + пояснение в легенде
   })
 
   it('shows only the required fields in the quick form', () => {
+    // всё необязательное — только внутри свёрнутого блока «Отладка»
     const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
-    for (const optional of ['Coupling loss', 'Antenna mispoint loss', 'Ошибка наведения', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo', 'System margin', 'Шум-фактор LNB']) {
-      expect(html, optional).not.toContain(optional)
+    const main = html.slice(0, html.indexOf('<details'))
+    for (const optional of ['Coupling loss', 'Antenna mispoint', 'Ошибка наведения', 'КПД антенны', 'HPA C/IMo', 'Csat/ACIo', 'System margin', 'Шум-фактор LNB', 'back-off total']) {
+      expect(main, optional).not.toContain(optional)
     }
-    for (const required of ['Широта', 'Частота', 'Диаметр антенны', 'SFD reference', 'EIRP насыщения', 'Полоса транспондера', 'Модуляция', 'Общая доступность']) {
+    for (const required of ['Диапазон расчёта', 'Широта', 'Частота', 'Диаметр антенны', 'SFD reference', 'EIRP насыщения', 'Полоса транспондера', 'Модуляция', 'Общая доступность']) {
       expect(html, required).toContain(required)
     }
+  })
+
+  it('has a collapsed debug block with the back-off and the values the program chooses itself', () => {
+    const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    const debug = html.slice(html.indexOf('<details'))
+    expect(debug).toContain('Отладка')
+    for (const label of ['Input back-off total', 'Output back-off total', 'Coupling loss, uplink', 'Antenna mispoint, uplink', 'Coupling loss, downlink', 'Antenna mispoint, downlink', 'System margin']) {
+      expect(debug, label).toContain(label)
+    }
+    expect(debug.match(/placeholder="AUTO"/g)?.length).toBe(7)
+    expect(debug).not.toContain(' open')
   })
 
   it('shows the optional fields with an AUTO placeholder in the full form', () => {
@@ -198,7 +211,7 @@ describe('report', () => {
   it('shows the found value above the report', () => {
     const html = text(renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />))
     expect(html).toContain('Минимальный диаметр антенны uplink')
-    expect(html).toContain('0,833 м')
+    expect(html).toContain('0,811 м')
     expect(html).toContain('Запас при этом значении')
   })
 
@@ -547,5 +560,32 @@ describe('verdict for a carrier that does not fit into the transponder', () => {
     const fine = text(renderToString(<BudgetReportView response={response} />))
     expect(fine).toContain('Связь обеспечивается на заданной доступности')
     expect(fine).not.toContain('Расчёт неосуществим')
+  })
+})
+
+describe('the band flag', () => {
+  it('is the first thing of the quick form and of the full one', () => {
+    for (const html of [
+      text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />)),
+      text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)),
+    ]) {
+      expect(html.indexOf('Диапазон расчёта')).toBeGreaterThan(-1)
+      expect(html.indexOf('Диапазон расчёта')).toBeLessThan(html.indexOf('Широта') === -1 ? Infinity : html.indexOf('Широта'))
+      expect(html).toContain('C-диапазон')
+      expect(html).toContain('Ku-диапазон')
+      expect(html).toContain('type="radio"')
+    }
+  })
+
+  it('shows the chosen band and explains what it changes', () => {
+    const c = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, band: 'C' }} update={noop} modems={[]} modcods={[]} />))
+    expect(c).toMatch(/<input type="radio"[^>]*checked=""[^>]*value="C"/)
+    expect(c).toContain('шум-фактор LNB')
+    expect(c).toContain('C 3.4–7.1 ГГц, Ku 10.7–14.8 ГГц')
+  })
+
+  it('the report names the band the typical values came from', () => {
+    const html = text(renderToString(<BudgetReportView response={{ ...response, derived: { ...response.derived, band: 'Ku' } }} />))
+    expect(html).toContain('Диапазон расчёта')
   })
 })

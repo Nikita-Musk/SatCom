@@ -17,3 +17,4 @@ class BudgetRun:
     result: BudgetResult
     assumptions: tuple[Assumption, ...] = ()
     adjacent: tuple[AdjacentSatelliteAssessment, ...] = ()
+    band: str | None = None  # диапазон, по которому подставлены типовые значения (выбранный или по частоте)

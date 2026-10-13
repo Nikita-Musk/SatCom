@@ -19,6 +19,7 @@ from app.application.budget_solver import BudgetSolver
 from app.calculations.transmitter import calculate_obo_from_ibo
 from app.calculations.multi_carrier import (
     SHARED_TRANSPONDER_IBO_DB,
+    PLANNED_OBO_CEILING_DB,
     SHARED_TRANSPONDER_OBO_DB,
     TYPICAL_MULTI_CARRIER_C_OVER_IM_DB,
     TYPICAL_MULTI_CARRIER_OBO_DB,
@@ -37,6 +38,8 @@ from app.calculations.station_typical import (
     typical_lnb_noise_figure_db,
 )
 from app.calculations.station_losses import (
+    BAND_RANGES_GHZ,
+    band_of,
     mispointing_loss_db,
     typical_mispointing_loss_db,
     typical_spillover_noise_k,
@@ -173,17 +176,27 @@ class CalculateCarrierBudget:
         """One calculation, ignoring `solve_for` (the solver calls this repeatedly)."""
         budget, assumptions, adjacent = self._build(request)
         up = request.uplink
+        band = self._band_label(request)
         if up.eirp_dbw is None and up.hpa_power_w is None:
-            return BudgetRun("sized", budget, budget.sized(), assumptions, adjacent)
+            return BudgetRun("sized", budget, budget.sized(), assumptions, adjacent, band)
         if up.eirp_dbw is not None:
-            return self._evaluated("eirp", budget, up.eirp_dbw, assumptions, adjacent)
+            return self._evaluated("eirp", budget, up.eirp_dbw, assumptions, adjacent, band)
         assert up.hpa_power_w is not None
         return self._evaluated(
-            "hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w), assumptions, adjacent
+            "hpa_power", budget, budget.eirp_for_hpa_power_w(up.hpa_power_w), assumptions, adjacent, band
         )
+
+    @staticmethod
+    def _band_label(request: BudgetRequest) -> str | None:
+        """The chosen band, else the band of the frequencies (both when they differ)."""
+        if request.band is not None:
+            return request.band
+        names = [b for b in dict.fromkeys((band_of(request.uplink.site.frequency_ghz), band_of(request.downlink.site.frequency_ghz))) if b]
+        return " / ".join(names) or None
 
     def response_of(self, run: BudgetRun) -> BudgetResponse:
         response = self._to_response(run.mode, run.budget, run.result)
+        response.derived.band = run.band
         response.adjacent_satellites = [self._adjacent(a) for a in run.adjacent]
         notes = list(run.assumptions)
         if run.result.antenna_noise_is_automatic:
@@ -200,8 +213,9 @@ class CalculateCarrierBudget:
         eirp_dbw: float,
         assumptions: tuple[Assumption, ...],
         adjacent: tuple[AdjacentSatelliteAssessment, ...],
+        band: str | None = None,
     ) -> BudgetRun:
-        return BudgetRun(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)), assumptions, adjacent)
+        return BudgetRun(mode, budget, budget.evaluate(eirp_dbw, budget.balanced_split(eirp_dbw)), assumptions, adjacent, band)
 
     # --- DTO → domain -------------------------------------------------------------------
 
@@ -219,7 +233,7 @@ class CalculateCarrierBudget:
 
     @staticmethod
     def _site(
-        p: StationSiteParams, leg: str, auto: AutoInputs, propagation: BudgetPropagation
+        p: StationSiteParams, leg: str, auto: AutoInputs, propagation: BudgetPropagation, band: str | None
     ) -> StationSite:
         """A station from the request; whatever is empty is chosen automatically and recorded."""
         altitude = (
@@ -238,7 +252,7 @@ class CalculateCarrierBudget:
         efficiency = auto.pick(
             f"{leg}.antenna_efficiency",
             p.antenna_efficiency,
-            typical_antenna_efficiency(p.antenna_diameter_m, p.frequency_ghz, direction),
+            typical_antenna_efficiency(p.antenna_diameter_m, p.frequency_ghz, direction, band),
         )
         return StationSite(
             location=GroundLocation(p.latitude_deg, p.longitude_deg, Distance(altitude)),
@@ -251,16 +265,40 @@ class CalculateCarrierBudget:
             coupling_loss_db=auto.pick(
                 f"{leg}.coupling_loss_db", p.coupling_loss_db, typical_coupling_loss_db(station_type), "дБ"
             ),
-            mispoint_loss_db=CalculateCarrierBudget._mispoint_loss_db(p, leg, auto),
+            mispoint_loss_db=CalculateCarrierBudget._mispoint_loss_db(p, leg, auto, band),
             other_losses_db=auto.pick(f"{leg}.other_losses_db", p.other_losses_db, 0.0, "дБ", record=False),
         )
 
     @staticmethod
-    def _lnb(down: DownlinkParams, auto: AutoInputs) -> tuple[float | None, float | None]:
+    def _bands(request: BudgetRequest, auto: AutoInputs) -> tuple[str | None, str | None]:
+        """
+        The band that picks the typical values (antenna gain, mispointing, LNB, interference, spillover) for the
+        uplink and downlink station: the one the user chose — every frequency must lie in it — else the band of each
+        frequency, which is recorded as an automatic choice.
+        """
+        up, down = request.uplink.site.frequency_ghz, request.downlink.site.frequency_ghz
+        chosen = request.band
+        if chosen is None:
+            band_up, band_down = band_of(up), band_of(down)
+            names = [b for b in dict.fromkeys((band_up, band_down)) if b is not None]
+            if names:
+                auto.note("band", " / ".join(names) + " (по частоте)", "", "computed")
+            return band_up, band_down
+        low, high = BAND_RANGES_GHZ[chosen]
+        for leg, frequency in (("uplink", up), ("downlink", down)):
+            if not low <= frequency <= high:
+                raise ValueError(
+                    f"The {leg} frequency {frequency:g} GHz is outside the {chosen}-band ({low:g}–{high:g} GHz): "
+                    f"choose the other band or correct the frequency"
+                )
+        return chosen, chosen
+
+    @staticmethod
+    def _lnb(down: DownlinkParams, auto: AutoInputs, band: str | None) -> tuple[float | None, float | None]:
         """The given LNB, else the typical one for the band of the downlink (recorded as an automatic choice)."""
         if down.lnb_noise_figure_db is not None or down.lnb_temperature_k is not None:
             return down.lnb_noise_figure_db, down.lnb_temperature_k
-        value = typical_lnb_noise_figure_db(down.site.frequency_ghz)
+        value = typical_lnb_noise_figure_db(down.site.frequency_ghz, band)
         return auto.pick("downlink.lnb_noise_figure_db", None, value, "дБ"), None
 
     @staticmethod
@@ -282,7 +320,7 @@ class CalculateCarrierBudget:
           * the carrier's power share equals its bandwidth share (a transponder that is neither short of power nor
             of bandwidth; a lone carrier owns all of the power: share 100 %), so the transponder's IBO follows the
             carrier's EIRP and the link closes at one point — this is how a balanced link is tuned in SatMaster;
-          * not deeper than OBO 3 dB (the typical multi-carrier point): a link that needs less power leaves the rest of
+          * not deeper than OBO 6 dB (the upper end of the typical range of a multi-carrier TWTA): a link that needs less power leaves the rest of
             the transponder power unused (PEB below BW);
           * not closer to saturation than the ModCod allows (EBU Tech. Review 2007): a link that needs more power does
             not fit (PEB above BW) — the calculation is impossible;
@@ -338,7 +376,7 @@ class CalculateCarrierBudget:
                 if lone
                 else f"доля мощности несущей = доле полосы ({share * 100:.1f} %)"
             )
-            + f"; точка следует за EIRP, не глубже OBO {SHARED_TRANSPONDER_OBO_DB:g} дБ и не ближе к насыщению, чем допускает ModCod",
+            + f"; точка следует за EIRP, не глубже OBO {PLANNED_OBO_CEILING_DB:g} дБ и не ближе к насыщению, чем допускает ModCod",
             "",
             "computed",
         )
@@ -351,11 +389,11 @@ class CalculateCarrierBudget:
                 "typical",
             )
         return TransponderPoint(
-            None, None, tp.c_over_im_db, share, follows, floor_at_modcod=True, obo_ceiling_db=SHARED_TRANSPONDER_OBO_DB
+            None, None, tp.c_over_im_db, share, follows, floor_at_modcod=True, obo_ceiling_db=PLANNED_OBO_CEILING_DB
         )
 
     @staticmethod
-    def _mispoint_loss_db(p: StationSiteParams, leg: str, auto: AutoInputs) -> float:
+    def _mispoint_loss_db(p: StationSiteParams, leg: str, auto: AutoInputs, band: str | None) -> float:
         """The given loss, else the loss of the given pointing error, else the typical one for this antenna and band."""
         if p.mispoint_loss_db is not None:
             return p.mispoint_loss_db
@@ -364,7 +402,7 @@ class CalculateCarrierBudget:
             auto.note(f"{leg}.mispoint_loss_db", round(loss, 3), "дБ", "computed")
             return loss
         direction = direction_of(leg)
-        table = methodology_mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz, direction)
+        table = methodology_mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz, direction, band)
         loss = table if table is not None else typical_mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz)
         return auto.pick(f"{leg}.mispoint_loss_db", None, loss, "дБ")
 
@@ -376,6 +414,7 @@ class CalculateCarrierBudget:
         neighbours_dbhz: list[float] | None = None,
         frequency_ghz: float = 0.0,
         reuse_modelled: bool = False,
+        band: str | None = None,
     ) -> InterferenceDensities:
         """
         Interference densities. What is not given is the typical value of the methodology (adjacent channel 142 dB·Hz;
@@ -403,7 +442,7 @@ class CalculateCarrierBudget:
             co_channel = given_co_channel
         elif reuse_modelled:
             auto.note(f"{leg}.interference.co_channel", None, "дБ·Гц", "not_accounted")  # заменено моделью повторного использования
-        elif (typical := typical_co_channel_dbhz(frequency_ghz)) is not None:
+        elif (typical := typical_co_channel_dbhz(frequency_ghz, band)) is not None:
             co_channel = auto.pick(f"{leg}.interference.co_channel", None, typical, "дБ·Гц")
         else:
             auto.note(f"{leg}.interference.co_channel", None, "дБ·Гц", "not_accounted")
@@ -503,10 +542,11 @@ class CalculateCarrierBudget:
         if isinstance(catalog, Modem):
             catalog.check_symbol_rate(carrier.symbol_rate_sps, modcod.modulation)
 
-        uplink_site = self._site(up.site, "uplink", auto, propagation)
-        downlink_site = self._site(down.site, "downlink", auto, propagation)
+        band_up, band_down = self._bands(request, auto)
+        uplink_site = self._site(up.site, "uplink", auto, propagation, band_up)
+        downlink_site = self._site(down.site, "downlink", auto, propagation, band_down)
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
-        lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto)
+        lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto, band_down)
         rate_is_unknown = c.information_rate_mbps is None and c.symbol_rate_msps is None and c.occupied_bandwidth_mhz is None
         point = self._transponder_backoff(tp, auto, carrier, rate_is_unknown)
         hpa_c_over_imo = auto.pick("uplink.hpa_c_over_imo_dbhz", up.hpa_c_over_imo_dbhz, TYPICAL_HPA_C_OVER_IMO_DBHZ, "дБ·Гц")
@@ -527,7 +567,7 @@ class CalculateCarrierBudget:
             uplink=UplinkSpec(
                 site=uplink_site,
                 interference=self._densities(
-                    up.interference, "uplink", auto, [a.uplink.density_dbhz for a in adjacent], up.site.frequency_ghz, request.frequency_reuse is not None
+                    up.interference, "uplink", auto, [a.uplink.density_dbhz for a in adjacent], up.site.frequency_ghz, request.frequency_reuse is not None, band_up
                 ),
                 hpa_c_over_imo_dbhz=hpa_c_over_imo,
                 hpa_output_backoff_db=hpa_output_backoff,
@@ -539,14 +579,14 @@ class CalculateCarrierBudget:
             downlink=DownlinkSpec(
                 site=downlink_site,
                 interference=self._densities(
-                    down.interference, "downlink", auto, [a.downlink.density_dbhz for a in adjacent], down.site.frequency_ghz, request.frequency_reuse is not None
+                    down.interference, "downlink", auto, [a.downlink.density_dbhz for a in adjacent], down.site.frequency_ghz, request.frequency_reuse is not None, band_down
                 ),
                 antenna_noise_temperature_k=down.antenna_noise_temperature_k,
                 lnb_noise_figure_db=lnb_noise_figure_db,
                 lnb_temperature_k=lnb_temperature_k,
                 reference_temperature_k=down.reference_temperature_k,
                 mean_radiating_temperature_k=down.mean_radiating_temperature_k,
-                spillover_noise_k=typical_spillover_noise_k(down.site.frequency_ghz),
+                spillover_noise_k=typical_spillover_noise_k(down.site.frequency_ghz, band_down),
             ),
             satellite_longitude_deg=request.satellite.longitude_deg,
             transponder=TransponderSpec(

@@ -151,3 +151,35 @@ export function CheckboxField({ label, checked, onChange }: CheckboxFieldProps) 
     </label>
   )
 }
+
+/** Переключатель из нескольких вариантов, все на виду (для выбора, который меняет подстановку значений). */
+export function RadioField({
+  label,
+  value,
+  choices,
+  onChange,
+  required,
+  hint,
+}: {
+  label: string
+  value: string
+  choices: [string, string][]
+  onChange: (value: string) => void
+  required?: boolean
+  hint?: string
+}) {
+  return (
+    <div className="field radio-field" role="radiogroup" aria-required={required || undefined}>
+      <FieldLabel label={label} required={required} />
+      <div className="radio-row">
+        {choices.map(([v, text]) => (
+          <label key={v} className={`radio-option${value === v ? ' selected' : ''}`}>
+            <input type="radio" name={`radio-${label}`} value={v} checked={value === v} onChange={() => onChange(v)} />
+            {text}
+          </label>
+        ))}
+      </div>
+      {hint && <span className="hint">{hint}</span>}
+    </div>
+  )
+}

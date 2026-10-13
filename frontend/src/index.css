@@ -5,6 +5,7 @@
   --muted: #667085;
   --border: #dfe3ea;
   --accent: #2456d6;
+  --accent-soft: #e8eefc;
   --ok: #0f7b4a;
   --ok-bg: #e4f5ec;
   --bad: #b42318;
@@ -23,6 +24,7 @@
     --muted: #98a2b3;
     --border: #2b3240;
     --accent: #6d92ff;
+    --accent-soft: #1d2740;
     --ok: #5fd39a;
     --ok-bg: #12301f;
     --bad: #ff8a80;
@@ -212,3 +214,8 @@ input::placeholder { color: var(--muted); opacity: 0.7; letter-spacing: 0.04em; 
 
 .neighbour { grid-column: 1 / -1; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; border-left: 3px solid var(--border, #dfe3ea); }
 .neighbour h4 { margin: 0 0 0.5rem; }
+
+.radio-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.radio-option { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 14px; }
+.radio-option.selected { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.debug-block summary { cursor: pointer; font-weight: 600; }

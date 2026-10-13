@@ -1,10 +1,12 @@
 import { deleteSatelliteProfile, saveSatelliteProfile } from './api'
 import { PlacePicker, SatellitePicker } from './CatalogPickers'
 import { useState } from 'react'
-import { CheckboxField, ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
+import { CheckboxField, ChoiceField, CoordinateField, NumberField, RadioField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
+  BAND_CHOICES,
   TRANSPONDER_TYPES,
+  withBand,
   applySatelliteProfile,
   profileFromForm,
   ANTENNA_PATTERNS,
@@ -414,8 +416,8 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           <SelectField label="Усилитель транспондера (LTWTA — TWTA с линеаризатором)" value={form.transponder_type} options={TRANSPONDER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
           <NumberField label="G/T reference" unit="дБ/К" hint="AUTO: 0" {...flat(props, 'g_over_t_reference_db_k')} />
           <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
-          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: подбирается по линии (доля мощности несущей = доле её полосы); не глубже OBO 3 дБ и не ближе к насыщению, чем допускает ModCod" {...flat(props, 'ibo_total_db')} />
-          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по характеристике усилителя из IBO; не глубже 3 дБ (типовая точка транспондера с несколькими несущими)" {...flat(props, 'obo_total_db')} />
+          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: подбирается по линии (доля мощности несущей = доле её полосы); не глубже OBO 6 дБ и не ближе к насыщению, чем допускает ModCod" {...flat(props, 'ibo_total_db')} />
+          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по характеристике усилителя из IBO; не глубже 6 дБ (верх типичного диапазона 3–7 дБ у лампового усилителя)" {...flat(props, 'obo_total_db')} />
           <CheckboxField
             label="Подбирать рабочую точку транспондера по линии (доля мощности = доле полосы, PEB = BW); снять — фиксированная точка: IBO 5 / OBO 3 при нескольких несущих, точка ModCod при одной"
             checked={form.balanced}
@@ -433,6 +435,49 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
   )
 }
 
+/** Диапазон расчёта — первым делом: от него зависят все типовые значения (усиление и наведение антенн, LNB, помехи). */
+function BandFields({ form, update }: BaseProps) {
+  return (
+    <fieldset className="card">
+      <legend>Диапазон</legend>
+      <RadioField
+        label="Диапазон расчёта"
+        required
+        value={form.band}
+        choices={BAND_CHOICES}
+        onChange={(band) => update(withBand(form, band as BudgetForm['band']))}
+        hint="По нему подставляются типовые значения: таблицы усиления и ошибки наведения антенн, шум-фактор LNB, помехи, шум перелива. Частоты станций должны лежать в диапазоне (C 3.4–7.1 ГГц, Ku 10.7–14.8 ГГц); при смене диапазона неподходящие частоты заменяются типовыми."
+      />
+    </fieldset>
+  )
+}
+
+/** Отладка на время сверки с SatMaster: то, что обычно выбирается автоматически. */
+function DebugFields(props: BaseProps & { quick: boolean }) {
+  const { form, update, quick } = props
+  const site = (key: 'uplink' | 'downlink', field: 'coupling_loss_db' | 'mispoint_loss_db') => ({
+    value: form[key][field],
+    onChange: (value: string) => update({ [key]: { ...form[key], [field]: value } } as Partial<BudgetForm>),
+  })
+  return (
+    <details className="card debug-block">
+      <summary>Отладка (на время сверки с SatMaster)</summary>
+      <p className="hint">Эти значения обычно подбираются автоматически (AUTO). Задайте их, чтобы сверить расчёт с SatMaster; пустое поле — AUTO.</p>
+      {quick && (
+        <>
+          <NumberField label="Input back-off total (IBO транспондера)" unit="дБ" hint="AUTO: подбирается по линии, не глубже OBO 6 дБ" {...flat(props, 'ibo_total_db')} />
+          <NumberField label="Output back-off total (OBO транспондера)" unit="дБ" hint="AUTO: по характеристике усилителя из IBO" {...flat(props, 'obo_total_db')} />
+        </>
+      )}
+      <NumberField label="Coupling loss, uplink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0)" {...site('uplink', 'coupling_loss_db')} />
+      <NumberField label="Antenna mispoint, uplink" unit="дБ" hint="AUTO: таблица методики по диаметру и диапазону" {...site('uplink', 'mispoint_loss_db')} />
+      <NumberField label="Coupling loss, downlink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0)" {...site('downlink', 'coupling_loss_db')} />
+      <NumberField label="Antenna mispoint, downlink" unit="дБ" hint="AUTO: таблица методики по диаметру и диапазону" {...site('downlink', 'mispoint_loss_db')} />
+      {quick && <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0 дБ (типично 0.5–1.5)" {...flat(props, 'system_margin_db')} />}
+    </details>
+  )
+}
+
 /** Быстрый расчёт: только обязательные поля, остальное — AUTO. Тот же движок, что и у полного бюджета. */
 export function QuickInputs(props: BaseProps & { modems: ModemInfo[]; modcods: ModCodInfo[] }) {
   const { form, update } = props
@@ -440,6 +485,7 @@ export function QuickInputs(props: BaseProps & { modems: ModemInfo[]; modcods: M
     <div>
       <RequiredLegend />
       <div className="grid">
+        <BandFields {...props} />
         <fieldset className="card">
           <legend>Uplink</legend>
           <SiteFields site={form.uplink} onChange={(uplink) => update({ uplink })} full={false} />
@@ -452,6 +498,7 @@ export function QuickInputs(props: BaseProps & { modems: ModemInfo[]; modcods: M
         <CarrierFields {...props} full={false} />
         <AvailabilityFields {...props} full={false} />
         <TaskFields {...props} />
+        <DebugFields {...props} quick />
       </div>
     </div>
   )
@@ -517,11 +564,13 @@ export function BudgetGeneralInputs(props: BaseProps & { modems: ModemInfo[]; mo
     <div>
       <RequiredLegend />
       <div className="grid">
+        <BandFields {...props} />
         <TaskFields {...props} />
         <SatelliteFields {...props} full />
         <CarrierFields {...props} full />
         <AvailabilityFields {...props} full />
         <NeighbourFields {...props} />
+        <DebugFields {...props} quick={false} />
       </div>
     </div>
   )

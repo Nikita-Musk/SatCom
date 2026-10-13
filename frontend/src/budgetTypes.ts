@@ -6,6 +6,9 @@ export interface Assumption {
   source: 'typical' | 'itu_map' | 'computed' | 'not_accounted'
 }
 
+/** Диапазон расчёта: по нему подставляются типовые значения. */
+export type Band = 'C' | 'Ku'
+
 export type BackoffSource = 'input' | 'curve' | 'modcod' | 'balanced' | 'spare_power' | 'power_limited' | 'typical'
 
 /** Станция: обязательны координаты, частота и диаметр; остальное необязательно (AUTO). */
@@ -107,6 +110,7 @@ export interface BudgetRequest {
   antenna_pattern?: AntennaPattern
   frequency_reuse?: FrequencyReuseParams
   rainfall_map: string
+  band?: Band
   solve_for?: SolveFor
 }
 
@@ -251,6 +255,7 @@ export interface BudgetResponse {
     fec_rate_effective: number
     required_es_n0_db: number
     uplink_availability_pct: number
+    band?: string | null
     downlink_availability_pct: number
   }
   saturation: {

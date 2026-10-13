@@ -107,16 +107,28 @@ class TestLoneCarrier:
         assert ss["power_used_pct"] == pytest.approx(100.0, abs=0.01)
         assert ss["power_equivalent_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
 
+    def test_a_lone_carrier_is_balanced_deeper_than_the_typical_shared_point(self, client, automatic):
+        # Не всегда OBO 3 дБ и не всегда 1 дБ: линия, которой нужно немного меньше мощности, чем даёт насыщение,
+        # получает точку по своей потребности (здесь около IBO 6 / OBO 4.3) и PEB, равный полосе транспондера
+        automatic["satellite"]["transponder"]["carriers"] = 1
+        automatic["downlink"]["site"]["antenna_diameter_m"] = 0.75
+        automatic["carrier"]["information_rate_mbps"] = 30.0
+        body = post(client, automatic)
+        d = body["derived"]
+        assert d["transponder_backoff_source"] == "balanced"
+        assert 3.0 < d["transponder_obo_db"] < 6.0 and 5.0 < d["transponder_ibo_db"] < 8.0
+        assert body["space_segment"]["power_equivalent_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
+
     def test_a_link_with_power_to_spare_leaves_it_in_the_transponder(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 1
         body = post(client, automatic)
         assert body["derived"]["transponder_backoff_source"] == "spare_power"
-        assert body["derived"]["transponder_obo_db"] == 3.0  # не глубже типовой точки
+        assert body["derived"]["transponder_obo_db"] == 6.0  # не глубже предела планирования
         assert body["space_segment"]["power_used_pct"] < 100.0 and body["link_works"] is True
 
     def test_the_operating_point_follows_the_uplink_power(self, client, demanding):
         points = {}
-        for eirp in (71.0, 72.0):  # между пределом OBO 3 дБ (≈70.6 дБВт) и точкой ModCod (≈72.7 дБВт)
+        for eirp in (71.0, 72.0):  # между пределом OBO 6 дБ (≈67.5 дБВт) и точкой ModCod (≈72.7 дБВт)
             demanding["uplink"]["eirp_dbw"] = eirp
             d = post(client, demanding)["derived"]
             points[eirp] = d["transponder_ibo_db"]

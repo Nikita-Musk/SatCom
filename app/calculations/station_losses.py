@@ -36,12 +36,20 @@ _BANDS = (
 SPILLOVER_NOISE_K = {"C": 38.0, "Ku": 21.0}
 
 
+BAND_RANGES_GHZ: dict[str, tuple[float, float]] = {name: (low, high) for low, high, name in _BANDS}
+
+
 def band_of(frequency_ghz: float) -> str | None:
     """C, X, Ku or Ka for a frequency in GHz; None outside the commercial satellite bands."""
     for low, high, name in _BANDS:
         if low <= frequency_ghz <= high:
             return name
     return None
+
+
+def resolve_band(frequency_ghz: float, band: str | None) -> str | None:
+    """The band the user chose; without a choice the one the frequency belongs to."""
+    return band if band is not None else band_of(frequency_ghz)
 
 
 def beamwidth_3db_deg(diameter_m: float, frequency_ghz: float) -> float:
@@ -67,9 +75,9 @@ def typical_mispointing_loss_db(diameter_m: float, frequency_ghz: float) -> floa
     return mispointing_loss_db(diameter_m, frequency_ghz, typical_pointing_error_deg(diameter_m, frequency_ghz))
 
 
-def typical_spillover_noise_k(frequency_ghz: float) -> float:
+def typical_spillover_noise_k(frequency_ghz: float, band: str | None = None) -> float:
     """Antenna noise from spillover and ground for the band (30 K outside C and Ku)."""
     from app.calculations.constants import SPILLOVER_NOISE_K as DEFAULT
 
-    return SPILLOVER_NOISE_K.get(band_of(frequency_ghz) or "", DEFAULT)
+    return SPILLOVER_NOISE_K.get(resolve_band(frequency_ghz, band) or "", DEFAULT)
 

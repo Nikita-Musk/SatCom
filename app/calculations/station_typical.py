@@ -26,7 +26,7 @@ from typing import Literal
 
 from app.calculations.constants import LIGHT_SPEED
 from app.calculations.single_carrier import single_carrier_twta_raw_obo_db
-from app.calculations.station_losses import band_of
+from app.calculations.station_losses import resolve_band
 
 StationType = Literal["VSAT", "HUB"]
 STATION_TYPES: tuple[StationType, ...] = ("VSAT", "HUB")
@@ -70,9 +70,9 @@ def _interpolate(points: list[tuple[float, float]], x: float) -> float:
     return points[-1][1]
 
 
-def antenna_gain_dbi(diameter_m: float, frequency_ghz: float, direction: Direction) -> float | None:
+def antenna_gain_dbi(diameter_m: float, frequency_ghz: float, direction: Direction, band: str | None = None) -> float | None:
     """Gain from the methodology's table, interpolated in the diameter; None outside C/Ku or without that size."""
-    key = (band_of(frequency_ghz) or "", direction)
+    key = (resolve_band(frequency_ghz, band) or "", direction)
     if key not in GAIN_REFERENCE_GHZ:
         return None
     sizes = [(d, g[key]) for d, g in _GAIN_TABLE.items() if key in g]
@@ -83,9 +83,9 @@ def antenna_gain_dbi(diameter_m: float, frequency_ghz: float, direction: Directi
     return g0 + 20 * math.log10(frequency_ghz / GAIN_REFERENCE_GHZ[key])
 
 
-def typical_antenna_efficiency(diameter_m: float, frequency_ghz: float, direction: Direction) -> float:
+def typical_antenna_efficiency(diameter_m: float, frequency_ghz: float, direction: Direction, band: str | None = None) -> float:
     """Aperture efficiency that gives the methodology's gain (0.65 outside C and Ku-band)."""
-    key = (band_of(frequency_ghz) or "", direction)
+    key = (resolve_band(frequency_ghz, band) or "", direction)
     if key not in GAIN_REFERENCE_GHZ:
         return DEFAULT_EFFICIENCY
     efficiencies = [
@@ -111,13 +111,15 @@ TRACKING_FROM_DIAMETER_M = 6.0  # с этого размера в методик
 TRACKED_MISPOINT_LOSS_DB = 0.12
 
 
-def methodology_mispointing_loss_db(diameter_m: float, frequency_ghz: float, direction: Direction) -> float | None:
+def methodology_mispointing_loss_db(
+    diameter_m: float, frequency_ghz: float, direction: Direction, band: str | None = None
+) -> float | None:
     """
     Mispointing loss from the methodology's table (None outside C and Ku-band).
     Between the sizes it is interpolated; it scales as f² from the table frequency; between 4.5 m and 6 m it keeps
     growing in proportion to the diameter (as in the table) and from 6 m the tracking system holds it at 0.12 dB.
     """
-    key = (band_of(frequency_ghz) or "", direction)
+    key = (resolve_band(frequency_ghz, band) or "", direction)
     if key not in _MISPOINT_REFERENCE_GHZ:
         return None
     if diameter_m >= TRACKING_FROM_DIAMETER_M:
@@ -151,17 +153,17 @@ TYPICAL_CO_CHANNEL_DBHZ = {"C": 96.0, "Ku": 106.0}
 TYPICAL_HPA_C_OVER_IMO_DBHZ = 140.0
 
 
-def typical_co_channel_dbhz(frequency_ghz: float) -> float | None:
+def typical_co_channel_dbhz(frequency_ghz: float, band: str | None = None) -> float | None:
     """Cross-polar / co-channel density: 106 in Ku-band, 96 in C-band, None for the other bands (no figure)."""
-    return TYPICAL_CO_CHANNEL_DBHZ.get(band_of(frequency_ghz) or "")
+    return TYPICAL_CO_CHANNEL_DBHZ.get(resolve_band(frequency_ghz, band) or "")
 
 
 LNB_NOISE_FIGURE_DB = {"C": 0.5, "Ku": 1.0}
 LNB_FALLBACK_NOISE_FIGURE_DB = 1.0
 
 
-def typical_lnb_noise_figure_db(frequency_ghz: float) -> float:
-    return LNB_NOISE_FIGURE_DB.get(band_of(frequency_ghz) or "", LNB_FALLBACK_NOISE_FIGURE_DB)
+def typical_lnb_noise_figure_db(frequency_ghz: float, band: str | None = None) -> float:
+    return LNB_NOISE_FIGURE_DB.get(resolve_band(frequency_ghz, band) or "", LNB_FALLBACK_NOISE_FIGURE_DB)
 
 
 # --- HPA output back-off ------------------------------------------------------------------------------------------

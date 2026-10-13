@@ -128,7 +128,7 @@ class TestAssumptions:
         assert found["uplink.hpa_c_over_imo_dbhz"]["value"] == 140.0 and found["uplink.hpa_c_over_imo_dbhz"]["source"] == "typical"
         # carrier 10 Мбит/с занимает малую часть транспондера 36 МГц → в нём есть другие несущие, интермодуляция считается
         assert found["transponder.carriers"]["source"] == "computed"
-        # рабочая точка подбирается по линии (не глубже OBO 3 дБ), поэтому IBO/OBO как отдельные допущения не записываются
+        # рабочая точка подбирается по линии (не глубже OBO 6 дБ), поэтому IBO/OBO как отдельные допущения не записываются
         assert "доля мощности несущей = доле полосы" in found["transponder.operating_point"]["value"]
         assert "transponder.ibo_total_db" not in found and "transponder.obo_total_db" not in found
         assert found["transponder.c_over_im_db"]["source"] == "typical"
@@ -160,6 +160,7 @@ class TestAssumptions:
         data["carrier"].update(roll_off=0.2, spacing_factor=1.3, allocation_step_mhz=0.01, implementation_loss_db=0.0, system_margin_db=0.0)
         data["uplink"]["interference"] = data["downlink"]["interference"] = {"adjacent_channel_dbhz": 142.0, "adjacent_satellite_dbhz": 110.0, "co_channel_dbhz": 115.0}
         data["uplink"]["hpa_c_over_imo_dbhz"] = 140.0
+        data["band"] = "Ku"
         data["satellite"]["transponder"] |= {"c_over_im_db": 18.0, "carriers": 1, "ibo_total_db": 4.5, "obo_total_db": 3.0}
         assert assumptions(post(client, data)) == {}
 
