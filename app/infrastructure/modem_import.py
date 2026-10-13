@@ -8,6 +8,7 @@ File format:
       "source": "UHP-200 datasheet rev. X, table 3",
       "min_symbol_rate_sps": 100000,
       "max_symbol_rate_sps": 45000000,
+      "max_symbol_rate_sps_by_modulation": {"32APSK": 36000000},
       "modcods": [
         {"modulation": "QPSK", "fec_rate": "3/4",
          "spectral_efficiency": 1.487473, "required_es_n0_db": 4.03}
@@ -46,6 +47,9 @@ def modem_from_dict(data: dict[str, object]) -> Modem:
             source=str(data.get("source", "")),
             min_symbol_rate_sps=None if min_rate is None else float(min_rate),  # type: ignore[arg-type]
             max_symbol_rate_sps=None if max_rate is None else float(max_rate),  # type: ignore[arg-type]
+            max_symbol_rate_by_modulation={
+                str(k): float(v) for k, v in dict(data.get("max_symbol_rate_sps_by_modulation") or {}).items()  # type: ignore[call-overload]
+            },
             modcods=modcods,
         )
     except KeyError as exc:

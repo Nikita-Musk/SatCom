@@ -38,3 +38,53 @@ class TestModem:
 
     def test_no_symbol_rate_limits_means_any_rate(self):
         Modem("X", "Y", (ModCod("QPSK", "3/4", 1.4, 5.0),)).check_symbol_rate(1e9)
+
+
+class TestSymbolRateByModulation:
+    def modem(self):
+        from app.domain.modem import Modem
+        from app.domain.waveform import ModCod
+
+        return Modem(
+            "M",
+            "Acme",
+            (ModCod("QPSK", "3/4", 1.4, 5.0), ModCod("32APSK", "3/4", 3.7, 12.7)),
+            min_symbol_rate_sps=0.3e6,
+            max_symbol_rate_sps=65e6,
+            max_symbol_rate_by_modulation={"32APSK": 51e6},
+        )
+
+    def test_the_modulation_limit_applies_only_to_that_modulation(self):
+        modem = self.modem()
+        modem.check_symbol_rate(60e6, "QPSK")
+        modem.check_symbol_rate(50e6, "32APSK")
+        with pytest.raises(ValueError, match="for 32APSK"):
+            modem.check_symbol_rate(60e6, "32APSK")
+
+    def test_without_the_modulation_only_the_general_range_is_checked(self):
+        self.modem().check_symbol_rate(60e6)
+
+    def test_the_general_range_still_applies(self):
+        with pytest.raises(ValueError):
+            self.modem().check_symbol_rate(70e6, "QPSK")
+        with pytest.raises(ValueError):
+            self.modem().check_symbol_rate(0.1e6, "32APSK")
+
+    def test_it_is_saved_and_read_back(self, db_session):
+        from app.infrastructure.db.repository import SqlAlchemyModemRepository
+
+        repo = SqlAlchemyModemRepository(db_session)
+        saved = repo.save(self.modem())
+        assert repo.get(saved.id).max_symbol_rate_by_modulation == {"32APSK": 51e6}
+
+    def test_the_importer_reads_it(self):
+        from app.infrastructure.modem_import import modem_from_dict
+
+        modem = modem_from_dict(
+            {
+                "name": "N",
+                "modcods": [{"modulation": "QPSK", "fec_rate": "3/4", "spectral_efficiency": 1.4, "required_es_n0_db": 5.0}],
+                "max_symbol_rate_sps_by_modulation": {"64APSK": 43000000},
+            }
+        )
+        assert modem.max_symbol_rate_by_modulation == {"64APSK": 43e6}

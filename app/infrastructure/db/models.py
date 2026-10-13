@@ -18,6 +18,7 @@ class ModemRow(Base):
     source: Mapped[str] = mapped_column(String(500), default="")
     min_symbol_rate_sps: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_symbol_rate_sps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_symbol_rate_by_modulation: Mapped[dict[str, float] | None] = mapped_column(JSON, nullable=True)
 
     modcods: Mapped[list["ModemModCodRow"]] = relationship(
         back_populates="modem", cascade="all, delete-orphan", order_by="ModemModCodRow.id"

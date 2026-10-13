@@ -18,6 +18,7 @@ def _to_domain(row: ModemRow) -> Modem:
         source=row.source,
         min_symbol_rate_sps=row.min_symbol_rate_sps,
         max_symbol_rate_sps=row.max_symbol_rate_sps,
+        max_symbol_rate_by_modulation=dict(row.max_symbol_rate_by_modulation or {}),
         modcods=tuple(
             ModCod(m.modulation, m.fec_rate, m.spectral_efficiency, m.required_es_n0_db)
             for m in row.modcods
@@ -52,6 +53,7 @@ class SqlAlchemyModemRepository:
         row.source = modem.source
         row.min_symbol_rate_sps = modem.min_symbol_rate_sps
         row.max_symbol_rate_sps = modem.max_symbol_rate_sps
+        row.max_symbol_rate_by_modulation = dict(modem.max_symbol_rate_by_modulation) or None
         # Старые строки удаляем (flush) до вставки новых, иначе уникальный индекс
         # (modem_id, modulation, fec_rate) сработает на повторном сохранении.
         row.modcods.clear()

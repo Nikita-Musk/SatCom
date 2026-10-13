@@ -504,3 +504,20 @@ class TestSolveGeneral:
         budget_data["uplink"]["site"]["longitude_deg"] = -120.0
         response = client.post("/api/v1/budget", json=given_power(budget_data, 40.0))
         assert response.status_code == 422 and "below the horizon" in response.json()["detail"]
+
+
+class TestModemRateLimitPerModulation:
+    def test_a_rate_too_high_for_the_modulation_is_rejected_with_its_name(self, client, db_session, budget_data):
+        from app.domain.modem import Modem
+        from app.domain.waveform import ModCod
+
+        modem = Modem(
+            "Limits", "Acme", (ModCod("QPSK", "3/4", 1.487473, 4.03), ModCod("16APSK", "3/4", 2.966728, 10.21)),
+            min_symbol_rate_sps=0.3e6, max_symbol_rate_sps=65e6, max_symbol_rate_by_modulation={"16APSK": 5e6},
+        )
+        budget_data["carrier"]["modem_id"] = SqlAlchemyModemRepository(db_session).save(modem).id
+        budget_data["carrier"] |= {"modulation": "16APSK", "information_rate_mbps": 20.0}  # ≈ 6.7 Мбод > 5
+        response = client.post("/api/v1/budget", json=budget_data)
+        assert response.status_code == 422 and "for 16APSK" in response.json()["detail"]
+        budget_data["carrier"] |= {"modulation": "QPSK", "fec_rate": "3/4"}  # ≈ 13.4 Мбод, QPSK без отдельного предела
+        assert client.post("/api/v1/budget", json=budget_data).status_code == 200

@@ -343,7 +343,7 @@ class CalculateCarrierBudget:
         modcod = catalog.get(c.modulation, c.fec_rate)
         carrier = self._carrier(request, modcod, auto)
         if isinstance(catalog, Modem):
-            catalog.check_symbol_rate(carrier.symbol_rate_sps)
+            catalog.check_symbol_rate(carrier.symbol_rate_sps, modcod.modulation)
 
         uplink_site = self._site(up.site, "uplink", auto, propagation)
         downlink_site = self._site(down.site, "downlink", auto, propagation)
