@@ -72,6 +72,20 @@ def single_carrier_twta_point(modulation: str, fec_rate: str) -> tuple[float, fl
         obo = single_carrier_twta_obo_db(ibo)
     else:
         return None
+    return _apply_floor(ibo, obo)
+
+
+def single_carrier_twta_raw_obo_db(modulation: str, fec_rate: str) -> float | None:
+    """Measured (or, for 64/128/256APSK, estimated) output back-off of a single carrier, without the 1 dB floor."""
+    family = _SAME_AS.get(modulation, modulation)
+    if family in SINGLE_CARRIER_TWTA_POINTS:
+        return SINGLE_CARRIER_TWTA_POINTS[family][1]
+    if (modulation, fec_rate) in DVBS2X_NEW_MODCODS:
+        return single_carrier_twta_obo_db(recommended_ibo_s2x_db(modulation, fec_rate))
+    return None
+
+
+def _apply_floor(ibo: float, obo: float) -> tuple[float, float]:
     if obo < MIN_OPERATING_OBO_DB:
         # Оптимум замера лежит у самого насыщения; на практике несущую на весь транспондер держат не ближе 1 дБ
         return single_carrier_twta_ibo_db(MIN_OPERATING_OBO_DB), MIN_OPERATING_OBO_DB

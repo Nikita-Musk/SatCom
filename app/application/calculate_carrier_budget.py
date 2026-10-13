@@ -3,7 +3,6 @@ from collections.abc import Callable
 from typing import NamedTuple
 from app.application.auto_inputs import (
     TYPICAL_ALLOCATION_STEP_MHZ,
-    TYPICAL_ANTENNA_EFFICIENCY,
     TYPICAL_ANTENNA_PATTERN,
     TYPICAL_HPA_TYPE,
     TYPICAL_POLARIZATION_TILT_DEG,
@@ -24,10 +23,19 @@ from app.calculations.multi_carrier import (
     c_over_im_at_obo_db,
     fills_transponder,
 )
+from app.calculations.station_typical import (
+    TYPICAL_ADJACENT_CHANNEL_DBHZ,
+    TYPICAL_HPA_C_OVER_IMO_DBHZ,
+    direction_of,
+    methodology_mispointing_loss_db,
+    typical_antenna_efficiency,
+    typical_co_channel_dbhz,
+    typical_coupling_loss_db,
+    typical_hpa_output_backoff_db,
+    typical_lnb_noise_figure_db,
+)
 from app.calculations.station_losses import (
     mispointing_loss_db,
-    typical_coupling_loss_db,
-    typical_lnb,
     typical_mispointing_loss_db,
     typical_spillover_noise_k,
 )
@@ -220,7 +228,13 @@ class CalculateCarrierBudget:
                 "itu_map",
             )
         )
-        efficiency = auto.pick(f"{leg}.antenna_efficiency", p.antenna_efficiency, TYPICAL_ANTENNA_EFFICIENCY)
+        direction = direction_of(leg)
+        station_type = auto.pick_text(f"{leg}.station_type", p.station_type, "VSAT")
+        efficiency = auto.pick(
+            f"{leg}.antenna_efficiency",
+            p.antenna_efficiency,
+            typical_antenna_efficiency(p.antenna_diameter_m, p.frequency_ghz, direction),
+        )
         return StationSite(
             location=GroundLocation(p.latitude_deg, p.longitude_deg, Distance(altitude)),
             frequency=Frequency.from_ghz(p.frequency_ghz),
@@ -230,10 +244,7 @@ class CalculateCarrierBudget:
             ),
             antenna_gain_dbi=p.antenna_gain_dbi,
             coupling_loss_db=auto.pick(
-                f"{leg}.coupling_loss_db",
-                p.coupling_loss_db,
-                typical_coupling_loss_db(p.frequency_ghz, "transmit" if leg == "uplink" else "receive"),
-                "дБ",
+                f"{leg}.coupling_loss_db", p.coupling_loss_db, typical_coupling_loss_db(station_type), "дБ"
             ),
             mispoint_loss_db=CalculateCarrierBudget._mispoint_loss_db(p, leg, auto),
             other_losses_db=auto.pick(f"{leg}.other_losses_db", p.other_losses_db, 0.0, "дБ", record=False),
@@ -244,9 +255,7 @@ class CalculateCarrierBudget:
         """The given LNB, else the typical one for the band of the downlink (recorded as an automatic choice)."""
         if down.lnb_noise_figure_db is not None or down.lnb_temperature_k is not None:
             return down.lnb_noise_figure_db, down.lnb_temperature_k
-        kind, value = typical_lnb(down.site.frequency_ghz)
-        if kind == "temperature":
-            return None, auto.pick("downlink.lnb_temperature_k", None, value, "К")
+        value = typical_lnb_noise_figure_db(down.site.frequency_ghz)
         return auto.pick("downlink.lnb_noise_figure_db", None, value, "дБ"), None
 
     @staticmethod
@@ -320,36 +329,55 @@ class CalculateCarrierBudget:
             loss = mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz, p.pointing_error_deg)
             auto.note(f"{leg}.mispoint_loss_db", round(loss, 3), "дБ", "computed")
             return loss
-        return auto.pick(
-            f"{leg}.mispoint_loss_db", None, typical_mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz), "дБ"
-        )
+        direction = direction_of(leg)
+        table = methodology_mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz, direction)
+        loss = table if table is not None else typical_mispointing_loss_db(p.antenna_diameter_m, p.frequency_ghz)
+        return auto.pick(f"{leg}.mispoint_loss_db", None, loss, "дБ")
 
     @staticmethod
     def _densities(
-        p: InterferenceDensityParams | None, leg: str, auto: AutoInputs, neighbours_dbhz: list[float] | None = None
+        p: InterferenceDensityParams | None,
+        leg: str,
+        auto: AutoInputs,
+        neighbours_dbhz: list[float] | None = None,
+        frequency_ghz: float = 0.0,
+        reuse_modelled: bool = False,
     ) -> InterferenceDensities:
-        kinds = {
-            "adjacent_channel": None if p is None else p.adjacent_channel_dbhz,
-            "adjacent_satellite": None if p is None else p.adjacent_satellite_dbhz,
-            "co_channel": None if p is None else p.co_channel_dbhz,
-        }
-        manual = kinds["adjacent_satellite"]
-        if neighbours_dbhz:
-            kinds["adjacent_satellite"] = 0.0  # учтено расчётом по списку соседних спутников: «не учитывается» не пишем
-        missing = [name for name, value in kinds.items() if value is None]
-        if len(missing) == len(kinds):
-            auto.note(f"{leg}.interference", None, "дБ·Гц", "not_accounted")
-        else:
-            for name in missing:
-                auto.note(f"{leg}.interference.{name}", None, "дБ·Гц", "not_accounted")
+        """
+        Interference densities. What is not given is the typical value of the methodology (adjacent channel 142 dB·Hz;
+        cross-polar / co-channel 106 in Ku-band, 96 in C-band — not when the cross-polar reuse is modelled
+        explicitly); adjacent satellites come from the listed neighbours, else they are not accounted for.
+        """
+        given_adjacent_channel = None if p is None else p.adjacent_channel_dbhz
+        given_co_channel = None if p is None else p.co_channel_dbhz
+        manual = None if p is None else p.adjacent_satellite_dbhz
         inf = math.inf
+        if p is not None and p.none:
+            auto.note(f"{leg}.interference", None, "дБ·Гц", "not_accounted")
+            satellites = combined_density_dbhz(([] if manual is None else [manual]) + [d for d in neighbours_dbhz or [] if math.isfinite(d)])
+            return InterferenceDensities(
+                inf if given_adjacent_channel is None else given_adjacent_channel,
+                satellites,
+                inf if given_co_channel is None else given_co_channel,
+            )
+
+        adjacent_channel = auto.pick(
+            f"{leg}.interference.adjacent_channel", given_adjacent_channel, TYPICAL_ADJACENT_CHANNEL_DBHZ, "дБ·Гц"
+        )
+        co_channel = inf
+        if given_co_channel is not None:
+            co_channel = given_co_channel
+        elif reuse_modelled:
+            auto.note(f"{leg}.interference.co_channel", None, "дБ·Гц", "not_accounted")  # заменено моделью повторного использования
+        elif (typical := typical_co_channel_dbhz(frequency_ghz)) is not None:
+            co_channel = auto.pick(f"{leg}.interference.co_channel", None, typical, "дБ·Гц")
+        else:
+            auto.note(f"{leg}.interference.co_channel", None, "дБ·Гц", "not_accounted")
+        if manual is None and not neighbours_dbhz:
+            auto.note(f"{leg}.interference.adjacent_satellite", None, "дБ·Гц", "not_accounted")
         # Соседние спутники из списка и введённая вручную плотность складываются как независимые помехи
         satellites = combined_density_dbhz(([] if manual is None else [manual]) + [d for d in neighbours_dbhz or [] if math.isfinite(d)])
-        return InterferenceDensities(
-            inf if kinds["adjacent_channel"] is None else kinds["adjacent_channel"],
-            satellites,
-            inf if kinds["co_channel"] is None else kinds["co_channel"],
-        )
+        return InterferenceDensities(adjacent_channel, satellites, co_channel)
 
     @staticmethod
     def _adjacent_satellites(
@@ -446,23 +474,38 @@ class CalculateCarrierBudget:
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
         lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto)
         point = self._transponder_backoff(tp, auto, carrier, c.information_rate_mbps is None)
-        if up.hpa_c_over_imo_dbhz is None:
-            auto.note("uplink.hpa_c_over_imo_dbhz", None, "дБ·Гц", "not_accounted")
+        hpa_c_over_imo = auto.pick("uplink.hpa_c_over_imo_dbhz", up.hpa_c_over_imo_dbhz, TYPICAL_HPA_C_OVER_IMO_DBHZ, "дБ·Гц")
+        carriers_per_hpa = int(auto.pick("uplink.carriers_per_hpa", up.carriers_per_hpa, 1, record=False))
+        hpa_output_backoff = (
+            up.hpa_output_backoff_db
+            if up.hpa_output_backoff_db is not None
+            else auto.pick(
+                "uplink.hpa_output_backoff_db",
+                None,
+                typical_hpa_output_backoff_db(carriers_per_hpa, modcod.modulation, modcod.fec_rate),
+                "дБ",
+            )
+        )
         if point.c_over_im_db is None and point.balanced_share is None:
             auto.note("transponder.c_over_im_db", None, "дБ", "not_accounted")
         budget = CarrierBudget(
             uplink=UplinkSpec(
                 site=uplink_site,
-                interference=self._densities(up.interference, "uplink", auto, [a.uplink.density_dbhz for a in adjacent]),
-                hpa_c_over_imo_dbhz=math.inf if up.hpa_c_over_imo_dbhz is None else up.hpa_c_over_imo_dbhz,
-                hpa_output_backoff_db=up.hpa_output_backoff_db,
+                interference=self._densities(
+                    up.interference, "uplink", auto, [a.uplink.density_dbhz for a in adjacent], up.site.frequency_ghz, request.frequency_reuse is not None
+                ),
+                hpa_c_over_imo_dbhz=hpa_c_over_imo,
+                hpa_output_backoff_db=hpa_output_backoff,
+                hpa_backoff_is_typical=up.hpa_output_backoff_db is None,
                 power_control_db=auto.pick("uplink.power_control_db", up.power_control_db, 0.0, "дБ", record=False),
-                carriers_per_hpa=int(auto.pick("uplink.carriers_per_hpa", up.carriers_per_hpa, 1, record=False)),
+                carriers_per_hpa=carriers_per_hpa,
                 hpa_type=auto.pick_text("uplink.hpa_type", up.hpa_type, TYPICAL_HPA_TYPE),
             ),
             downlink=DownlinkSpec(
                 site=downlink_site,
-                interference=self._densities(down.interference, "downlink", auto, [a.downlink.density_dbhz for a in adjacent]),
+                interference=self._densities(
+                    down.interference, "downlink", auto, [a.downlink.density_dbhz for a in adjacent], down.site.frequency_ghz, request.frequency_reuse is not None
+                ),
                 antenna_noise_temperature_k=down.antenna_noise_temperature_k,
                 lnb_noise_figure_db=lnb_noise_figure_db,
                 lnb_temperature_k=lnb_temperature_k,

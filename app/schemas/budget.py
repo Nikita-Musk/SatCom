@@ -26,26 +26,36 @@ class StationSiteParams(BaseModel):
         description="Tilt against horizontal as in ITU-R P.838: 0 horizontal, 90 vertical, 45 circular; AUTO: circular",
     )
     antenna_diameter_m: float = Field(..., gt=0)
-    antenna_efficiency: float | None = Field(None, gt=0, le=1, description="AUTO: 0.65")
+    station_type: Literal["VSAT", "HUB"] | None = Field(
+        None, description="VSAT or HUB: sets the typical coupling loss (0.3 / 1.0 dB); AUTO: VSAT"
+    )
+    antenna_efficiency: float | None = Field(
+        None, gt=0, le=1, description="AUTO: from the methodology's antenna gain table (C 0.65/0.70, Ku 0.60/0.65 transmit/receive)"
+    )
     antenna_gain_dbi: float | None = Field(None, description="Fixed gain instead of diameter and efficiency, dBi")
     coupling_loss_db: float | None = Field(
-        None, ge=0, description="Waveguide / coupling loss, dB; AUTO: typical value for the band and the direction (transmit on the uplink)"
+        None, ge=0, description="Waveguide / coupling loss, dB; AUTO: 0.3 for a VSAT, 1.0 for a HUB"
     )
     pointing_error_deg: float | None = Field(
         None, ge=0, description="Pointing error of the antenna, degrees; the mispointing loss follows from it. Ignored when mispoint_loss_db is given"
     )
     mispoint_loss_db: float | None = Field(
-        None, ge=0, description="AUTO: 12·(error/beamwidth)² with the error 20 % of the beamwidth, at most 0.4° (depends on size and band)"
+        None, ge=0, description="AUTO: the methodology's table by diameter, band and direction (C and Ku), else 12·(error/beamwidth)²"
     )
     other_losses_db: float | None = Field(None, description="Other path losses; site diversity gain is negative; AUTO: 0")
 
 
 class InterferenceDensityParams(BaseModel):
-    """Csat/Io at saturation, dB·Hz. Each kind is optional: an omitted one is not accounted for."""
+    """
+    Csat/Io at saturation, dB·Hz. Each kind is optional: an omitted adjacent-channel or co-channel (cross-polar)
+    density is the typical value of the methodology (142; 106 in Ku-band, 96 in C-band); an omitted adjacent-satellite
+    density is not accounted for (it comes from the listed neighbours). `none` switches the typical values off.
+    """
 
     adjacent_channel_dbhz: float | None = None
     adjacent_satellite_dbhz: float | None = None
     co_channel_dbhz: float | None = None
+    none: bool = Field(False, description="Do not account for adjacent-channel and co-channel interference at all")
 
 
 class AdjacentSatelliteParams(BaseModel):
@@ -395,10 +405,10 @@ class DerivedInputsDto(BaseModel):
     effective_sfd_dbw_m2: float
     transponder_ibo_db: float
     transponder_obo_db: float
-    transponder_backoff_source: Literal["input", "curve", "modcod", "balanced"]
+    transponder_backoff_source: Literal["input", "curve", "modcod", "balanced", "typical"]
     hpa_ibo_db: float
     hpa_obo_db: float
-    hpa_backoff_source: Literal["input", "curve", "modcod"]
+    hpa_backoff_source: Literal["input", "curve", "modcod", "balanced", "typical"]
     antenna_noise_k: float  # шум антенны downlink в ясную погоду (введённый или рассчитанный)
     spectral_efficiency: float
     fec_rate_effective: float

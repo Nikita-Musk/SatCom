@@ -7,8 +7,8 @@ import type { BudgetResponse } from './budgetTypes'
 
 const filled: BudgetForm = {
   ...defaultBudgetForm,
-  uplink: { ...defaultBudgetForm.uplink, latitude: '33.9S', longitude: '60W', altitude_m: '120', coupling_loss_db: '0,4', antenna_efficiency: '0.6' },
-  uplink_density: { adjacent_channel_dbhz: '142', adjacent_satellite_dbhz: '', co_channel_dbhz: '115' },
+  uplink: { ...defaultBudgetForm.uplink, latitude: '33.9S', longitude: '60W', altitude_m: '120', coupling_loss_db: '0,4', antenna_efficiency: '0.6', station_type: 'HUB' },
+  uplink_density: { none: false, adjacent_channel_dbhz: '142', adjacent_satellite_dbhz: '', co_channel_dbhz: '115' },
   hpa_c_over_imo_dbhz: '140',
   hpa_type: 'TWTA',
   power_mode: 'hpa_power',
@@ -69,7 +69,7 @@ describe('fromBudgetRequest', () => {
     const form = fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm)))
     expect(form.uplink.altitude_m).toBe('')
     expect(form.uplink.coupling_loss_db).toBe('')
-    expect(form.uplink_density).toEqual({ adjacent_channel_dbhz: '', adjacent_satellite_dbhz: '', co_channel_dbhz: '' })
+    expect(form.uplink_density).toEqual({ none: false, adjacent_channel_dbhz: '', adjacent_satellite_dbhz: '', co_channel_dbhz: '' })
     expect(form.modem_id).toBe('')
     expect(form.power_mode).toBe('sized')
     expect(JSON.stringify(form)).not.toContain('null')
@@ -231,5 +231,34 @@ describe('scenario comparison', () => {
     expect(bestIndex([5], 'higher')).toBeUndefined()
     expect(bestIndex([2, 2], 'lower')).toBeUndefined()
     expect(bestIndex([1, 3], null)).toBeUndefined()
+  })
+})
+
+describe('station type and the switch for typical interference', () => {
+  it('the station type is VSAT by default and goes into the request', () => {
+    expect(defaultBudgetForm.uplink.station_type).toBe('VSAT')
+    expect(toBudgetRequest(defaultBudgetForm).uplink.site.station_type).toBe('VSAT')
+    const hub = toBudgetRequest({ ...defaultBudgetForm, downlink: { ...defaultBudgetForm.downlink, station_type: 'HUB' } })
+    expect(hub.downlink.site.station_type).toBe('HUB')
+    expect(hub.uplink.site.station_type).toBe('VSAT')
+  })
+
+  it('must be VSAT or HUB, naming the station', () => {
+    expect(() => toBudgetRequest({ ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, station_type: '' } })).toThrow(/Тип станции \(Uplink\)/)
+  })
+
+  it('is read back from a scenario, a missing one as VSAT', () => {
+    const request = toBudgetRequest({ ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, station_type: 'HUB' } })
+    expect(fromBudgetRequest(request).uplink.station_type).toBe('HUB')
+    const old = toBudgetRequest(defaultBudgetForm)
+    delete old.uplink.site.station_type
+    expect(fromBudgetRequest(old).uplink.station_type).toBe('VSAT')
+  })
+
+  it('"do not account" sends the switch, even with no densities typed', () => {
+    const form = { ...defaultBudgetForm, uplink_density: { ...defaultBudgetForm.uplink_density, none: true } }
+    expect(toBudgetRequest(form).uplink.interference).toMatchObject({ none: true })
+    expect(toBudgetRequest(defaultBudgetForm).uplink.interference).toBeUndefined()
+    expect(fromBudgetRequest(toBudgetRequest(form)).uplink_density.none).toBe(true)
   })
 })

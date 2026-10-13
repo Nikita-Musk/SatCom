@@ -6,7 +6,7 @@ calculated for three situations: clear sky, rain on the uplink only and rain on 
 Formulas and their numerical verification: .claude/reference/satmaster_report_analysis.md
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from app.calculations.antenna import calculate_antenna_gain
@@ -149,6 +149,7 @@ class UplinkSpec:
     power_control_db: float = 0.0  # сколько дБ мощности станция может добавить в дождь
     carriers_per_hpa: int = 1
     hpa_type: str = "TWTA"  # характеристика усилителя для автоматического back-off
+    hpa_backoff_is_typical: bool = False  # output back-off не задан пользователем, а выбран автоматически (методика)
 
     def __post_init__(self) -> None:
         validate_non_negative(power_control_db=self.power_control_db)
@@ -595,6 +596,8 @@ class CarrierBudget:
             transponder.kind, carrier.modcod, transponder.ibo_total_db, transponder.obo_total_db
         )
         self.hpa_backoff = resolve_backoff(uplink.hpa_type, carrier.modcod, None, uplink.hpa_output_backoff_db)
+        if uplink.hpa_backoff_is_typical and self.hpa_backoff.source == "curve":
+            self.hpa_backoff = replace(self.hpa_backoff, source="typical")
         self._clear_up = self._clear(uplink.site, self.uplink_geometry)
         self._clear_down = self._clear(downlink.site, self.downlink_geometry)
         self._cache: dict[tuple[str, float], Attenuation] = {}

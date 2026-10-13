@@ -48,9 +48,9 @@ class TestSizedBudget:
         sp = body["station_power"]
         assert sp["hpa_power_w"] > 0
         assert sp["flange_power_dbw"] == pytest.approx(sp["total_eirp_dbw"] - sp["antenna_gain_dbi"], abs=0.02)
-        # HPA = мощность на фланце + потери волновода + output back-off (авто: QPSK 3/4, твердотельный BUC → 0.7 дБ)
-        assert sp["hpa_output_backoff_db"] == 0.7
-        assert sp["hpa_power_dbw"] == pytest.approx(sp["flange_power_dbw"] + sp["waveguide_loss_db"] + 0.7, abs=0.02)
+        # HPA = мощность на фланце + потери волновода + output back-off (по методике: одна несущая на HPA → 0 дБ)
+        assert sp["hpa_output_backoff_db"] == 0.0
+        assert sp["hpa_power_dbw"] == pytest.approx(sp["flange_power_dbw"] + sp["waveguide_loss_db"] + 0.0, abs=0.02)
         assert body["link_works"] is True
 
     def test_derived_values(self, client, budget_data):
@@ -59,7 +59,7 @@ class TestSizedBudget:
         assert d["spectral_efficiency"] == pytest.approx(1.487473)
         assert d["fec_rate_effective"] == pytest.approx(0.7437, abs=0.0001)
         assert (d["transponder_ibo_db"], d["transponder_obo_db"], d["transponder_backoff_source"]) == (4.5, 3.0, "input")
-        assert (d["hpa_ibo_db"], d["hpa_obo_db"], d["hpa_backoff_source"]) == (1.0, 0.7, "modcod")
+        assert (d["hpa_ibo_db"], d["hpa_obo_db"], d["hpa_backoff_source"]) == (0.0, 0.0, "typical")
         assert d["effective_sfd_dbw_m2"] == pytest.approx(-85.0 - 2.5)
 
     def test_space_segment(self, client, budget_data):
@@ -204,7 +204,7 @@ class TestAutomaticBackoff:
     def test_everything_can_be_left_to_the_program(self, client, automatic):
         body = post(client, automatic)
         d = body["derived"]
-        assert d["transponder_backoff_source"] == "modcod" and d["hpa_backoff_source"] == "modcod"
+        assert d["transponder_backoff_source"] == "modcod" and d["hpa_backoff_source"] == "typical"
         assert (d["transponder_ibo_db"], d["transponder_obo_db"]) == (2.5, 1.0)  # QPSK 3/4, одна несущая на весь транспондер: OBO 1 дБ
         assert body["link_works"] is True
 
@@ -219,15 +219,27 @@ class TestAutomaticBackoff:
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
         apsk = post(client, automatic)
         assert apsk["derived"]["transponder_obo_db"] > qpsk["derived"]["transponder_obo_db"]
-        assert apsk["derived"]["hpa_obo_db"] == 5.3  # IBO 6.0 по таблице DVB-S2 → OBO 5.3 у твердотельного BUC
-        assert apsk["station_power"]["hpa_output_backoff_db"] == 5.3
+        assert qpsk["derived"]["hpa_obo_db"] == 0.0  # по методике: одна несущая на HPA, QPSK → 0 дБ
+        assert apsk["derived"]["hpa_obo_db"] == 1.6  # 16APSK: добавляется измеренный OBO одной несущей (EBU Technical Review 2007)
+        assert apsk["station_power"]["hpa_output_backoff_db"] == 1.6
 
-    def test_the_amplifier_type_changes_the_back_off(self, client, automatic):
+    def test_the_amplifier_type_changes_the_input_back_off_not_the_typical_output_back_off(self, client, automatic):
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
-        sspa = post(client, automatic)["derived"]["hpa_obo_db"]  # по умолчанию BUC — твердотельный
+        sspa = post(client, automatic)["derived"]  # по умолчанию BUC — твердотельный
         automatic["uplink"]["hpa_type"] = "TWTA"
-        twta = post(client, automatic)["derived"]["hpa_obo_db"]
-        assert twta == 1.6 and sspa > twta
+        twta = post(client, automatic)["derived"]
+        assert twta["hpa_obo_db"] == sspa["hpa_obo_db"] == 1.6
+        assert twta["hpa_ibo_db"] != sspa["hpa_ibo_db"]
+
+    def test_several_carriers_per_hpa_add_one_decibel(self, client, automatic):
+        one = post(client, automatic)["derived"]["hpa_obo_db"]
+        automatic["uplink"]["carriers_per_hpa"] = 3
+        assert post(client, automatic)["derived"]["hpa_obo_db"] == one + 1.0
+
+    def test_a_given_hpa_output_back_off_is_used_as_it_is(self, client, automatic):
+        automatic["uplink"]["hpa_output_backoff_db"] = 2.0
+        d = post(client, automatic)["derived"]
+        assert d["hpa_obo_db"] == 2.0 and d["hpa_backoff_source"] == "curve"
 
     def test_a_given_output_back_off_gets_its_input_back_off_from_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"]["obo_total_db"] = 2.9

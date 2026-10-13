@@ -219,6 +219,8 @@ class TestFrequencyReuse:
         assert rain_up["uplink"]["interference"]["cross_polar_db"] == pytest.approx(combine_cn_db(40.0, 40.0, xpd_rain), abs=0.05)
 
     def test_reuse_costs_power_and_better_isolation_costs_less(self, client, plain):
+        # без повторного использования и без типовых помех совмещённого канала, чтобы сравнивать только кросс-поляризацию
+        plain["uplink"]["interference"] = plain["downlink"]["interference"] = {"none": True}
         without = post(client, plain)["station_power"]["hpa_power_w"]
         plain["frequency_reuse"] = {"station_xpd_db": 25.0, "satellite_xpd_db": 25.0}
         poor = post(client, plain)["station_power"]["hpa_power_w"]
@@ -234,3 +236,11 @@ class TestFrequencyReuse:
 
     def test_without_reuse_there_is_no_cross_polar_interference(self, client, plain):
         assert clear_case(post(client, plain))["end_to_end"]["interference"]["cross_polar_db"] is None
+
+
+    def test_modelling_the_reuse_replaces_the_typical_co_channel_density(self, client, plain):
+        plain["frequency_reuse"] = {}
+        notes = {a["key"]: a for a in post(client, plain)["assumptions"]}
+        assert notes["uplink.interference.co_channel"]["source"] == "not_accounted"
+        assert notes["downlink.interference.co_channel"]["source"] == "not_accounted"
+        assert notes["uplink.interference.adjacent_channel"]["value"] == 142.0  # смежный канал остаётся типовым

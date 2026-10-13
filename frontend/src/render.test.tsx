@@ -60,7 +60,7 @@ describe('required fields and AUTO', () => {
     expect(uplink).toContain('AUTO (SSPA)')
     const downlink = text(renderToString(<BudgetDownlinkInputs {...props} />))
     expect(downlink).toContain('Шум-фактор LNB')
-    expect(downlink).toContain('AUTO: по диапазону приёма')
+    expect(downlink).toContain('AUTO: оборудование неизвестно — C 0.5 дБ, Ku 1.0 дБ')
   })
 
   it('does not mark optional fields as required', () => {
@@ -174,7 +174,9 @@ describe('report', () => {
   })
 
   it('shows absent interference as dashes, not numbers', () => {
-    const row = report.match(/C\/ACI<\/td>(.*?)<\/tr>/)
+    // одна несущая на весь транспондер: интермодуляции транспондера нет — в таблице downlink прочерк
+    const downlink = report.slice(report.indexOf('Downlink Calculation'))
+    const row = downlink.match(/C\/IM<\/td>(.*?)<\/tr>/)
     expect(row?.[1]).toContain('—')
   })
 
@@ -485,5 +487,39 @@ describe('polarization, system margin and the LTWTA transponder', () => {
     const form = { ...defaultBudgetForm, transponder_type: 'LTWTA' }
     expect(toBudgetRequest(form).satellite.transponder.type).toBe('LTWTA')
     expect(profile.transponder_type).toBe('LTWTA')
+  })
+})
+
+describe('station type, interference and HPA hints in the inputs', () => {
+  it('the station type is offered for both stations in the quick form and in the full form', () => {
+    const quick = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
+    expect(quick.match(/Тип станции/g)?.length).toBe(2)
+    expect(quick).toContain('VSAT (coupling loss 0.3 дБ)')
+    expect(quick).toContain('HUB (coupling loss 1 дБ)')
+    expect(text(renderToString(<BudgetUplinkInputs {...props} />))).toContain('Тип станции')
+  })
+
+  it('a HUB is shown selected', () => {
+    const form = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, station_type: 'HUB' } }
+    expect(text(renderToString(<QuickInputs form={form} update={noop} modems={[]} modcods={[]} />))).toContain('<option value="HUB" selected="">')
+  })
+
+  it('the interference blocks explain the typical values and offer to switch them off', () => {
+    const html = text(renderToString(<BudgetUplinkInputs {...props} />))
+    expect(html).toContain('142')
+    expect(html).toContain('106 в Ku и 96 в C')
+    expect(html).toContain('Не учитывать помехи соседнего и совмещённого канала')
+  })
+
+  it('the HPA hints state the methodology', () => {
+    const html = text(renderToString(<BudgetUplinkInputs {...props} />))
+    expect(html).toContain('0 дБ для одной несущей на HPA, 1 дБ для нескольких')
+    expect(html).toContain('AUTO: 140 дБ·Гц')
+    expect(html).toContain('AUTO: по типу станции — VSAT 0.3 дБ, HUB 1 дБ')
+  })
+
+  it('the report says how much fade a power control would have to compensate', () => {
+    const html = text(renderToString(<BudgetReportView response={response} />))
+    expect(html).toContain('Uplink fade to compensate by power control (Rain Up − Clear)')
   })
 })

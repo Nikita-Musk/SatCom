@@ -6,7 +6,7 @@ export interface Assumption {
   source: 'typical' | 'itu_map' | 'computed' | 'not_accounted'
 }
 
-export type BackoffSource = 'input' | 'curve' | 'modcod' | 'balanced'
+export type BackoffSource = 'input' | 'curve' | 'modcod' | 'balanced' | 'typical'
 
 /** Станция: обязательны координаты, частота и диаметр; остальное необязательно (AUTO). */
 export interface BudgetSite {
@@ -16,6 +16,7 @@ export interface BudgetSite {
   frequency_ghz: number
   polarization_tilt_deg?: number
   antenna_diameter_m: number
+  station_type?: 'VSAT' | 'HUB'
   antenna_efficiency?: number
   antenna_gain_dbi?: number
   coupling_loss_db?: number
@@ -28,6 +29,7 @@ export interface InterferenceDensities {
   adjacent_channel_dbhz?: number
   adjacent_satellite_dbhz?: number
   co_channel_dbhz?: number
+  none?: boolean
 }
 
 export interface AdjacentSatelliteParams {

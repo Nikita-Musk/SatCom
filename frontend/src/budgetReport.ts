@@ -26,6 +26,7 @@ export const BACKOFF_SOURCE: Record<BackoffSource, string> = {
   curve: 'по характеристике усилителя',
   modcod: 'авто по ModCod',
   balanced: 'баланс мощности и полосы',
+  typical: 'типовое по методике',
 }
 
 /** Три колонки: Clear / Rain Up / Rain Dn. */
@@ -124,6 +125,14 @@ function totalRows(r: BudgetResponse): ReportRow[] {
 }
 
 /** Все таблицы отчёта в порядке SatMaster Pro. */
+/** Затухание на uplink в дождь сверх ясного неба: то, что может компенсировать регулировка мощности (UPC). */
+export function upcFadeDb(r: BudgetResponse): number | null {
+  const clear = r.cases.find((c) => c.name === 'Clear')
+  const rain = r.cases.find((c) => c.name === 'Rain Up')
+  if (!clear || !rain) return null
+  return rain.uplink.attenuation.total_db - clear.uplink.attenuation.total_db
+}
+
 function neighbourSections(r: BudgetResponse): ReportSection[] {
   if (r.adjacent_satellites.length === 0) return []
   const slot = (lon: number) => `${Number(Math.abs(lon).toFixed(2))}°${lon >= 0 ? 'E' : 'W'}`
@@ -218,6 +227,7 @@ export function buildReport(r: BudgetResponse): ReportSection[] {
       rows: [
         row('EIRP per carrier', 'дБВт', [sp.eirp_per_carrier_dbw]),
         row('Available uplink power control', 'дБ', [sp.power_control_db]),
+        row('Uplink fade to compensate by power control (Rain Up − Clear)', 'дБ', [upcFadeDb(r)]),
         row('Total EIRP required', 'дБВт', [sp.total_eirp_dbw]),
         row('Antenna gain', 'дБи', [sp.antenna_gain_dbi]),
         row('Antenna feed flange power per carrier', 'дБВт', [sp.flange_power_dbw]),
@@ -353,6 +363,8 @@ const ASSUMPTION_LABELS: Record<string, string> = {
   coupling_loss_db: 'Coupling loss',
   mispoint_loss_db: 'Antenna mispoint loss',
   hpa_type: 'Тип усилителя HPA',
+  station_type: 'Тип станции',
+  hpa_output_backoff_db: 'HPA output back-off',
   hpa_c_over_imo_dbhz: 'HPA C/IMo (интермодуляция усилителя)',
   interference: 'Помехи (Csat/ACIo, Csat/ASIo, Csat/CCIo)',
   'interference.adjacent_channel': 'Помеха от соседнего канала (Csat/ACIo)',

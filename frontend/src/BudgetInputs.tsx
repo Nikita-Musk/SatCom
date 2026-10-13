@@ -13,6 +13,7 @@ import {
   ROLL_OFFS,
   SOLVE_CHOICES,
   STANDARDS,
+  STATION_TYPE_CHOICES,
   solveProblem,
   type BudgetForm,
   type DensityForm,
@@ -103,6 +104,13 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
       <NumberField label="Частота" unit="ГГц" required {...text('frequency_ghz')} />
       <NumberField label="Диаметр антенны" unit="м" required {...text('antenna_diameter_m')} />
       <ChoiceField
+        label="Тип станции"
+        value={site.station_type}
+        choices={STATION_TYPE_CHOICES}
+        onChange={(station_type) => onChange({ ...site, station_type })}
+        hint="Для чего считается линия: у VSAT типовой coupling loss 0.3 дБ, у HUB 1 дБ"
+      />
+      <ChoiceField
         label="Поляризация"
         value={site.polarization_tilt_deg}
         choices={POLARIZATIONS}
@@ -113,18 +121,23 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
       {full && (
         <>
           <NumberField label="Высота над уровнем моря" unit="м" hint="AUTO: карта ITU-R P.1511" {...text('altitude_m')} />
-          <NumberField label="КПД антенны" unit="0–1" hint="AUTO: 0.65 (паспорта антенн 1.2–3.7 м в C и Ku дают 0.63–0.69)" {...text('antenna_efficiency')} />
+          <NumberField
+            label="КПД антенны"
+            unit="0–1"
+            hint="AUTO: по таблице усиления методики (C: передача 0.65, приём 0.70; Ku: 0.60 и 0.65); паспорта антенн дают 0.63–0.69"
+            {...text('antenna_efficiency')}
+          />
           <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="AUTO: по диаметру и КПД" {...text('antenna_gain_dbi')} />
           <NumberField
             label="Coupling loss (облучатель, OMT, волновод)"
             unit="дБ"
-            hint="AUTO: типовое для диапазона и направления (Ku: передача 0.2, приём 0.4; C: 0.3 / 0.5; Ka: 0.65). Длинный волновод до выносного HPA добавьте сами"
+            hint="AUTO: по типу станции — VSAT 0.3 дБ, HUB 1 дБ"
             {...text('coupling_loss_db')}
           />
           <NumberField
             label="Ошибка наведения антенны"
             unit="°"
-            hint="AUTO: 20 % ширины луча (70λ/D), но не более 0.4°. Если знаете точность своей антенны, введите её: потеря = 12·(ошибка/ширина луча)²"
+            hint="AUTO: таблица методики по диаметру, диапазону (C, Ku) и направлению; от 6 м — с системой сопровождения 0.12 дБ; для других диапазонов 20 % ширины луча. Если знаете точность своей антенны, введите её: потеря = 12·(ошибка/ширина луча)²"
             {...text('pointing_error_deg')}
           />
           <NumberField label="Antenna mispoint loss" unit="дБ" hint="AUTO: по ошибке наведения выше. Заданное здесь значение главнее" {...text('mispoint_loss_db')} />
@@ -136,14 +149,18 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
 }
 
 function DensityFields({ title, value, onChange }: { title: string; value: DensityForm; onChange: (value: DensityForm) => void }) {
-  const text = (key: keyof DensityForm) => ({ value: value[key], onChange: (v: string) => onChange({ ...value, [key]: v }) })
+  const text = (key: Exclude<keyof DensityForm, 'none'>) => ({ value: value[key], onChange: (v: string) => onChange({ ...value, [key]: v }) })
   return (
     <fieldset className="card">
       <legend>{title}</legend>
-      <p className="hint">Пусто — AUTO: помеха этого вида не учитывается.</p>
-      <NumberField label="Csat/ACIo (соседний канал)" unit="дБ·Гц" {...text('adjacent_channel_dbhz')} />
-      <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" {...text('adjacent_satellite_dbhz')} />
-      <NumberField label="Csat/CCIo (совмещённый канал)" unit="дБ·Гц" {...text('co_channel_dbhz')} />
+      <p className="hint">
+        Пусто — AUTO: типовые значения методики (соседний канал 142, кросс-поляризация / совмещённый канал 106 в Ku и 96 в C; значения даны для линии вверх,
+        для линии вниз взяты те же). Соседние спутники считаются по списку соседей, без него не учитываются.
+      </p>
+      <CheckboxField label="Не учитывать помехи соседнего и совмещённого канала (вместо типовых значений)" checked={value.none} onChange={(none) => onChange({ ...value, none })} />
+      <NumberField label="Csat/ACIo (соседний канал)" unit="дБ·Гц" hint="AUTO: 142" {...text('adjacent_channel_dbhz')} />
+      <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" hint="AUTO: по соседним спутникам или не учитывается" {...text('adjacent_satellite_dbhz')} />
+      <NumberField label="Csat/CCIo (кросс-поляризация / совмещённый канал, XPIo)" unit="дБ·Гц" hint="AUTO: 106 в Ku, 96 в C" {...text('co_channel_dbhz')} />
     </fieldset>
   )
 }
@@ -466,10 +483,10 @@ export function BudgetUplinkInputs(props: BaseProps) {
           hint="Определяет, как output back-off связан с input back-off"
           onChange={(hpa_type) => update({ hpa_type })}
         />
-        <NumberField label="HPA output back-off" unit="дБ" hint="AUTO: по ModCod и типу усилителя (APSK требует большего отступа, чем QPSK)" {...flat(props, 'hpa_output_backoff_db')} />
+        <NumberField label="HPA output back-off" unit="дБ" hint="AUTO по методике: 0 дБ для одной несущей на HPA, 1 дБ для нескольких; для 16APSK и выше больше (+1.6 дБ у 16APSK, +3.2 дБ у 32APSK). Учтите отступ, уже заложенный в характеристике передатчика" {...flat(props, 'hpa_output_backoff_db')} />
         <NumberField label="Доступная регулировка мощности (power control)" unit="дБ" hint="AUTO: 0" {...flat(props, 'power_control_db')} />
         <NumberField label="Несущих на HPA" hint="AUTO: 1" {...flat(props, 'carriers_per_hpa')} />
-        <NumberField label="HPA C/IMo" unit="дБ·Гц" hint="AUTO: интермодуляция усилителя не учитывается" {...flat(props, 'hpa_c_over_imo_dbhz')} />
+        <NumberField label="HPA C/IMo" unit="дБ·Гц" hint="AUTO: 140 дБ·Гц (типовое значение методики)" {...flat(props, 'hpa_c_over_imo_dbhz')} />
       </fieldset>
       <DensityFields title="Помехи (uplink)" value={form.uplink_density} onChange={(uplink_density) => update({ uplink_density })} />
     </div>
@@ -493,7 +510,7 @@ export function BudgetDownlinkInputs(props: BaseProps) {
           choices={[['noise_figure', 'шум-фактор, дБ'], ['temperature', 'шумовая температура, К']]}
           onChange={(lnb_kind) => update({ lnb_kind: lnb_kind as BudgetForm['lnb_kind'] })}
         />
-        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} hint="AUTO: по диапазону приёма — C: 25 К, Ku: 0.8 дБ (максимум по паспортам LNB), иначе 1.0 дБ" {...flat(props, 'lnb_value')} />
+        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} hint="AUTO: оборудование неизвестно — C 0.5 дБ, Ku 1.0 дБ (типичные значения 0.3–0.4 и 0.8–0.9 дБ с небольшим запасом)" {...flat(props, 'lnb_value')} />
         <NumberField label="Опорная температура T0" unit="К" hint="AUTO: 290" {...flat(props, 'reference_temperature_k')} />
         <NumberField label="Средняя радиационная температура дождя" unit="К" hint="AUTO: приземная температура по ITU-R P.1510" {...flat(props, 'mean_radiating_temperature_k')} />
       </fieldset>

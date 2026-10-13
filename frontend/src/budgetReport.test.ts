@@ -90,7 +90,7 @@ describe('automatic back-off in the report', () => {
   it('shows where each back-off comes from', () => {
     const labels = derived.rows.map((x) => x.label)
     expect(labels).toContain(`Транспондер: input back-off total (${BACKOFF_SOURCE.modcod})`)
-    expect(labels).toContain(`HPA станции: output back-off (${BACKOFF_SOURCE.modcod})`)
+    expect(labels).toContain(`HPA станции: output back-off (${BACKOFF_SOURCE.typical})`)
   })
 
   it('reports the back-off values the program chose', () => {
@@ -112,7 +112,7 @@ describe('automatic back-off in the report', () => {
   })
 
   it('has readable names for every source', () => {
-    expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['balanced', 'curve', 'input', 'modcod'])
+    expect(Object.keys(BACKOFF_SOURCE).sort()).toEqual(['balanced', 'curve', 'input', 'modcod', 'typical'])
   })
 })
 

@@ -1,29 +1,15 @@
 """
-Typical losses of an earth station that depend on the band, the direction and the antenna size.
+Physics of the earth-station antenna losses and the fallback typical values (the methodology's tables, which are
+used first, are in station_typical.py).
 
-There is no standard table of "coupling loss" or "mispointing loss" by antenna diameter: both are
-properties of the particular feed chain and installation. What follows is the physics that can be
-stated and the published figures that exist; everything is a typical value for use when the user has
-not entered his own (the report lists it as an automatic choice), and a vendor datasheet always wins.
+Mispointing loss of a Gaussian beam:  L = 12·(θe / θ3dB)² dB with θ3dB ≈ 70·λ/D degrees, accurate for errors up
+to about half the beamwidth. The error θe is what a given installation achieves; for the bands without a table
+(X, Ka) it is taken as 20 % of θ3dB (12·0.2² = 0.48 dB, the common link-budget allowance of 0.5 dB), but at most
+0.4°: Eutelsat EESS 502 (Issue 16 Rev. 5, 2022, §4.4.2) requires the beam axis of non-tracking terminals to stay
+within ±0.4° of the satellite.
 
-Coupling loss (feed → LNA on receive, HPA/BUC → feed on transmit) is the sum of the insertion losses
-of the OMT, the diplexer and the waveguide between them. Typical datasheet values:
-  * Ku-band integrated OMT with transmit-reject filter: feed → LNB port ≤ 0.4 dB, transmitter → feed ≤ 0.2 dB
-    (Norsat OMT-KUE datasheet);
-  * Ku-band diplexer: 0.2 dB (transmit), 0.3 dB (receive) (commercial C/Ku diplexer datasheet);
-  * combined C/Ku OMT: 0.5 dB typical in C-band (3.7–4.2 GHz), 0.7 dB typical in Ku-band (10.95–12.75 GHz)
-    (ISRO/NSIL OMT datasheet);
-  * Ka-band OMT, 22–33 GHz: 0.65 dB typical (Mi-Wave WR-34 datasheet).
-A long waveguide run between a remote HPA and the feed adds more (about 0.1 dB per metre in Ku-band
-rigid waveguide); the length is not known here, so it is not included: enter the coupling loss yourself.
-
-Mispointing loss of a Gaussian beam:  L = 12·(θe / θ3dB)² dB with θ3dB ≈ 70·λ/D degrees, accurate for
-errors up to about half the beamwidth. The error θe is what a given installation achieves; it is not
-the same at all sizes. An antenna is peaked on the received signal to a fraction of its beamwidth,
-so a typical figure is 20 % of θ3dB (12·0.2² = 0.48 dB, and the common link-budget allowance of
-0.5 dB), but for the small antennas with a wide beam the absolute error is limited by what the operator
-permits: Eutelsat EESS 502 (Issue 16 Rev. 5, 2022, §4.4.2) requires the beam axis of non-tracking
-terminals to stay within ±0.4° of the satellite.
+Spillover noise: antenna noise not coming from the sky (spillover, ground, sidelobes), derived from published antenna
+datasheets (antenna_reference.py).
 """
 import math
 from typing import Literal
@@ -45,15 +31,6 @@ _BANDS = (
     (17.3, 31.0, "Ka"),
 )
 
-# Типовая потеря связи с облучателем, дБ: (передача, приём), и источник
-COUPLING_LOSS_DB: dict[str, tuple[float, float]] = {
-    "C": (0.3, 0.5),
-    "X": (0.3, 0.5),
-    "Ku": (0.2, 0.4),
-    "Ka": (0.65, 0.65),
-}
-COUPLING_LOSS_FALLBACK_DB = 0.3
-
 # Шум антенны, не относящийся к небу (перелив облучателя за край зеркала, земля, боковые лепестки), К.
 # По паспортам антенн (antenna_reference.py): C 35–39 К (среднее 37.5 → 38), Ku медиана 21 К (разброс 7–41, производители сильно расходятся)
 SPILLOVER_NOISE_K = {"C": 38.0, "Ku": 21.0}
@@ -65,14 +42,6 @@ def band_of(frequency_ghz: float) -> str | None:
         if low <= frequency_ghz <= high:
             return name
     return None
-
-
-def typical_coupling_loss_db(frequency_ghz: float, direction: Direction) -> float:
-    """Typical coupling loss of the feed chain for the band and the direction (see the module note)."""
-    losses = COUPLING_LOSS_DB.get(band_of(frequency_ghz) or "")
-    if losses is None:
-        return COUPLING_LOSS_FALLBACK_DB
-    return losses[0] if direction == "transmit" else losses[1]
 
 
 def beamwidth_3db_deg(diameter_m: float, frequency_ghz: float) -> float:
@@ -104,20 +73,3 @@ def typical_spillover_noise_k(frequency_ghz: float) -> float:
 
     return SPILLOVER_NOISE_K.get(band_of(frequency_ghz) or "", DEFAULT)
 
-
-# Малошумящий конвертер (LNB) по паспортам: C-диапазон 20 К типовой, 25 К максимальный; Ku-диапазон 0.7 дБ типовой,
-# 0.8 дБ максимальный (Norsat 3000C / 8000R, HS1000A / 1000-series; у разных ревизий и моделей значения разные).
-# Для расчёта берётся гарантируемое (максимальное) значение паспорта.
-LNB_C_BAND_TEMPERATURE_K = 25.0
-LNB_KU_BAND_NOISE_FIGURE_DB = 0.8
-LNB_FALLBACK_NOISE_FIGURE_DB = 1.0  # другие диапазоны: типовых паспортных данных здесь нет
-
-
-def typical_lnb(frequency_ghz: float) -> tuple[str, float]:
-    """Typical LNB for the receive band: ("temperature", K) for C-band, ("noise_figure", dB) otherwise."""
-    band = band_of(frequency_ghz)
-    if band == "C":
-        return "temperature", LNB_C_BAND_TEMPERATURE_K
-    if band == "Ku":
-        return "noise_figure", LNB_KU_BAND_NOISE_FIGURE_DB
-    return "noise_figure", LNB_FALLBACK_NOISE_FIGURE_DB

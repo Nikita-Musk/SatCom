@@ -18,6 +18,7 @@ export interface SiteForm {
   frequency_ghz: string // обязательно
   polarization_tilt_deg: string // AUTO: круговая
   antenna_diameter_m: string // обязательно
+  station_type: string // VSAT или HUB: типовой coupling loss 0.3 / 1.0 дБ
   antenna_efficiency: string // AUTO: 0.65
   antenna_gain_dbi: string // AUTO: по диаметру и КПД
   coupling_loss_db: string // AUTO: по диапазону и направлению
@@ -27,6 +28,7 @@ export interface SiteForm {
 }
 
 export interface DensityForm {
+  none: boolean // не учитывать типовые помехи
   adjacent_channel_dbhz: string // AUTO: не учитывается
   adjacent_satellite_dbhz: string
   co_channel_dbhz: string
@@ -121,6 +123,10 @@ export const RAINFALL_CHOICES: [string, string][] = [
 ]
 export const RAINFALL_MAPS = RAINFALL_CHOICES.map(([value]) => value)
 export const STANDARDS = ['DVB-S2', 'DVB-S2X']
+export const STATION_TYPE_CHOICES: [string, string][] = [
+  ['VSAT', 'VSAT (coupling loss 0.3 дБ)'],
+  ['HUB', 'HUB (coupling loss 1 дБ)'],
+]
 /** Roll-off, которые допускает стандарт: DVB-S2 — 0.35 / 0.25 / 0.20, DVB-S2X ещё 0.15 / 0.10 / 0.05. */
 export const ROLL_OFFS: Record<string, string[]> = {
   'DVB-S2': ['0.20', '0.25', '0.35'],
@@ -138,6 +144,7 @@ const emptySite = (over: Partial<SiteForm>): SiteForm => ({
   frequency_ghz: '',
   polarization_tilt_deg: '',
   antenna_diameter_m: '',
+  station_type: 'VSAT',
   antenna_efficiency: '',
   antenna_gain_dbi: '',
   coupling_loss_db: '',
@@ -147,7 +154,7 @@ const emptySite = (over: Partial<SiteForm>): SiteForm => ({
   ...over,
 })
 
-const noDensities = (): DensityForm => ({ adjacent_channel_dbhz: '', adjacent_satellite_dbhz: '', co_channel_dbhz: '' })
+const noDensities = (): DensityForm => ({ none: false, adjacent_channel_dbhz: '', adjacent_satellite_dbhz: '', co_channel_dbhz: '' })
 
 /** Синтетический пример (не данные какого-либо реального спутника): заполнены только обязательные поля. */
 export const defaultBudgetForm: BudgetForm = {
@@ -249,6 +256,7 @@ function site(f: SiteForm, name: string): BudgetSite {
     frequency_ghz: required(f.frequency_ghz, `Частота (${name})`),
     polarization_tilt_deg: optional(f.polarization_tilt_deg, `Поляризация (${name})`),
     antenna_diameter_m: required(f.antenna_diameter_m, `Диаметр антенны (${name})`),
+    station_type: stationType(f.station_type, name),
     antenna_efficiency: optional(f.antenna_efficiency, `КПД антенны (${name})`),
     antenna_gain_dbi: optional(f.antenna_gain_dbi, `Усиление антенны (${name})`),
     coupling_loss_db: optional(f.coupling_loss_db, `Coupling loss (${name})`),
@@ -258,13 +266,19 @@ function site(f: SiteForm, name: string): BudgetSite {
   }
 }
 
-/** Плотности помех: что не введено, не учитывается; если не введено ничего — блока нет совсем. */
+function stationType(value: string, name: string): 'VSAT' | 'HUB' {
+  if (value !== 'VSAT' && value !== 'HUB') throw new Error(`Тип станции (${name}): выберите VSAT или HUB`)
+  return value
+}
+
+/** Плотности помех: что не введено, берётся типовое значение; «не учитывать» отключает типовые; пустой блок не отправляется. */
 function densitiesOf(f: DensityForm, name: string) {
   const values = {
     adjacent_channel_dbhz: optional(f.adjacent_channel_dbhz, `Csat/ACIo (${name})`),
     adjacent_satellite_dbhz: optional(f.adjacent_satellite_dbhz, `Csat/ASIo (${name})`),
     co_channel_dbhz: optional(f.co_channel_dbhz, `Csat/CCIo (${name})`),
   }
+  if (f.none) return { ...values, none: true }
   return Object.values(values).every((v) => v === undefined) ? undefined : values
 }
 
@@ -438,6 +452,7 @@ function siteForm(s: BudgetSite): SiteForm {
     frequency_ghz: text(s.frequency_ghz),
     polarization_tilt_deg: text(s.polarization_tilt_deg),
     antenna_diameter_m: text(s.antenna_diameter_m),
+    station_type: s.station_type ?? 'VSAT',
     antenna_efficiency: text(s.antenna_efficiency),
     antenna_gain_dbi: text(s.antenna_gain_dbi),
     coupling_loss_db: text(s.coupling_loss_db),
@@ -449,6 +464,7 @@ function siteForm(s: BudgetSite): SiteForm {
 
 function densityForm(d: InterferenceDensities | null | undefined): DensityForm {
   return {
+    none: d?.none === true,
     adjacent_channel_dbhz: text(d?.adjacent_channel_dbhz),
     adjacent_satellite_dbhz: text(d?.adjacent_satellite_dbhz),
     co_channel_dbhz: text(d?.co_channel_dbhz),
