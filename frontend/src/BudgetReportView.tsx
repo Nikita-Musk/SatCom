@@ -1,4 +1,4 @@
-import { buildReport, describeAssumption, describeSolution, formatReportCell, type ReportSection } from './budgetReport'
+import { buildReport, describeAssumption, describeSolution, formatReportCell, transponderFitProblems, type ReportSection } from './budgetReport'
 import type { BudgetResponse } from './budgetTypes'
 
 const fmt = (value: number, digits = 2) => value.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -54,6 +54,7 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
   const d = response.derived
 
   const solution = response.solution ? describeSolution(response.solution, response) : null
+  const fitProblems = transponderFitProblems(response)
 
   return (
     <div className="results">
@@ -65,8 +66,15 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
       )}
       <section className={`verdict ${response.link_works ? 'ok' : 'bad'}`}>
         <div className="verdict-title">
-          {response.link_works ? 'Связь обеспечивается на заданной доступности' : 'Связь не обеспечивается: запас отрицателен'}
+          {response.link_works
+            ? 'Связь обеспечивается на заданной доступности'
+            : fitProblems.length > 0
+              ? 'Расчёт неосуществим: несущая не помещается в транспондер'
+              : 'Связь не обеспечивается: запас отрицателен'}
         </div>
+        {fitProblems.map((problem) => (
+          <div key={problem} className="verdict-margin">{problem}</div>
+        ))}
         <div className="verdict-margin">
           EIRP несущей: <strong>{fmt(sp.eirp_per_carrier_dbw)} дБВт</strong>
           {' · '}HPA: <strong>{fmt(sp.hpa_power_w)} Вт</strong>

@@ -203,10 +203,14 @@ class TestAutomaticBackoff:
 
     def test_everything_can_be_left_to_the_program(self, client, automatic):
         body = post(client, automatic)
-        d = body["derived"]
-        assert d["transponder_backoff_source"] == "modcod" and d["hpa_backoff_source"] == "typical"
-        assert (d["transponder_ibo_db"], d["transponder_obo_db"]) == (2.5, 1.0)  # QPSK 3/4, одна несущая на весь транспондер: OBO 1 дБ
-        assert body["link_works"] is True
+        d, ss = body["derived"], body["space_segment"]
+        assert d["transponder_backoff_source"] == "balanced" and d["hpa_backoff_source"] == "typical"
+        # одна несущая — вся мощность транспондера её: PEB равен полосе транспондера, а IBO транспондера = IBO несущей
+        assert ss["power_used_pct"] == pytest.approx(100.0, abs=0.01)
+        assert ss["power_equivalent_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
+        assert d["transponder_ibo_db"] >= 2.5  # не ближе к насыщению, чем точка для QPSK 3/4
+        assert d["transponder_obo_db"] < d["transponder_ibo_db"]
+        assert body["link_works"] is True and ss["fits_transponder"] is True
 
     def test_there_is_no_intermodulation_without_c_over_im(self, client, automatic):
         body = post(client, automatic)
@@ -214,11 +218,13 @@ class TestAutomaticBackoff:
             assert case["downlink"]["interference"]["intermodulation_db"] is None
         assert body["cases"][0]["uplink"]["interference"]["intermodulation_db"] is not None  # HPA станции
 
-    def test_the_back_off_follows_the_modcod(self, client, automatic):
+    def test_a_harder_modcod_drives_the_lone_carrier_closer_to_saturation(self, client, automatic):
         qpsk = post(client, automatic)
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
         apsk = post(client, automatic)
-        assert apsk["derived"]["transponder_obo_db"] > qpsk["derived"]["transponder_obo_db"]
+        # 16APSK 3/4 требует больше мощности на downlink, чем QPSK 3/4 при той же скорости, но не меньше IBO ModCod (4 дБ)
+        assert 4.0 <= apsk["derived"]["transponder_ibo_db"] < qpsk["derived"]["transponder_ibo_db"]
+        assert apsk["derived"]["transponder_obo_db"] < qpsk["derived"]["transponder_obo_db"]
         assert qpsk["derived"]["hpa_obo_db"] == 0.0  # по методике: одна несущая на HPA, QPSK → 0 дБ
         assert apsk["derived"]["hpa_obo_db"] == 1.6  # 16APSK: добавляется измеренный OBO одной несущей (EBU Technical Review 2007)
         assert apsk["station_power"]["hpa_output_backoff_db"] == 1.6
@@ -374,11 +380,12 @@ class TestSolveForAntennaDiameter:
 
     def test_more_uplink_power_allows_a_smaller_downlink_dish(self, client, budget_data):
         budget_data["solve_for"] = "downlink_antenna_diameter"
-        budget_data["uplink"]["eirp_dbw"] = 64.0
+        budget_data["uplink"]["eirp_dbw"] = 62.0
         weak = post(client, copy.deepcopy(budget_data))["solution"]["value"]
-        budget_data["uplink"]["eirp_dbw"] = 72.0
-        strong = post(client, budget_data)["solution"]["value"]
-        assert strong < weak
+        budget_data["uplink"]["eirp_dbw"] = 68.0  # ещё не перегружает транспондер (предел при IBO 4.5 дБ — около 70.7 дБВт)
+        strong_body = post(client, budget_data)
+        assert strong_body["space_segment"]["fits_transponder"] is True
+        assert strong_body["solution"]["value"] < weak
 
     def test_a_buc_that_is_too_weak_cannot_be_helped_by_the_dish(self, client, budget_data):
         budget_data["solve_for"] = "uplink_antenna_diameter"
@@ -439,7 +446,7 @@ class TestSolveForRate:
     def test_a_carrier_cannot_exceed_the_transponder(self, client, budget_data):
         budget_data["solve_for"] = "information_rate"
         budget_data["carrier"]["information_rate_mbps"] = None
-        budget_data["uplink"]["eirp_dbw"] = 90.0
+        budget_data["uplink"]["eirp_dbw"] = 70.0
         body = post(client, budget_data)
         assert body["solution"]["status"] == "at_limit"
         assert body["space_segment"]["occupied_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
@@ -482,7 +489,7 @@ class TestSolveForAvailability:
 
     def test_plenty_of_power_reaches_the_ceiling(self, client, budget_data):
         budget_data["solve_for"] = "availability"
-        budget_data["uplink"]["eirp_dbw"] = 90.0
+        budget_data["uplink"]["eirp_dbw"] = 70.0
         sol = post(client, budget_data)["solution"]
         assert sol["status"] == "at_limit" and sol["value"] == pytest.approx(99.99)
 

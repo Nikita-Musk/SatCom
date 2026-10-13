@@ -404,6 +404,9 @@ class SpaceSegmentDto(BaseModel):
     max_carriers: float
     limited_by: str
     power_equivalent_bandwidth_mhz: float
+    fits_transponder: bool = Field(
+        True, description="False: the carrier needs more bandwidth or more power than the transponder has, the link is impossible"
+    )
 
 
 class DerivedInputsDto(BaseModel):
@@ -482,4 +485,4 @@ class BudgetResponse(BaseModel):
     station_power: StationPowerDto
     space_segment: SpaceSegmentDto
     adjacent_satellites: list[AdjacentSatelliteResult] = Field(default_factory=list)
-    link_works: bool = Field(description="Excess margin is non-negative in both rain situations")
+    link_works: bool = Field(description="Excess margin is non-negative in both rain situations and the carrier fits into the transponder")

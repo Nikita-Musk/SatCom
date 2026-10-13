@@ -81,14 +81,18 @@ class TestBudgetWithDvbs2x:
         assert body["space_segment"]["symbol_rate_msps"] == pytest.approx(10 / 5.768987, abs=1e-3)
         assert body["space_segment"]["transmit_rate_mbps"] == pytest.approx(10 / 5.768987 * 8, abs=1e-3)
 
-    def test_the_backoff_is_chosen_by_the_modcod(self, client, budget_data):
+    def test_a_lone_carrier_is_not_driven_closer_to_saturation_than_its_modcod_allows(self, client, budget_data):
         budget_data["carrier"] |= {"standard": "DVB-S2X", "modulation": "256APSK", "fec_rate": "3/4"}
         for key in ("ibo_total_db", "obo_total_db", "c_over_im_db"):
             budget_data["satellite"]["transponder"].pop(key)
         budget_data["satellite"]["transponder"]["carriers"] = 1
         body = post(client, budget_data)
-        assert body["derived"]["transponder_backoff_source"] == "modcod"
+        # 256APSK требует линейного транспондера (IBO 12.5 дБ), а для запаса на downlink 2.4 м антенне нужна мощность
+        # ближе к насыщению: линия неосуществима — энергетики транспондера не хватает
+        assert body["derived"]["transponder_backoff_source"] == "balanced"
         assert body["derived"]["transponder_ibo_db"] == pytest.approx(12.5)
+        assert body["space_segment"]["power_used_pct"] > 100.0
+        assert body["space_segment"]["fits_transponder"] is False and body["link_works"] is False
 
     def test_the_new_roll_offs_are_accepted(self, client, budget_data):
         budget_data["carrier"] |= {"standard": "DVB-S2X", "roll_off": 0.05}

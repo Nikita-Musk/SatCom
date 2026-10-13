@@ -411,3 +411,34 @@ export function describeAssumption(a: Assumption): { label: string; value: strin
   const name = ASSUMPTION_LABELS[rest.join('.')] ?? rest.join('.')
   return { label: `${LEG_LABELS[leg] ?? leg}: ${name}`, value, source: SOURCE_TEXT[a.source] }
 }
+
+const ru = (value: number, digits: number) =>
+  value.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+
+/**
+ * Почему несущая не помещается в транспондер (пустой список — помещается).
+ * Полоса транспондера в ответе отдельно не приходит, поэтому она восстанавливается из выделенной полосы несущей.
+ */
+export function transponderFitProblems(response: BudgetResponse): string[] {
+  const ss = response.space_segment
+  if (ss.fits_transponder) return []
+  const transponderMhz = ss.bandwidth_used_pct > 0 ? (ss.allocated_bandwidth_mhz * 100) / ss.bandwidth_used_pct : 0
+  const problems: string[] = []
+  if (ss.bandwidth_used_pct > 100) {
+    problems.push(
+      `Полоса несущей ${ru(ss.allocated_bandwidth_mhz, 2)} МГц — ${ru(ss.bandwidth_used_pct, 1)} % транспондера ` +
+        `(${ru(transponderMhz, 1)} МГц): несущая не помещается в транспондер. Уменьшите скорость или выберите более плотный ModCod.`,
+    )
+  }
+  if (ss.power_used_pct > 100) {
+    const remedy =
+      response.mode === 'sized'
+        ? 'Увеличьте приёмную антенну, выберите менее требовательный ModCod или уменьшите скорость.'
+        : 'Уменьшите EIRP uplink (мощность HPA): несущая перегружает транспондер.'
+    problems.push(
+      `Несущей нужно ${ru(ss.power_used_pct, 1)} % мощности транспондера: PEB ${ru(ss.power_equivalent_bandwidth_mhz, 2)} МГц ` +
+        `больше полосы транспондера ${ru(transponderMhz, 1)} МГц — энергетики транспондера не хватает. ${remedy}`,
+    )
+  }
+  return problems
+}

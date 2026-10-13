@@ -4,13 +4,17 @@ Inverse problems of the carrier budget: which antenna, which rate, which availab
 The unknown is found by bisection; every step recalculates the whole budget including the best
 split of the availability between the legs, so the answer is exact (not an approximation around
 one operating point). The margins are monotonic in each of these quantities.
+
+A carrier wider than the transponder cannot be helped by anything, so such a variant counts as infeasible.
+Taking more power from the transponder than it has comes from the given HPA power or EIRP (a bigger transmit
+dish raises it too), so it is not a part of the search: it makes the verdict of the report red instead.
 """
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from app.application.budget_run import BudgetRun
-from app.schemas.budget import BudgetRequest, BudgetResponse, SolutionDto, SolveFor
+from app.schemas.budget import AssumptionDto, BudgetRequest, BudgetResponse, SolutionDto, SolveFor
 
 MAX_ANTENNA_DIAMETER_M = 25.0
 MIN_ANTENNA_DIAMETER_M = 0.3
@@ -48,6 +52,10 @@ def _variant(request: BudgetRequest, target: str, value: float) -> BudgetRequest
         data["downlink"]["site"]["antenna_diameter_m"] = value
     elif target == "information_rate":
         data["carrier"].update(information_rate_mbps=value, symbol_rate_msps=None, occupied_bandwidth_mhz=None)
+        # Максимальную скорость ищут для несущей на весь транспондер: иначе у границы 90 % полосы рабочая точка
+        # транспондера (одна несущая / несколько) переключалась бы посреди поиска
+        if data["satellite"]["transponder"].get("carriers") is None:
+            data["satellite"]["transponder"]["carriers"] = 1
     elif target == "availability":
         data["availability"].update(overall_pct=value, uplink_pct=None)
     return BudgetRequest.model_validate(data)
@@ -96,11 +104,12 @@ class BudgetSolver:
         return 0.001, highest
 
     def _margin(self, request: BudgetRequest, target: str, value: float) -> float:
-        """Worst excess margin at `value`; a value the equipment cannot handle counts as infeasible."""
+        """Worst excess margin at `value`; a value the equipment cannot handle or a too wide carrier is infeasible."""
         try:
-            return self._runner.run(_variant(request, target, value)).result.worst_excess_margin_db
+            result = self._runner.run(_variant(request, target, value)).result
         except ValueError:
             return float("-inf")
+        return result.bandwidth_margin_db
 
     def _search(self, request: BudgetRequest, target: SolveFor) -> BudgetResponse:
         info = _TARGETS[target]
@@ -114,6 +123,12 @@ class BudgetSolver:
         value, status = self._bisect(margin, low, high, info.increasing)
         run = self._runner.run(_variant(request, target, value))
         response = self._runner.response_of(run)
+        if target == "information_rate" and request.satellite.transponder.carriers is None:
+            response.assumptions.append(
+                AssumptionDto(
+                    key="transponder.carriers", value="одна (ищется максимальная скорость несущей)", unit="", source="computed"
+                )
+            )
         response.solution = SolutionDto(
             target=target,
             unit=info.unit,

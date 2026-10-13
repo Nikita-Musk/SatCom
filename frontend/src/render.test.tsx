@@ -192,13 +192,13 @@ describe('report', () => {
   })
 
   it('shows the automatic back-off', () => {
-    expect(report).toContain('авто по ModCod')
+    expect(report).toContain('баланс мощности и полосы')
   })
 
   it('shows the found value above the report', () => {
     const html = text(renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />))
     expect(html).toContain('Минимальный диаметр антенны uplink')
-    expect(html).toContain('0,812 м')
+    expect(html).toContain('0,815 м')
     expect(html).toContain('Запас при этом значении')
   })
 
@@ -524,5 +524,28 @@ describe('station type, interference and HPA hints in the inputs', () => {
   it('the report says how much fade a power control would have to compensate', () => {
     const html = text(renderToString(<BudgetReportView response={response} />))
     expect(html).toContain('Uplink fade to compensate by power control (Rain Up − Clear)')
+  })
+})
+
+describe('verdict for a carrier that does not fit into the transponder', () => {
+  const tooWide: BudgetResponse = {
+    ...response,
+    link_works: false,
+    space_segment: { ...response.space_segment, fits_transponder: false, allocated_bandwidth_mhz: 60, bandwidth_used_pct: 166.67 },
+  }
+
+  it('says that the calculation is impossible and why', () => {
+    const html = text(renderToString(<BudgetReportView response={tooWide} />))
+    expect(html).toContain('Расчёт неосуществим: несущая не помещается в транспондер')
+    expect(html).toContain('166,7 %')
+    expect(html).not.toContain('Связь не обеспечивается: запас отрицателен')
+  })
+
+  it('keeps the usual texts for a negative margin of a carrier that fits', () => {
+    const weak: BudgetResponse = { ...response, link_works: false }
+    expect(text(renderToString(<BudgetReportView response={weak} />))).toContain('Связь не обеспечивается: запас отрицателен')
+    const fine = text(renderToString(<BudgetReportView response={response} />))
+    expect(fine).toContain('Связь обеспечивается на заданной доступности')
+    expect(fine).not.toContain('Расчёт неосуществим')
   })
 })

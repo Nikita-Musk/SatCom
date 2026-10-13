@@ -68,6 +68,9 @@ class BudgetPropagation(PropagationModel, Protocol):
     def topographic_altitude_m(self, latitude_deg: float, longitude_deg: float) -> float: ...
 
 
+# Допуск на «ровно 100 %»: сбалансированная точка даёт долю мощности 100 % с точностью до округления
+FIT_TOLERANCE_PCT = 0.01
+
 # --- inputs ------------------------------------------------------------------------------
 
 
@@ -216,6 +219,8 @@ class TransponderSpec:
     # В режиме balanced C/IM, если не задан, берётся по OBO: типовая точка и закон третьего порядка (+2 дБ на дБ)
     c_over_im_follows_back_off: bool = False
     backoff_is_typical: bool = False  # IBO/OBO выбраны автоматически (типовая точка), а не заданы пользователем
+    # В режиме balanced: не заходить ближе к насыщению, чем рабочая точка для ModCod (у одной несущей на весь транспондер)
+    balanced_floor_at_modcod: bool = False
 
     def __post_init__(self) -> None:
         validate_finite(
@@ -527,6 +532,21 @@ class SpaceSegment:
     limited_by: str
     power_equivalent_bandwidth_hz: float
 
+    @property
+    def fits_bandwidth(self) -> bool:
+        """The carrier is not wider than the transponder (no power can help against that)."""
+        return self.bandwidth_used_pct <= 100.0 + FIT_TOLERANCE_PCT
+
+    @property
+    def fits_power(self) -> bool:
+        """The carrier does not take more power than the transponder gives at its operating point."""
+        return self.power_used_pct <= 100.0 + FIT_TOLERANCE_PCT
+
+    @property
+    def fits_transponder(self) -> bool:
+        """The carrier needs no more bandwidth and no more power than the transponder has."""
+        return self.fits_bandwidth and self.fits_power
+
 
 @dataclass(frozen=True)
 class BudgetResult:
@@ -551,6 +571,20 @@ class BudgetResult:
     def worst_excess_margin_db(self) -> float:
         """The smaller of the margins in the two rain situations."""
         return min(self.case("Rain Up").end_to_end.excess_margin_db, self.case("Rain Dn").end_to_end.excess_margin_db)
+
+    @property
+    def fits_transponder(self) -> bool:
+        return self.space_segment.fits_transponder
+
+    @property
+    def bandwidth_margin_db(self) -> float:
+        """The worst margin, or −inf when the carrier is wider than the transponder."""
+        return self.worst_excess_margin_db if self.space_segment.fits_bandwidth else -math.inf
+
+    @property
+    def feasible_margin_db(self) -> float:
+        """The worst margin, or −inf when the carrier does not fit into the transponder (the link is impossible)."""
+        return self.worst_excess_margin_db if self.fits_transponder else -math.inf
 
 
 # --- the budget ----------------------------------------------------------------------------
@@ -643,7 +677,8 @@ class CarrierBudget:
         if share is None:
             return self.transponder_backoff, tp.c_over_im_db
         ibo_carrier = self.uplink_eirp_for_saturation_dbw - eirp_up_dbw
-        ibo_total = max(0.0, ibo_carrier + 10 * math.log10(share))
+        floor = self.transponder_backoff.ibo_db if tp.balanced_floor_at_modcod else 0.0
+        ibo_total = max(floor, ibo_carrier + 10 * math.log10(share))
         backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind), "balanced")
         if tp.c_over_im_db is not None or not tp.c_over_im_follows_back_off:
             return backoff, tp.c_over_im_db

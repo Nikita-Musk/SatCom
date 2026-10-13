@@ -414,8 +414,8 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           <SelectField label="Усилитель транспондера (LTWTA — TWTA с линеаризатором)" value={form.transponder_type} options={TRANSPONDER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
           <NumberField label="G/T reference" unit="дБ/К" hint="AUTO: 0" {...flat(props, 'g_over_t_reference_db_k')} />
           <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
-          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: одна несущая на весь транспондер — по ModCod (OBO не меньше 1 дБ, EBU Tech. Review 2007); несколько несущих — IBO 5 дБ" {...flat(props, 'ibo_total_db')} />
-          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: одна несущая на весь транспондер — QPSK и 8PSK 1 дБ, 16APSK 1.6, 32APSK 3.2; несколько несущих — OBO 3 дБ" {...flat(props, 'obo_total_db')} />
+          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: одна несущая — IBO транспондера = IBO несущей (PEB = полоса транспондера), но не ближе к насыщению, чем точка для ModCod; несколько несущих — IBO 5 дБ" {...flat(props, 'ibo_total_db')} />
+          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: одна несущая — по характеристике усилителя из IBO несущей; несколько несущих — OBO 3 дБ" {...flat(props, 'obo_total_db')} />
           <CheckboxField
             label="Если несущая делит транспондер: подобрать точку так, чтобы PEB = BW (balanced link) вместо IBO 5 / OBO 3"
             checked={form.balanced}
@@ -423,7 +423,7 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           />
           <NumberField
             label="Несущих в транспондере"
-            hint="AUTO: по занятой полосе — если выделенная полоса несущей не меньше 90 % транспондера, она одна (OBO по ModCod, не меньше 1 дБ, без интермодуляции), иначе в транспондере есть другие несущие: IBO 5 / OBO 3 дБ и C/IM 20 дБ (21 дБ при OBO 3.5, +2 дБ на каждый дБ OBO). Свои значения главнее"
+            hint="AUTO: по занятой полосе — если выделенная полоса несущей не меньше 90 % транспондера, она одна (рабочая точка следует за её EIRP, PEB = полоса транспондера, без интермодуляции), иначе в транспондере есть другие несущие: IBO 5 / OBO 3 дБ и C/IM 20 дБ (21 дБ при OBO 3.5, +2 дБ на каждый дБ OBO). Свои значения главнее"
             {...flat(props, 'carriers')}
           />
           <NumberField label="C/IM транспондера" unit="дБ" hint="AUTO: интермодуляции нет (одна несущая). Для многонесущего режима задайте по данным спутника" {...flat(props, 'c_over_im_db')} />

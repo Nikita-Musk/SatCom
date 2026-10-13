@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BACKOFF_SOURCE, budgetToCsv, buildReport, describeAssumption, describeSolution, formatReportCell } from './budgetReport'
+import { BACKOFF_SOURCE, budgetToCsv, buildReport, describeAssumption, describeSolution, formatReportCell, transponderFitProblems } from './budgetReport'
 import response from './fixtures/budget-response.json'
 import solutionFixture from './fixtures/budget-solution.json'
 import type { BudgetResponse, Solution } from './budgetTypes'
@@ -89,7 +89,7 @@ describe('automatic back-off in the report', () => {
 
   it('shows where each back-off comes from', () => {
     const labels = derived.rows.map((x) => x.label)
-    expect(labels).toContain(`Транспондер: input back-off total (${BACKOFF_SOURCE.modcod})`)
+    expect(labels).toContain(`Транспондер: input back-off total (${BACKOFF_SOURCE.balanced})`)
     expect(labels).toContain(`HPA станции: output back-off (${BACKOFF_SOURCE.typical})`)
   })
 
@@ -124,7 +124,7 @@ describe('describeSolution', () => {
     const text = describeSolution(found.solution as Solution, found)
     expect(text.ok).toBe(true)
     expect(text.title).toBe('Минимальный диаметр антенны uplink')
-    expect(text.detail).toContain('0,812 м')
+    expect(text.detail).toContain('0,815 м')
     expect(text.detail).toContain('мощность HPA 40 Вт')
   })
 
@@ -227,5 +227,52 @@ describe('carriers in the transponder in the AUTO list', () => {
     const row = describeAssumption({ key: 'transponder.obo_total_db', value: 3.5, unit: 'дБ', source: 'typical' })
     expect(row.label).toBe('Транспондер: Output back-off total')
     expect(row.value).toBe('3,5 дБ')
+  })
+})
+
+describe('a carrier that does not fit into the transponder', () => {
+  const base = response as BudgetResponse
+  const withSegment = (change: Partial<BudgetResponse['space_segment']>, mode: BudgetResponse['mode'] = 'sized'): BudgetResponse => ({
+    ...base,
+    mode,
+    link_works: false,
+    space_segment: { ...base.space_segment, fits_transponder: false, ...change },
+  })
+
+  it('has no problems when the carrier fits', () => {
+    expect(base.space_segment.fits_transponder).toBe(true)
+    expect(transponderFitProblems(base)).toEqual([])
+  })
+
+  it('names the bandwidth of the carrier and of the transponder', () => {
+    // 60 МГц в транспондере 36 МГц: занято 166,7 %
+    const [problem, ...others] = transponderFitProblems(withSegment({ allocated_bandwidth_mhz: 60, bandwidth_used_pct: 166.67, power_used_pct: 100 }))
+    expect(others).toEqual([])
+    expect(problem).toContain('60,00 МГц')
+    expect(problem).toContain('166,7 %')
+    expect(problem).toContain('36,0 МГц')
+    expect(problem).toContain('не помещается')
+  })
+
+  it('names the power equivalent bandwidth when the transponder has not enough power', () => {
+    const [problem, ...others] = transponderFitProblems(
+      withSegment({ allocated_bandwidth_mhz: 18, bandwidth_used_pct: 50, power_used_pct: 111.1, power_equivalent_bandwidth_mhz: 40 }),
+    )
+    expect(others).toEqual([])
+    expect(problem).toContain('PEB 40,00 МГц')
+    expect(problem).toContain('больше полосы транспондера 36,0 МГц')
+    expect(problem).toContain('приёмную антенну')
+  })
+
+  it('advises another remedy when the power was given', () => {
+    const [problem] = transponderFitProblems(
+      withSegment({ allocated_bandwidth_mhz: 18, bandwidth_used_pct: 50, power_used_pct: 134, power_equivalent_bandwidth_mhz: 48.3 }, 'hpa_power'),
+    )
+    expect(problem).toContain('Уменьшите EIRP uplink')
+  })
+
+  it('lists both problems', () => {
+    const problems = transponderFitProblems(withSegment({ allocated_bandwidth_mhz: 54, bandwidth_used_pct: 150, power_used_pct: 140, power_equivalent_bandwidth_mhz: 50.4 }))
+    expect(problems).toHaveLength(2)
   })
 })

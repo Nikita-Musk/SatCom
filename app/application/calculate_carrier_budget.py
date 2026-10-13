@@ -139,6 +139,7 @@ class TransponderPoint(NamedTuple):
     balanced_share: float | None = None  # режим balanced: доля полосы несущей
     c_over_im_follows: bool = False  # C/IM по OBO в режиме balanced
     is_typical: bool = False  # IBO/OBO — типовая точка по умолчанию
+    floor_at_modcod: bool = False  # balanced: не ближе к насыщению, чем точка для ModCod
 
 
 class CalculateCarrierBudget:
@@ -294,6 +295,16 @@ class CalculateCarrierBudget:
                     "computed",
                 )
         if carriers <= 1:
+            if tp.ibo_total_db is None and tp.obo_total_db is None:
+                # Одна несущая: вся мощность транспондера — её мощность, поэтому IBO транспондера = IBO несущей, а рабочая
+                # точка следует за EIRP (PEB = полоса транспондера), но не ближе к насыщению, чем точка для ModCod
+                auto.note(
+                    "transponder.operating_point",
+                    "одна несущая: IBO транспондера = IBO несущей; не ближе к насыщению, чем рабочая точка для ModCod",
+                    "",
+                    "computed",
+                )
+                return TransponderPoint(None, None, tp.c_over_im_db, 1.0, False, floor_at_modcod=True)
             return TransponderPoint(tp.ibo_total_db, tp.obo_total_db, tp.c_over_im_db)
         ibo, obo = tp.ibo_total_db, tp.obo_total_db
         if ibo is None and obo is None and not tp.balanced:
@@ -483,7 +494,8 @@ class CalculateCarrierBudget:
         downlink_site = self._site(down.site, "downlink", auto, propagation)
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
         lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto)
-        point = self._transponder_backoff(tp, auto, carrier, c.information_rate_mbps is None)
+        rate_is_unknown = c.information_rate_mbps is None and c.symbol_rate_msps is None and c.occupied_bandwidth_mhz is None
+        point = self._transponder_backoff(tp, auto, carrier, rate_is_unknown)
         hpa_c_over_imo = auto.pick("uplink.hpa_c_over_imo_dbhz", up.hpa_c_over_imo_dbhz, TYPICAL_HPA_C_OVER_IMO_DBHZ, "дБ·Гц")
         carriers_per_hpa = int(auto.pick("uplink.carriers_per_hpa", up.carriers_per_hpa, 1, record=False))
         hpa_output_backoff = (
@@ -496,7 +508,7 @@ class CalculateCarrierBudget:
                 "дБ",
             )
         )
-        if point.c_over_im_db is None and point.balanced_share is None:
+        if point.c_over_im_db is None and not point.c_over_im_follows:
             auto.note("transponder.c_over_im_db", None, "дБ", "not_accounted")
         budget = CarrierBudget(
             uplink=UplinkSpec(
@@ -538,6 +550,7 @@ class CalculateCarrierBudget:
                 balanced_bandwidth_share=point.balanced_share,
                 c_over_im_follows_back_off=point.c_over_im_follows,
                 backoff_is_typical=point.is_typical,
+                balanced_floor_at_modcod=point.floor_at_modcod,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),
@@ -657,6 +670,7 @@ class CalculateCarrierBudget:
             max_carriers=_r(s.max_carriers),
             limited_by=s.limited_by,
             power_equivalent_bandwidth_mhz=_r(s.power_equivalent_bandwidth_hz / 1e6, 4),
+            fits_transponder=s.fits_transponder,
         )
 
     def _to_response(self, mode: Mode, budget: CarrierBudget, result: BudgetResult) -> BudgetResponse:
@@ -704,5 +718,5 @@ class CalculateCarrierBudget:
             ],
             station_power=self._station_power(result.station_power),
             space_segment=self._space_segment(result.space_segment),
-            link_works=result.worst_excess_margin_db >= -0.005,
+            link_works=result.worst_excess_margin_db >= -0.005 and result.fits_transponder,
         )

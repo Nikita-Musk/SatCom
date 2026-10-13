@@ -292,6 +292,8 @@ export interface BudgetResponse {
     max_carriers: number
     limited_by: string
     power_equivalent_bandwidth_mhz: number
+    /** false: несущей нужно больше полосы или мощности, чем есть в транспондере, связь невозможна. */
+    fits_transponder: boolean
   }
   link_works: boolean
 }

@@ -1,3 +1,5 @@
+import copy
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -45,7 +47,7 @@ class TestMultiCarrierTransponder:
     def test_one_carrier_has_the_single_carrier_point_and_no_intermodulation(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 1
         body = post(client, automatic)
-        assert body["derived"]["transponder_backoff_source"] == "modcod"
+        assert body["derived"]["transponder_backoff_source"] == "balanced"
         assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] is None
 
     def test_several_carriers_get_a_balanced_point_and_its_intermodulation(self, client, automatic):
@@ -147,9 +149,12 @@ class TestSingleOrSharedDecidedByTheBand:
         data["carrier"]["information_rate_mbps"] = 41.0
         return data
 
-    def test_a_carrier_on_the_whole_transponder_is_alone_with_obo_1_db(self, client, automatic):
+    def test_a_carrier_on_the_whole_transponder_is_alone_and_takes_all_its_power(self, client, automatic):
         body = post(client, self.whole_transponder(automatic))
-        assert (body["derived"]["transponder_ibo_db"], body["derived"]["transponder_obo_db"]) == (pytest.approx(2.5), 1.0)
+        d, ss = body["derived"], body["space_segment"]
+        # рабочая точка следует за EIRP несущей: вся мощность транспондера её, PEB равен полосе транспондера
+        assert d["transponder_backoff_source"] == "balanced" and d["transponder_obo_db"] < d["transponder_ibo_db"]
+        assert ss["power_equivalent_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01) and ss["fits_transponder"] is True
         notes = assumptions(body)
         assert "одна" in notes["transponder.carriers"]["value"]
         assert "transponder.c_over_im_db" in notes and notes["transponder.c_over_im_db"]["value"] is None  # интермодуляции нет
@@ -160,6 +165,14 @@ class TestSingleOrSharedDecidedByTheBand:
         assert "несколько" in assumptions(body)["transponder.carriers"]["value"]
         assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] is not None
 
+    def test_the_rate_given_as_a_symbol_rate_or_a_bandwidth_is_known_too(self, client, automatic):
+        automatic["carrier"].update(information_rate_mbps=None, symbol_rate_msps=6.0)
+        body = post(client, automatic)
+        assert (body["derived"]["transponder_ibo_db"], body["derived"]["transponder_obo_db"]) == (5.0, 3.0)
+        assert "несколько" in assumptions(body)["transponder.carriers"]["value"]
+        automatic["carrier"].update(symbol_rate_msps=None, occupied_bandwidth_mhz=8.0)
+        assert "несколько" in assumptions(post(client, automatic))["transponder.carriers"]["value"]
+
     def test_the_boundary_is_90_percent_of_the_transponder(self, client, automatic):
         automatic["carrier"]["information_rate_mbps"] = 41.0  # выделено ≈ 33.1 МГц ≈ 92 % (расстояние между несущими 1 + roll-off)
         assert "одна" in assumptions(post(client, automatic))["transponder.carriers"]["value"]
@@ -169,14 +182,21 @@ class TestSingleOrSharedDecidedByTheBand:
     def test_the_given_number_of_carriers_wins(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 1
         body = post(client, automatic)  # узкая несущая, но пользователь сказал «одна»
-        assert body["derived"]["transponder_obo_db"] == 1.0 and "transponder.carriers" not in assumptions(body)
+        assert body["derived"]["transponder_backoff_source"] == "balanced" and "transponder.carriers" not in assumptions(body)
 
     def test_while_the_rate_is_searched_the_decision_does_not_jump(self, client, automatic):
         automatic["carrier"]["information_rate_mbps"] = None
         automatic["uplink"]["hpa_power_w"] = 100.0
         automatic["solve_for"] = "information_rate"
         body = post(client, automatic)
-        assert body["derived"]["transponder_obo_db"] == 1.0  # поиск ведётся для одной несущей на весь транспондер
+        # поиск ведётся для одной несущей на весь транспондер, даже если найденная скорость уже полосы
+        assert body["derived"]["transponder_backoff_source"] == "balanced"
+        assert "одна" in assumptions(body)["transponder.carriers"]["value"]
+        check = copy.deepcopy(automatic)
+        check.pop("solve_for")
+        check["carrier"]["information_rate_mbps"] = body["solution"]["value"]
+        check["satellite"]["transponder"]["carriers"] = 1
+        assert post(client, check)["station_power"]["hpa_power_w"] == pytest.approx(100.0, rel=0.01)
 
 
 class TestDefaultPointOfASharedTransponder:
@@ -200,7 +220,7 @@ class TestDefaultPointOfASharedTransponder:
     def test_a_single_carrier_on_the_whole_transponder_does_not_get_it(self, client, automatic):
         automatic["carrier"]["information_rate_mbps"] = 41.0
         d = post(client, automatic)["derived"]
-        assert d["transponder_obo_db"] == 1.0 and d["transponder_backoff_source"] == "modcod"
+        assert d["transponder_backoff_source"] == "balanced" and d["transponder_ibo_db"] != 5.0
 
     def test_the_balanced_point_is_not_chosen_without_asking(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 4
