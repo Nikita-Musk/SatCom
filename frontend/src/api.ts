@@ -5,6 +5,7 @@ import type {
   ModCodTable,
   PlaceInfo,
   SatelliteInfo,
+  SatelliteProfileData,
   ScenarioOut,
   ScenarioSummary,
   SweepParameterInfo,
@@ -90,3 +91,9 @@ export const fetchCountries = () => call<CountryInfo[]>('/api/v1/countries')
 
 export const fetchPlaces = (iso: string, query = '') =>
   call<PlaceInfo[]>(`/api/v1/countries/${encodeURIComponent(iso)}/places?q=${encodeURIComponent(query)}`)
+
+export const saveSatelliteProfile = (satelliteId: number, profile: SatelliteProfileData) =>
+  call<SatelliteProfileData>(`/api/v1/satellites/${satelliteId}/profile`, { method: 'PUT', body: profile })
+
+export const deleteSatelliteProfile = (satelliteId: number) =>
+  call<void>(`/api/v1/satellites/${satelliteId}/profile`, { method: 'DELETE' })

@@ -67,9 +67,9 @@ class TestSatellites:
     def test_empty_catalog_is_an_empty_list(self, client):
         assert client.get("/api/v1/satellites").json() == []
 
-    def test_replace_all_replaces(self, client, satellites, db_session):
-        SqlAlchemySatelliteCatalog(db_session).replace_all([sat(9, "ONLY", 0.0)])
-        assert [s["name"] for s in client.get("/api/v1/satellites").json()] == ["ONLY"]
+    def test_updating_adds_new_satellites_and_keeps_known_ones(self, client, satellites, db_session):
+        SqlAlchemySatelliteCatalog(db_session).replace_all([sat(9, "NEW", 0.0)])
+        assert [s["name"] for s in client.get("/api/v1/satellites").json()] == ["Alpha 1", "NEW", "BETA 2", "ALPHA 3"]
 
 
 class TestPlaces:
@@ -99,3 +99,66 @@ class TestPlaces:
 
     def test_bad_country_code_is_422(self, client, places):
         assert client.get("/api/v1/countries/RUS/places").status_code == 422
+
+
+class TestSatelliteProfiles:
+    PROFILE = {
+        "sfd_reference_dbw_m2": -88.5,
+        "g_over_t_uplink_db_k": 1.5,
+        "eirp_saturation_dbw": 51.0,
+        "bandwidth_mhz": 36.0,
+        "transponder_type": "TWTA",
+        "note": "тестовые значения",
+    }
+
+    def first(self, client):
+        return client.get("/api/v1/satellites").json()[0]
+
+    def test_a_satellite_without_a_profile_has_none(self, client, satellites):
+        assert self.first(client)["profile"] is None
+
+    def test_a_saved_profile_comes_with_the_satellite(self, client, satellites):
+        sat = self.first(client)
+        saved = client.put(f"/api/v1/satellites/{sat['id']}/profile", json=self.PROFILE)
+        assert saved.status_code == 200 and saved.json()["eirp_saturation_dbw"] == 51.0
+        again = self.first(client)
+        assert again["profile"]["sfd_reference_dbw_m2"] == -88.5
+        assert again["profile"]["transponder_type"] == "TWTA" and again["profile"]["ibo_total_db"] is None
+        assert all(s["profile"] is None for s in client.get("/api/v1/satellites").json()[1:])
+
+    def test_saving_again_replaces_the_profile(self, client, satellites):
+        sat = self.first(client)
+        client.put(f"/api/v1/satellites/{sat['id']}/profile", json=self.PROFILE)
+        client.put(f"/api/v1/satellites/{sat['id']}/profile", json={"bandwidth_mhz": 54.0})
+        profile = self.first(client)["profile"]
+        assert profile["bandwidth_mhz"] == 54.0 and profile["eirp_saturation_dbw"] is None
+
+    def test_unknown_satellite_is_404(self, client, satellites):
+        assert client.put("/api/v1/satellites/999/profile", json=self.PROFILE).status_code == 404
+
+    def test_bad_values_are_422(self, client, satellites):
+        sat = self.first(client)
+        assert client.put(f"/api/v1/satellites/{sat['id']}/profile", json={"bandwidth_mhz": -1}).status_code == 422
+        assert client.put(f"/api/v1/satellites/{sat['id']}/profile", json={"transponder_type": "LTWTA"}).status_code == 422
+
+    def test_delete(self, client, satellites):
+        sat = self.first(client)
+        client.put(f"/api/v1/satellites/{sat['id']}/profile", json=self.PROFILE)
+        assert client.delete(f"/api/v1/satellites/{sat['id']}/profile").status_code == 204
+        assert self.first(client)["profile"] is None
+        assert client.delete(f"/api/v1/satellites/{sat['id']}/profile").status_code == 404
+
+    def test_updating_the_catalogue_keeps_ids_and_profiles(self, client, satellites, db_session):
+        sat = self.first(client)
+        client.put(f"/api/v1/satellites/{sat['id']}/profile", json=self.PROFILE)
+        SqlAlchemySatelliteCatalog(db_session).replace_all(
+            [self_sat(1, "Alpha 1 (renamed)", -10.2), self_sat(9, "NEW", 100.0)]
+        )
+        body = {s["norad_id"]: s for s in client.get("/api/v1/satellites").json()}
+        assert body[1]["id"] == sat["id"] and body[1]["name"] == "Alpha 1 (renamed)" and body[1]["longitude_deg"] == -10.2
+        assert body[1]["profile"]["eirp_saturation_dbw"] == 51.0
+        assert 9 in body and 3 in body  # прежние спутники не пропадают при обновлении каталога
+
+
+def self_sat(norad, name, lon):
+    return sat(norad, name, lon)

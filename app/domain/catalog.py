@@ -29,6 +29,28 @@ class CatalogSatellite:
 
 
 @dataclass(frozen=True)
+class SatelliteProfile:
+    """
+    What the program knows about a satellite beyond its slot: the transponder parameters entered once
+    (from an operator's data or a coverage map) and offered again whenever the satellite is chosen.
+    Beam-dependent values (G/T, EIRP) are those towards the place they were taken for.
+    """
+
+    satellite_id: int
+    sfd_reference_dbw_m2: float | None = None
+    g_over_t_uplink_db_k: float | None = None
+    eirp_saturation_dbw: float | None = None
+    bandwidth_mhz: float | None = None
+    transponder_type: str | None = None
+    g_over_t_reference_db_k: float | None = None
+    attenuator_pad_db: float | None = None
+    ibo_total_db: float | None = None
+    obo_total_db: float | None = None
+    c_over_im_db: float | None = None
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class Country:
     iso: str
     name: str  # на русском, если есть перевод
@@ -54,7 +76,17 @@ class SatelliteCatalog(Protocol):
 
     def get(self, satellite_id: int) -> CatalogSatellite | None: ...
 
-    def replace_all(self, satellites: list[CatalogSatellite]) -> int: ...
+    def replace_all(self, satellites: list[CatalogSatellite]) -> int:
+        """Bring the catalogue up to date: known satellites keep their ids (and profiles), new ones are added."""
+        ...
+
+    def profiles(self) -> dict[int, SatelliteProfile]: ...
+
+    def save_profile(self, profile: SatelliteProfile) -> SatelliteProfile | None:
+        """Store the profile; None if there is no such satellite."""
+        ...
+
+    def delete_profile(self, satellite_id: int) -> bool: ...
 
 
 class PlaceCatalog(Protocol):

@@ -1,8 +1,8 @@
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.domain.catalog import CatalogSatellite, Country, Place
-from app.infrastructure.db.models import CountryRow, PlaceRow, SatelliteRow
+from app.domain.catalog import CatalogSatellite, Country, Place, SatelliteProfile
+from app.infrastructure.db.models import CountryRow, PlaceRow, SatelliteProfileRow, SatelliteRow
 
 
 def _satellite(row: SatelliteRow) -> CatalogSatellite:
@@ -35,21 +35,66 @@ class SqlAlchemySatelliteCatalog:
         return _satellite(row) if row else None
 
     def replace_all(self, satellites: list[CatalogSatellite]) -> int:
-        self._session.execute(delete(SatelliteRow))
-        self._session.add_all(
-            SatelliteRow(
-                norad_id=s.norad_id,
-                name=s.name,
-                longitude_deg=s.longitude_deg,
-                inclination_deg=s.inclination_deg,
-                drift_deg_per_day=s.drift_deg_per_day,
-                epoch=s.epoch,
-                source=s.source,
-            )
-            for s in satellites
-        )
+        existing = {row.norad_id: row for row in self._session.scalars(select(SatelliteRow))}
+        for s in satellites:
+            row = existing.get(s.norad_id)
+            if row is None:
+                row = SatelliteRow(norad_id=s.norad_id)
+                self._session.add(row)
+            row.name = s.name
+            row.longitude_deg = s.longitude_deg
+            row.inclination_deg = s.inclination_deg
+            row.drift_deg_per_day = s.drift_deg_per_day
+            row.epoch = s.epoch
+            row.source = s.source
         self._session.commit()
         return len(satellites)
+
+    def profiles(self) -> dict[int, SatelliteProfile]:
+        return {r.satellite_id: _profile(r) for r in self._session.scalars(select(SatelliteProfileRow))}
+
+    def save_profile(self, profile: SatelliteProfile) -> SatelliteProfile | None:
+        if self._session.get(SatelliteRow, profile.satellite_id) is None:
+            return None
+        row = self._session.scalars(
+            select(SatelliteProfileRow).where(SatelliteProfileRow.satellite_id == profile.satellite_id)
+        ).first()
+        if row is None:
+            row = SatelliteProfileRow(satellite_id=profile.satellite_id)
+            self._session.add(row)
+        for name in _PROFILE_FIELDS:
+            setattr(row, name, getattr(profile, name))
+        self._session.commit()
+        return _profile(row)
+
+    def delete_profile(self, satellite_id: int) -> bool:
+        row = self._session.scalars(
+            select(SatelliteProfileRow).where(SatelliteProfileRow.satellite_id == satellite_id)
+        ).first()
+        if row is None:
+            return False
+        self._session.delete(row)
+        self._session.commit()
+        return True
+
+
+_PROFILE_FIELDS = (
+    "sfd_reference_dbw_m2",
+    "g_over_t_uplink_db_k",
+    "eirp_saturation_dbw",
+    "bandwidth_mhz",
+    "transponder_type",
+    "g_over_t_reference_db_k",
+    "attenuator_pad_db",
+    "ibo_total_db",
+    "obo_total_db",
+    "c_over_im_db",
+    "note",
+)
+
+
+def _profile(row: SatelliteProfileRow) -> SatelliteProfile:
+    return SatelliteProfile(satellite_id=row.satellite_id, **{name: getattr(row, name) for name in _PROFILE_FIELDS})
 
 
 def _place(row: PlaceRow) -> Place:

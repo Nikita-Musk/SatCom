@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultBudgetForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, type BudgetForm } from './budgetForm'
+import { applySatelliteProfile, defaultBudgetForm, profileFromForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetRequest } from './budgetTypes'
 import { bestIndex, COMPARISON_METRICS } from './compare'
 import budgetResponse from './fixtures/budget-response.json'
@@ -141,6 +141,56 @@ describe('DVB-S2X standard in the form', () => {
     const request = toBudgetRequest({ ...defaultBudgetForm, standard: 'DVB-S2X', modulation: '64APSK', fec_rate: '7/9' })
     expect(request.carrier).toMatchObject({ standard: 'DVB-S2X', modulation: '64APSK', fec_rate: '7/9' })
     expect(fromBudgetRequest(request).standard).toBe('DVB-S2X')
+  })
+})
+
+describe('satellite profile and the form', () => {
+  const profile = {
+    sfd_reference_dbw_m2: -90.5,
+    g_over_t_uplink_db_k: 1.2,
+    eirp_saturation_dbw: 52,
+    bandwidth_mhz: 54,
+    transponder_type: 'SSPA' as const,
+    g_over_t_reference_db_k: null,
+    attenuator_pad_db: null,
+    ibo_total_db: 3,
+    obo_total_db: null,
+    c_over_im_db: 20,
+    note: '',
+  }
+
+  it('fills the transponder fields that the profile has and leaves the others alone', () => {
+    const fields = applySatelliteProfile(profile)
+    expect(fields).toEqual({
+      sfd_reference_dbw_m2: '-90.5',
+      g_over_t_uplink_db_k: '1.2',
+      eirp_saturation_dbw: '52',
+      bandwidth_mhz: '54',
+      transponder_type: 'SSPA',
+      ibo_total_db: '3',
+      c_over_im_db: '20',
+    })
+    expect('obo_total_db' in fields).toBe(false)
+  })
+
+  it('a satellite without a profile changes nothing', () => {
+    expect(applySatelliteProfile(null)).toEqual({})
+  })
+
+  it('what the profile fills makes a valid request', () => {
+    const form = { ...defaultBudgetForm, ...applySatelliteProfile(profile) }
+    const t = toBudgetRequest(form).satellite.transponder
+    expect(t).toMatchObject({ sfd_reference_dbw_m2: -90.5, g_over_t_uplink_db_k: 1.2, eirp_saturation_dbw: 52, bandwidth_mhz: 54, type: 'SSPA', ibo_total_db: 3, c_over_im_db: 20 })
+  })
+
+  it('collects the profile back from the form, empty fields as null', () => {
+    const form = { ...defaultBudgetForm, ...applySatelliteProfile(profile) }
+    expect(profileFromForm(form)).toEqual(profile)
+    expect(profileFromForm(defaultBudgetForm)).toMatchObject({ obo_total_db: null, transponder_type: null, bandwidth_mhz: 36 })
+  })
+
+  it('rejects a text where a number is expected, naming the field', () => {
+    expect(() => profileFromForm({ ...defaultBudgetForm, eirp_saturation_dbw: 'abc' })).toThrow(/EIRP насыщения/)
   })
 })
 

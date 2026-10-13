@@ -1,5 +1,5 @@
 import { formatCoordinate, parseCoordinate, type Axis } from './coordinates'
-import type { AntennaPattern, BudgetRequest, BudgetSite, InterferenceDensities, SolveFor } from './budgetTypes'
+import type { AntennaPattern, BudgetRequest, BudgetSite, InterferenceDensities, SatelliteProfileData, SolveFor } from './budgetTypes'
 
 export type PowerMode = 'sized' | 'eirp' | 'hpa_power'
 export type RateKind = 'information_rate' | 'symbol_rate' | 'occupied_bandwidth'
@@ -71,6 +71,8 @@ export interface BudgetForm {
   reference_temperature_k: string // AUTO: 290
   mean_radiating_temperature_k: string // AUTO: карта P.1510
 
+  satellite_id: string // выбран из каталога (не входит в запрос); нужен для сохранения параметров
+  satellite_name: string
   satellite_longitude: string // обязательно
   transponder_type: string // AUTO: TWTA
   sfd_reference_dbw_m2: string // обязательно
@@ -151,6 +153,8 @@ export const defaultBudgetForm: BudgetForm = {
   reference_temperature_k: '',
   mean_radiating_temperature_k: '',
 
+  satellite_id: '',
+  satellite_name: '',
   satellite_longitude: '42.0E',
   transponder_type: '',
   sfd_reference_dbw_m2: '-85',
@@ -457,6 +461,8 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     reference_temperature_k: text(down.reference_temperature_k),
     mean_radiating_temperature_k: text(down.mean_radiating_temperature_k),
 
+    satellite_id: '',
+    satellite_name: '',
     satellite_longitude: formatCoordinate(sat.longitude_deg, 'lon'),
     transponder_type: text(t.type),
     sfd_reference_dbw_m2: text(t.sfd_reference_dbw_m2),
@@ -501,5 +507,47 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     satellite_xpd_db: text(r.frequency_reuse?.satellite_xpd_db),
 
     solve_for: r.solve_for ?? 'none',
+  }
+}
+
+const num = (value: number | null | undefined): string => (value === null || value === undefined ? '' : String(value))
+
+/** Поля формы, которые заполняет сохранённый профиль спутника (то, чего в профиле нет, не трогается). */
+export function applySatelliteProfile(profile: SatelliteProfileData | null): Partial<BudgetForm> {
+  if (profile === null) return {}
+  const fields: Partial<BudgetForm> = {}
+  const set = <K extends keyof BudgetForm>(key: K, value: string) => {
+    if (value !== '') fields[key] = value as BudgetForm[K]
+  }
+  set('sfd_reference_dbw_m2', num(profile.sfd_reference_dbw_m2))
+  set('g_over_t_uplink_db_k', num(profile.g_over_t_uplink_db_k))
+  set('eirp_saturation_dbw', num(profile.eirp_saturation_dbw))
+  set('bandwidth_mhz', num(profile.bandwidth_mhz))
+  set('transponder_type', profile.transponder_type ?? '')
+  set('g_over_t_reference_db_k', num(profile.g_over_t_reference_db_k))
+  set('attenuator_pad_db', num(profile.attenuator_pad_db))
+  set('ibo_total_db', num(profile.ibo_total_db))
+  set('obo_total_db', num(profile.obo_total_db))
+  set('c_over_im_db', num(profile.c_over_im_db))
+  return fields
+}
+
+/** Параметры транспондера из формы для сохранения в базе; пустое поле — «не задано». */
+export function profileFromForm(f: BudgetForm): SatelliteProfileData {
+  const value = (text: string, label: string) => optional(text, label) ?? null
+  const type = f.transponder_type
+  if (type !== '' && type !== 'TWTA' && type !== 'SSPA') throw new Error('Тип усилителя транспондера: TWTA или SSPA')
+  return {
+    sfd_reference_dbw_m2: value(f.sfd_reference_dbw_m2, 'SFD reference'),
+    g_over_t_uplink_db_k: value(f.g_over_t_uplink_db_k, 'G/T спутника (приём)'),
+    eirp_saturation_dbw: value(f.eirp_saturation_dbw, 'EIRP насыщения'),
+    bandwidth_mhz: value(f.bandwidth_mhz, 'Полоса транспондера'),
+    transponder_type: type === '' ? null : type,
+    g_over_t_reference_db_k: value(f.g_over_t_reference_db_k, 'G/T reference'),
+    attenuator_pad_db: value(f.attenuator_pad_db, 'Attenuator pad'),
+    ibo_total_db: value(f.ibo_total_db, 'IBO total'),
+    obo_total_db: value(f.obo_total_db, 'OBO total'),
+    c_over_im_db: value(f.c_over_im_db, 'C/IM транспондера'),
+    note: '',
   }
 }

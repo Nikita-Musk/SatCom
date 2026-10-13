@@ -363,6 +363,20 @@ export interface ModCodTable {
 
 // --- справочники -------------------------------------------------------------------------
 
+export interface SatelliteProfileData {
+  sfd_reference_dbw_m2: number | null
+  g_over_t_uplink_db_k: number | null
+  eirp_saturation_dbw: number | null
+  bandwidth_mhz: number | null
+  transponder_type: 'TWTA' | 'SSPA' | null
+  g_over_t_reference_db_k: number | null
+  attenuator_pad_db: number | null
+  ibo_total_db: number | null
+  obo_total_db: number | null
+  c_over_im_db: number | null
+  note: string
+}
+
 export interface SatelliteInfo {
   id: number
   name: string
@@ -371,6 +385,7 @@ export interface SatelliteInfo {
   inclination_deg: number
   drift_deg_per_day: number
   station_kept: boolean
+  profile: SatelliteProfileData | null
 }
 
 export interface CountryInfo {

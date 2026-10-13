@@ -132,7 +132,7 @@ export function SatellitePicker({
           <select value={chosen} onChange={(e) => choose(e.target.value)}>
             <option value="">— выбрать из списка ({satellites.length}) —</option>
             {satellites.map((s) => (
-              <option key={s.id} value={s.id}>{formatSlot(s.longitude_deg)} — {s.name}</option>
+              <option key={s.id} value={s.id}>{formatSlot(s.longitude_deg)} — {s.name}{s.profile ? ' ●' : ''}</option>
             ))}
           </select>
         </label>
@@ -142,6 +142,7 @@ export function SatellitePicker({
         </label>
       </div>
       {error && <p className="hint hint-error">{error}</p>}
+      {satellites.some((s) => s.profile) && <p className="hint">● — для спутника в базе сохранены параметры транспондера: они подставятся при выборе.</p>}
       {!error && satellites.length === 0 && query === '' && (
         <p className="hint">Каталог пуст: загрузите его командой <code>python -m app.infrastructure.catalog_import satellites</code>.</p>
       )}

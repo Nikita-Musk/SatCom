@@ -356,3 +356,14 @@ describe('DVB-S2X in the inputs', () => {
     expect(text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))).toContain('0.15 / 0.10 / 0.05')
   })
 })
+
+describe('remembering a satellite', () => {
+  it('offers to remember the parameters only for a satellite taken from the catalogue', () => {
+    const none = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    expect(none).not.toContain('Запомнить параметры')
+    const form = { ...defaultBudgetForm, satellite_id: '12', satellite_name: 'BELINTERSAT-1' }
+    const chosen = text(renderToString(<BudgetGeneralInputs form={form} update={noop} modems={[]} modcods={[]} />))
+    expect(chosen).toContain('Запомнить параметры для «BELINTERSAT-1»')
+    expect(chosen).toContain('Забыть сохранённые')
+  })
+})

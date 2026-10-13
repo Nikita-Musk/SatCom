@@ -1,7 +1,11 @@
+import { deleteSatelliteProfile, saveSatelliteProfile } from './api'
 import { PlacePicker, SatellitePicker } from './CatalogPickers'
+import { useState } from 'react'
 import { CheckboxField, ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
+  applySatelliteProfile,
+  profileFromForm,
   ANTENNA_PATTERNS,
   emptyNeighbour,
   RAINFALL_MAPS,
@@ -143,7 +147,18 @@ function NeighbourFields(props: BaseProps) {
           <h4>Сосед {index + 1}</h4>
           <SatellitePicker
             label="Спутник (из каталога)"
-            onPick={(longitude, satellite) => change(index, { longitude, name: satellite.name })}
+            onPick={(longitude, satellite) => {
+              const own = Number(form.eirp_saturation_dbw.replace(',', '.'))
+              const theirs = satellite.profile?.eirp_saturation_dbw
+              change(index, {
+                longitude,
+                name: satellite.name,
+                ...(satellite.profile?.bandwidth_mhz != null ? { bandwidth_mhz: String(satellite.profile.bandwidth_mhz) } : {}),
+                ...(theirs != null && Number.isFinite(own) && form.eirp_saturation_dbw.trim() !== ''
+                  ? { power_offset_db: String(Number((theirs - own).toFixed(2))) }
+                  : {}),
+              })
+            }}
           />
           <CoordinateField label="Долгота соседнего спутника" axis="lon" required value={n.longitude} onChange={(longitude) => change(index, { longitude })} />
           <label className="field">
@@ -296,15 +311,54 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
 
 function SatelliteFields(props: BaseProps & { full: boolean }) {
   const { form, update, full } = props
+  const [status, setStatus] = useState<string | null>(null)
+  const remember = async () => {
+    try {
+      await saveSatelliteProfile(Number(form.satellite_id), profileFromForm(form))
+      setStatus(`Параметры транспондера «${form.satellite_name}» сохранены в базе: при выборе этого спутника они подставятся.`)
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e))
+    }
+  }
+  const forget = async () => {
+    try {
+      await deleteSatelliteProfile(Number(form.satellite_id))
+      setStatus(`Сохранённые параметры «${form.satellite_name}» удалены из базы.`)
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e))
+    }
+  }
   return (
     <fieldset className="card">
       <legend>Спутник и транспондер</legend>
-      <SatellitePicker label="Спутник (из каталога)" onPick={(satellite_longitude) => update({ satellite_longitude })} />
+      <SatellitePicker
+        label="Спутник (из каталога)"
+        onPick={(satellite_longitude, satellite) => {
+          update({
+            satellite_longitude,
+            satellite_id: String(satellite.id),
+            satellite_name: satellite.name,
+            ...applySatelliteProfile(satellite.profile),
+          })
+          setStatus(
+            satellite.profile
+              ? `Параметры «${satellite.name}» взяты из базы: долгота и данные транспондера подставлены. Проверьте их, если спутник менялся.`
+              : `«${satellite.name}»: подставлена только долгота — параметров транспондера в базе нет. Введите их, затем сохраните кнопкой ниже.`,
+          )
+        }}
+      />
+      {status && <p className="hint">{status}</p>}
       <CoordinateField label="Долгота спутника" axis="lon" required {...flat(props, 'satellite_longitude')} />
       <NumberField label="SFD reference" unit="дБВт/м²" required {...flat(props, 'sfd_reference_dbw_m2')} />
       <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" required hint="Из карты покрытия или вручную" {...flat(props, 'g_over_t_uplink_db_k')} />
       <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" required hint="Из карты покрытия или вручную" {...flat(props, 'eirp_saturation_dbw')} />
       <NumberField label="Полоса транспондера" unit="МГц" required {...flat(props, 'bandwidth_mhz')} />
+      {form.satellite_id !== '' && (
+        <div className="actions">
+          <button type="button" className="secondary" onClick={remember}>Запомнить параметры для «{form.satellite_name}»</button>
+          <button type="button" className="secondary" onClick={forget}>Забыть сохранённые</button>
+        </div>
+      )}
       {full && (
         <>
           <SelectField label="Усилитель транспондера" value={form.transponder_type} options={AMPLIFIER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />

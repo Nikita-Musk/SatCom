@@ -86,3 +86,21 @@ class PlaceRow(Base):
     longitude_deg: Mapped[float] = mapped_column(Float)
     elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
     population: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class SatelliteProfileRow(Base):
+    __tablename__ = "satellite_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    satellite_id: Mapped[int] = mapped_column(ForeignKey("satellites.id", ondelete="CASCADE"), unique=True)
+    sfd_reference_dbw_m2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    g_over_t_uplink_db_k: Mapped[float | None] = mapped_column(Float, nullable=True)
+    eirp_saturation_dbw: Mapped[float | None] = mapped_column(Float, nullable=True)
+    bandwidth_mhz: Mapped[float | None] = mapped_column(Float, nullable=True)
+    transponder_type: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    g_over_t_reference_db_k: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attenuator_pad_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ibo_total_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    obo_total_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    c_over_im_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")

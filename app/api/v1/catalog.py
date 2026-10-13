@@ -1,10 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api.dependencies import get_place_catalog, get_satellite_catalog
-from app.domain.catalog import PlaceCatalog, SatelliteCatalog
-from app.schemas.catalog import CountryInfo, PlaceInfo, SatelliteInfo
+from app.domain.catalog import PlaceCatalog, SatelliteCatalog, SatelliteProfile
+from app.schemas.catalog import CountryInfo, PlaceInfo, SatelliteInfo, SatelliteProfileData
 
 router = APIRouter(tags=["catalog"])
+
+
+def _profile_data(profile: SatelliteProfile) -> SatelliteProfileData:
+    data = {k: v for k, v in profile.__dict__.items() if k != "satellite_id"}
+    return SatelliteProfileData(**data)
 
 
 @router.get("/satellites", response_model=list[SatelliteInfo])
@@ -15,6 +20,7 @@ def list_satellites(
     catalog: SatelliteCatalog = Depends(get_satellite_catalog),
 ) -> list[SatelliteInfo]:
     """Geostationary satellites by longitude; by default only those that hold their slot."""
+    profiles = catalog.profiles()
     return [
         SatelliteInfo(
             id=s.id or 0,
@@ -24,9 +30,28 @@ def list_satellites(
             inclination_deg=s.inclination_deg,
             drift_deg_per_day=s.drift_deg_per_day,
             station_kept=s.is_station_kept,
+            profile=_profile_data(profiles[s.id]) if s.id in profiles else None,
         )
         for s in catalog.search(q, station_kept_only=not all, limit=limit)
     ]
+
+
+@router.put("/satellites/{satellite_id}/profile", response_model=SatelliteProfileData)
+def save_satellite_profile(
+    satellite_id: int, body: SatelliteProfileData, catalog: SatelliteCatalog = Depends(get_satellite_catalog)
+) -> SatelliteProfileData:
+    """Remember the transponder parameters of a satellite: they are filled in whenever it is chosen."""
+    saved = catalog.save_profile(SatelliteProfile(satellite_id=satellite_id, **body.model_dump()))
+    if saved is None:
+        raise HTTPException(status_code=404, detail=f"Satellite {satellite_id} not found")
+    return _profile_data(saved)
+
+
+@router.delete("/satellites/{satellite_id}/profile", status_code=204)
+def delete_satellite_profile(satellite_id: int, catalog: SatelliteCatalog = Depends(get_satellite_catalog)) -> Response:
+    if not catalog.delete_profile(satellite_id):
+        raise HTTPException(status_code=404, detail=f"Satellite {satellite_id} has no saved parameters")
+    return Response(status_code=204)
 
 
 @router.get("/countries", response_model=list[CountryInfo])

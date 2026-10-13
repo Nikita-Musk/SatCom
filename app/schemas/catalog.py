@@ -1,4 +1,22 @@
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class SatelliteProfileData(BaseModel):
+    """Transponder parameters of a satellite; whatever is empty is simply not offered when the satellite is chosen."""
+
+    sfd_reference_dbw_m2: float | None = None
+    g_over_t_uplink_db_k: float | None = None
+    eirp_saturation_dbw: float | None = None
+    bandwidth_mhz: float | None = Field(None, gt=0)
+    transponder_type: Literal["TWTA", "SSPA"] | None = None
+    g_over_t_reference_db_k: float | None = None
+    attenuator_pad_db: float | None = Field(None, ge=0)
+    ibo_total_db: float | None = Field(None, ge=0)
+    obo_total_db: float | None = Field(None, ge=0)
+    c_over_im_db: float | None = None
+    note: str = Field("", max_length=1000)
 
 
 class SatelliteInfo(BaseModel):
@@ -9,6 +27,7 @@ class SatelliteInfo(BaseModel):
     inclination_deg: float
     drift_deg_per_day: float
     station_kept: bool
+    profile: SatelliteProfileData | None = None
 
 
 class CountryInfo(BaseModel):
