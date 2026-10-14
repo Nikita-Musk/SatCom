@@ -510,14 +510,25 @@ class TestLtwta:
         body = post(client, data)
         assert "transponder.type" not in assumptions(body)
 
-    def test_the_linearizer_reduces_the_compression(self, client):
+    def test_the_linearizer_reduces_the_compression_with_several_carriers(self, client):
+        results = {}
+        for kind in ("TWTA", "LTWTA", "SSPA"):
+            data = minimal()
+            data["satellite"]["transponder"] |= {"type": kind, "obo_total_db": 3.0, "carriers": 4}
+            results[kind] = post(client, data)["derived"]["transponder_ibo_db"]
+        assert results["LTWTA"] < results["TWTA"]  # меньше сжатие → та же OBO при меньшем IBO
+        assert results["LTWTA"] == pytest.approx(4.49, abs=0.02)  # единственная известная точка: OBO 3.0 ↔ IBO 4.48 (несколько несущих)
+        assert results["TWTA"] == pytest.approx(5.625, abs=0.01)  # satsig.net: IBO 6 ↔ OBO 3.2
+
+    def test_one_carrier_compresses_harder_than_several_whatever_the_type(self, client):
         results = {}
         for kind in ("TWTA", "LTWTA", "SSPA"):
             data = minimal()
             data["satellite"]["transponder"] |= {"type": kind, "obo_total_db": 3.0, "carriers": 1}
             results[kind] = post(client, data)["derived"]["transponder_ibo_db"]
-        assert results["LTWTA"] < results["TWTA"]  # меньше сжатие → та же OBO при меньшем IBO
-        assert results["LTWTA"] == pytest.approx(4.49, abs=0.02)  # единственная известная точка: OBO 3.0 ↔ IBO 4.48
+        # одна несущая: замеренная характеристика (EBU 2007: IBO 7 ↔ OBO 3.2), OBO 3.0 ↔ IBO 6.62 у TWTA и LTWTA
+        assert results["TWTA"] == pytest.approx(6.62, abs=0.01) and results["LTWTA"] == pytest.approx(6.62, abs=0.01)
+        assert results["SSPA"] < results["TWTA"]
 
     def test_ltwta_is_not_an_amplifier_of_the_station(self, client):
         data = minimal()

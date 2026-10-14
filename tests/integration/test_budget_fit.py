@@ -208,9 +208,9 @@ class TestSharedCarrier:
         demanding["satellite"]["transponder"]["balanced"] = False
         body = post(client, demanding)
         d = body["derived"]
-        # OBO 3 дБ вводится, IBO — по характеристике усилителя (как AUTO-IBO у SatMaster): TWTA 6.62 дБ
+        # OBO 3 дБ вводится, IBO — по характеристике усилителя (как AUTO-IBO у SatMaster): несколько несущих, TWTA 5.62 дБ
         assert (d["transponder_obo_db"], d["transponder_backoff_source"]) == (3.0, "typical")
-        assert d["transponder_ibo_db"] == pytest.approx(6.62, abs=0.01)
+        assert d["transponder_ibo_db"] == pytest.approx(5.62, abs=0.01)
         # у этой линии мощности нужно больше доли полосы: при фиксированной точке получается перегруз
         assert body["space_segment"]["power_used_pct"] > body["space_segment"]["bandwidth_used_pct"]
 
@@ -249,7 +249,7 @@ class TestCompressionOfThePlannedPoint:
         automatic["downlink"]["site"]["antenna_diameter_m"] = 0.9
         automatic["satellite"]["transponder"] |= {"carriers": 1}
         watts = {}
-        for ibo in (5.0, 6.6):  # IBO 5 вводят «по привычке»; по кривой TWTA OBO 3 дБ отвечает IBO 6.6 дБ
+        for ibo in (5.0, 6.6):  # IBO 5 вводят «по привычке»; по кривой одной несущей OBO 3 дБ отвечает IBO 6.6 дБ
             automatic["satellite"]["transponder"] |= {"ibo_total_db": ibo, "obo_total_db": 3.0}
             watts[ibo] = post(client, automatic)["station_power"]["hpa_power_w"]
         gain_db = 10 * math.log10(watts[5.0] / watts[6.6])

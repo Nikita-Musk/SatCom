@@ -137,9 +137,9 @@ class TestMultiCarrierTransponder:
     def test_only_the_input_back_off_given_uses_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "ibo_total_db": 4.5}
         body = post(client, automatic)
-        # TWTA: IBO 4.5 → OBO 1.87 (EBU: IBO 4 ↔ OBO 1.6, IBO 7 ↔ OBO 3.2) → C/IM = 21 + 2·(1.87 − 3.5)
-        assert body["derived"]["transponder_obo_db"] == pytest.approx(1.87, abs=0.01)
-        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(17.73, abs=0.02)
+        # TWTA, несколько несущих (satsig.net: IBO 6 ↔ OBO 3.2): IBO 4.5 → OBO 2.4 → C/IM = 21 + 2·(2.4 − 3.5)
+        assert body["derived"]["transponder_obo_db"] == pytest.approx(2.4, abs=0.01)
+        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(18.8, abs=0.02)
 
     def test_a_given_c_over_im_is_kept(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "c_over_im_db": 17.0}
@@ -240,12 +240,12 @@ class TestDefaultPointOfASharedTransponder:
         automatic["satellite"]["transponder"] |= {"carriers": 4, "balanced": False}
         body = post(client, automatic)
         d = body["derived"]
-        # как в SatMaster: OBO 3 дБ вводится, IBO — AUTO по кривой усилителя (TWTA: 6.62 дБ, LTWTA: 4.49 дБ, SSPA: 3.6 дБ)
+        # как в SatMaster: OBO 3 дБ вводится, IBO — AUTO по кривой усилителя (несколько несущих: TWTA 5.62, LTWTA 4.49, SSPA 3.6 дБ)
         assert (d["transponder_obo_db"], d["transponder_backoff_source"]) == (3.0, "typical")
-        assert d["transponder_ibo_db"] == pytest.approx(6.62, abs=0.01)
+        assert d["transponder_ibo_db"] == pytest.approx(5.62, abs=0.01)
         notes = assumptions(body)
         assert notes["transponder.obo_total_db"]["value"] == 3.0 and notes["transponder.obo_total_db"]["source"] == "typical"
-        assert notes["transponder.ibo_total_db"]["value"] == pytest.approx(6.62, abs=0.01)
+        assert notes["transponder.ibo_total_db"]["value"] == pytest.approx(5.62, abs=0.01)
         assert notes["transponder.ibo_total_db"]["source"] == "computed"
         automatic["satellite"]["transponder"]["type"] = "LTWTA"
         assert post(client, automatic)["derived"]["transponder_ibo_db"] == pytest.approx(4.49, abs=0.02)

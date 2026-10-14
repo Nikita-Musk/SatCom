@@ -143,6 +143,7 @@ class TransponderPoint(NamedTuple):
     is_typical: bool = False  # IBO/OBO — типовая точка по умолчанию
     floor_at_modcod: bool = False  # balanced: не ближе к насыщению, чем точка для ModCod
     obo_ceiling_db: float | None = None  # balanced: не глубже этого OBO
+    single_carrier: bool = False  # одна несущая: характеристика IBO ↔ OBO одной несущей
 
 
 class CalculateCarrierBudget:
@@ -346,7 +347,7 @@ class CalculateCarrierBudget:
         if given:
             ibo, obo = tp.ibo_total_db, tp.obo_total_db
             if lone:
-                return TransponderPoint(ibo, obo, tp.c_over_im_db)
+                return TransponderPoint(ibo, obo, tp.c_over_im_db, single_carrier=True)
             if obo is None:
                 assert ibo is not None
                 obo = calculate_obo_from_ibo(ibo, tp.type or TYPICAL_TRANSPONDER_TYPE)
@@ -360,7 +361,7 @@ class CalculateCarrierBudget:
 
         if tp.balanced is False:  # фиксированная точка методики вместо подбора по линии
             if lone:
-                return TransponderPoint(None, None, tp.c_over_im_db)
+                return TransponderPoint(None, None, tp.c_over_im_db, single_carrier=True)
             # Как у SatMaster: OBO 3 дБ вводится, IBO берётся по характеристике усилителя (AUTO)
             obo = auto.pick("transponder.obo_total_db", None, SHARED_TRANSPONDER_OBO_DB, "дБ")
             ibo = auto.pick(
@@ -396,7 +397,14 @@ class CalculateCarrierBudget:
                 "typical",
             )
         return TransponderPoint(
-            None, None, tp.c_over_im_db, share, follows, floor_at_modcod=True, obo_ceiling_db=PLANNED_OBO_CEILING_DB
+            None,
+            None,
+            tp.c_over_im_db,
+            share,
+            follows,
+            floor_at_modcod=True,
+            obo_ceiling_db=PLANNED_OBO_CEILING_DB,
+            single_carrier=lone,
         )
 
     @staticmethod
@@ -612,6 +620,7 @@ class CalculateCarrierBudget:
                 backoff_is_typical=point.is_typical,
                 balanced_floor_at_modcod=point.floor_at_modcod,
                 balanced_obo_ceiling_db=point.obo_ceiling_db,
+                single_carrier=point.single_carrier,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),

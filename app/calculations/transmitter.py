@@ -12,6 +12,7 @@ from app.calculations.constants import (
     RECOMMENDED_IBO_DB,
     LTWTA_IBO_OBO,
     TWTA_IBO_OBO,
+    TWTA_SINGLE_CARRIER_IBO_OBO,
     SSPA_IBO_OBO
 )
 
@@ -94,9 +95,24 @@ def _interpolate_ibo_obo(ibo_db: float, table: dict[float, float]) -> float:
         return table[keys[-1]] + (ibo_db - keys[-1])
     return float(np.interp(ibo_db, keys, [table[k] for k in keys]))
 
+def _characteristic(amplifier_type: str, single_carrier: bool) -> dict[float, float]:
+    """
+    IBO → OBO table of the amplifier. One carrier compresses harder than several: for TWTA and LTWTA the one-carrier
+    characteristic is the measured one (EBU 2007); with several carriers each type has its own table; SSPA has one.
+    """
+    amplifier_type = amplifier_type.upper()
+    tables = {"TWTA": TWTA_IBO_OBO, "LTWTA": LTWTA_IBO_OBO, "SSPA": SSPA_IBO_OBO}
+    if amplifier_type not in tables:
+        raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(tables)}")
+    if single_carrier and amplifier_type in ("TWTA", "LTWTA"):
+        return TWTA_SINGLE_CARRIER_IBO_OBO
+    return tables[amplifier_type]
+
+
 def calculate_obo_from_ibo(
     ibo_db: float,
     amplifier_type: str = "TWTA",
+    single_carrier: bool = False,
 ) -> float:
     """
     Calculate Output Back-Off (OBO) from Input Back-Off (IBO).
@@ -104,54 +120,40 @@ def calculate_obo_from_ibo(
     TWTA has nonlinear IBO→OBO characteristic due to AM/AM compression.
     SSPA is more linear — less compression for the same IBO.
 
-    The difference (IBO - OBO) = compression loss:
-    - TWTA at IBO=6dB: compression ≈ 1.8 dB
-    - SSPA at IBO=6dB: compression ≈ 0.7 dB
+    The difference (IBO - OBO) = compression loss, larger for a TWTA than for an SSPA and larger for one carrier than
+    for several (see `_characteristic`); at IBO = 7 dB it is 3.8 dB for one carrier through a TWTA (EBU 2007).
 
     Args:
         ibo_db: Input Back-Off in dB. Must be >= 0.
                 0 dB = saturation (maximum power, maximum distortion).
-        amplifier_type: Amplifier type. "TWTA" or "SSPA".
+        amplifier_type: Amplifier type. "TWTA", "LTWTA" or "SSPA".
+        single_carrier: One carrier in the amplifier: the measured one-carrier characteristic (TWTA, LTWTA).
 
     Returns:
         Output Back-Off in dB.
     """
     validate_non_negative(ibo_db=ibo_db)
+    return _interpolate_ibo_obo(ibo_db, _characteristic(amplifier_type, single_carrier))
 
-    amplifier_type = amplifier_type.upper()
-    tables = {
-        "TWTA": TWTA_IBO_OBO,
-        "LTWTA": LTWTA_IBO_OBO,
-        "SSPA": SSPA_IBO_OBO,
-    }
-    if amplifier_type not in tables:
-        raise ValueError(
-            f"Unknown amplifier type: '{amplifier_type}'. "
-            f"Supported: {list(tables.keys())}"
-        )
-
-    return _interpolate_ibo_obo(ibo_db, tables[amplifier_type])
 
 def calculate_ibo_from_obo(
     obo_db: float,
     amplifier_type: str = "TWTA",
+    single_carrier: bool = False,
 ) -> float:
     """
     Input back-off that goes with a given output back-off (inverse of the IBO→OBO characteristic).
 
     Args:
         obo_db: Output back-off in dB. Must lie within the characteristic (0 … its last point).
-        amplifier_type: "TWTA" or "SSPA".
+        amplifier_type: "TWTA", "LTWTA" or "SSPA".
+        single_carrier: One carrier in the amplifier (see `calculate_obo_from_ibo`).
 
     Returns:
         Input back-off in dB.
     """
     validate_non_negative(obo_db=obo_db)
-    amplifier_type = amplifier_type.upper()
-    tables = {"TWTA": TWTA_IBO_OBO, "LTWTA": LTWTA_IBO_OBO, "SSPA": SSPA_IBO_OBO}
-    if amplifier_type not in tables:
-        raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(tables)}")
-    table = tables[amplifier_type]
+    table = _characteristic(amplifier_type, single_carrier)
     ibos = sorted(table)
     obos = [table[i] for i in ibos]
     if obo_db > obos[-1]:

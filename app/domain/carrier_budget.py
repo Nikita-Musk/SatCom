@@ -224,6 +224,8 @@ class TransponderSpec:
     # В режиме balanced: не глубже этого OBO (типовая точка транспондера): если линии нужно меньше мощности, остаток
     # остаётся у транспондера (PEB меньше полосы), а не уводит его в глубокий back-off
     balanced_obo_ceiling_db: float | None = None
+    # Одна несущая в транспондере: связь IBO ↔ OBO по замеренной характеристике одной несущей (сжатие сильнее, чем при нескольких)
+    single_carrier: bool = False
 
     def __post_init__(self) -> None:
         validate_finite(
@@ -631,7 +633,11 @@ class CarrierBudget:
 
         # Рабочие точки усилителей: заданные пользователем значения или рекомендация для ModCod
         self.transponder_backoff = resolve_backoff(
-            transponder.kind, carrier.modcod, transponder.ibo_total_db, transponder.obo_total_db
+            transponder.kind,
+            carrier.modcod,
+            transponder.ibo_total_db,
+            transponder.obo_total_db,
+            transponder.single_carrier,
         )
         if transponder.backoff_is_typical and self.transponder_backoff.source == "input":
             self.transponder_backoff = replace(self.transponder_backoff, source="typical")
@@ -689,7 +695,7 @@ class CarrierBudget:
         ibo_balanced = ibo_carrier + 10 * math.log10(share)
         floor = self.transponder_backoff.ibo_db if tp.balanced_floor_at_modcod else 0.0
         deepest = (
-            max(floor, calculate_ibo_from_obo(tp.balanced_obo_ceiling_db, tp.kind))
+            max(floor, calculate_ibo_from_obo(tp.balanced_obo_ceiling_db, tp.kind, tp.single_carrier))
             if tp.balanced_obo_ceiling_db is not None
             else math.inf
         )
@@ -700,7 +706,7 @@ class CarrierBudget:
             ibo_total, source = floor, "power_limited"
         else:
             ibo_total, source = ibo_balanced, "balanced"
-        backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind), source)
+        backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind, tp.single_carrier), source)
         if tp.c_over_im_db is not None or not tp.c_over_im_follows_back_off:
             return backoff, tp.c_over_im_db
         return backoff, c_over_im_at_obo_db(backoff.obo_db)

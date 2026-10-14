@@ -44,6 +44,7 @@ def resolve_backoff(
     modcod: ModCod,
     ibo_db: float | None = None,
     obo_db: float | None = None,
+    single_carrier: bool = False,
 ) -> BackOff:
     """
     Operating point of an amplifier, filling in whatever is not given.
@@ -61,9 +62,9 @@ def resolve_backoff(
     if ibo_db is not None and obo_db is not None:
         return BackOff(ibo_db, obo_db, "input")
     if obo_db is not None:
-        return BackOff(calculate_ibo_from_obo(obo_db, amplifier_type), obo_db, "curve")
+        return BackOff(calculate_ibo_from_obo(obo_db, amplifier_type, single_carrier), obo_db, "curve")
     if ibo_db is not None:
-        return BackOff(ibo_db, calculate_obo_from_ibo(ibo_db, amplifier_type), "curve")
+        return BackOff(ibo_db, calculate_obo_from_ibo(ibo_db, amplifier_type, single_carrier), "curve")
 
     if amplifier_type.upper() in ("TWTA", "LTWTA"):  # у LTWTA со своим линеаризатором точки не опубликованы: берутся точки TWTA (с запасом)
         point = single_carrier_twta_point(modcod.modulation, modcod.fec_rate)
@@ -76,4 +77,4 @@ def resolve_backoff(
         raise ValueError(
             f"No recommended back-off for {modcod.modulation} {modcod.fec_rate}: enter the input or output back-off"
         ) from None
-    return BackOff(recommended, calculate_obo_from_ibo(recommended, amplifier_type), "modcod")
+    return BackOff(recommended, calculate_obo_from_ibo(recommended, amplifier_type, single_carrier), "modcod")
