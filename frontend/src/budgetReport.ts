@@ -179,6 +179,7 @@ export function buildReport(r: BudgetResponse): ReportSection[] {
         row('Спектральная эффективность ModCod', 'бит/симв', [d.spectral_efficiency], { digits: 6 }),
         row('FEC code rate (эффективный)', '', [d.fec_rate_effective], { digits: 4 }),
         row('Required Es/No', 'дБ', [d.required_es_n0_db]),
+        row('Required Eb/No', 'дБ', [d.required_eb_n0_db]),
         row('Availability uplink', '%', [d.uplink_availability_pct], { digits: 4 }),
         row('Availability downlink', '%', [d.downlink_availability_pct], { digits: 4 }),
       ],

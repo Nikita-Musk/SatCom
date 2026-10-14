@@ -19,7 +19,7 @@ export interface BudgetSite {
   frequency_ghz: number
   polarization_tilt_deg?: number
   antenna_diameter_m: number
-  station_type?: 'VSAT' | 'HUB'
+  station_type?: 'VSAT' | 'HUB' | 'DEFAULT'
   antenna_efficiency?: number
   antenna_gain_dbi?: number
   coupling_loss_db?: number
@@ -103,6 +103,8 @@ export interface BudgetRequest {
     spacing_factor?: number
     allocation_step_mhz?: number
     implementation_loss_db?: number
+    required_es_n0_db?: number
+    required_eb_n0_db?: number
     system_margin_db?: number
   }
   availability: { overall_pct?: number; uplink_pct?: number }
@@ -254,6 +256,7 @@ export interface BudgetResponse {
     spectral_efficiency: number
     fec_rate_effective: number
     required_es_n0_db: number
+    required_eb_n0_db: number
     uplink_availability_pct: number
     band?: string | null
     downlink_availability_pct: number

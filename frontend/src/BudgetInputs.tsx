@@ -16,6 +16,10 @@ import {
   SOLVE_CHOICES,
   STANDARDS,
   STATION_TYPE_CHOICES,
+  THRESHOLD_CHOICES,
+  ebToEs,
+  esToEb,
+  withThresholdMode,
   solveProblem,
   type BudgetForm,
   type DensityForm,
@@ -24,6 +28,7 @@ import {
   type RateKind,
   type SiteForm,
   type SolveChoice,
+  type ThresholdMode,
 } from './budgetForm'
 import type { ModCodInfo, ModemInfo } from './types'
 
@@ -83,6 +88,47 @@ function ModCodDetails({ modcod }: { modcod: ModCodInfo | undefined }) {
     parts.push(`доля информационных символов в кадре ${num(modcod.plframe_efficiency * 100, 2)} % (с пилотами ${num(modcod.plframe_efficiency_pilots * 100, 2)} %)`)
   }
   return <p className="hint">{parts.join(' · ')}. Overhead кадра в расчёт добавляется полем Overhead.</p>
+}
+
+/**
+ * Требуемый порог демодулятора: берётся из выбранного ModCod (стандарт ETSI или модем) либо вводится вручную —
+ * как Es/N0 или как Eb/N0 (у оборудования свои значения, они включают потери демодулятора).
+ */
+function ThresholdFields({ form, update, modcod }: BaseProps & { modcod: ModCodInfo | undefined }) {
+  const num = (v: number) => v.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const typed = Number(form.threshold_value.replace(',', '.'))
+  const hasTyped = form.threshold_value.trim() !== '' && Number.isFinite(typed)
+  const eta = modcod?.spectral_efficiency
+  // что выводится рядом: для ModCod — оба значения, для ручного ввода — пересчёт во вторую величину
+  let converted = ''
+  if (form.threshold_mode === 'modcod' && modcod) {
+    converted = `Из ModCod: Es/N0 ${num(modcod.ideal_es_n0_db)} дБ · Eb/N0 ${num(esToEb(modcod.ideal_es_n0_db, modcod.spectral_efficiency))} дБ`
+  } else if (hasTyped && eta !== undefined) {
+    converted =
+      form.threshold_mode === 'es_n0'
+        ? `Eb/N0 = ${num(esToEb(typed, eta))} дБ (Es/N0 − 10·lg η, η = ${eta.toLocaleString('ru-RU', { maximumFractionDigits: 6 })})`
+        : `Es/N0 = ${num(ebToEs(typed, eta))} дБ (Eb/N0 + 10·lg η, η = ${eta.toLocaleString('ru-RU', { maximumFractionDigits: 6 })})`
+  }
+  return (
+    <>
+      <RadioField
+        label="Требуемый порог демодулятора"
+        value={form.threshold_mode}
+        choices={THRESHOLD_CHOICES}
+        onChange={(mode) => update(withThresholdMode(form, mode as ThresholdMode, modcod))}
+        hint="Скорость и полоса всегда следуют из выбранного ModCod; порог можно взять у него или ввести значение своего оборудования (Es/N0 или Eb/N0 на информационный бит). Введённый порог не меняется при выборе другого ModCod. Потери демодулятора добавляет поле Implementation loss: если введённый порог их уже содержит, оставьте его пустым."
+      />
+      {form.threshold_mode !== 'modcod' && (
+        <NumberField
+          label={form.threshold_mode === 'es_n0' ? 'Требуемый Es/N0' : 'Требуемый Eb/N0'}
+          unit="дБ"
+          required
+          {...flat({ form, update }, 'threshold_value')}
+        />
+      )}
+      {converted && <p className="hint">{converted}</p>}
+    </>
+  )
 }
 
 /** Пояснение: что значат «*» и «AUTO». */
@@ -294,6 +340,7 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
       <SelectField label="Модуляция" required value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
       <SelectField label="Код FEC" required value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={(fec_rate) => update({ fec_rate })} />
       <ModCodDetails modcod={modcods.find((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate)} />
+      <ThresholdFields form={form} update={update} modcod={modcods.find((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate)} />
       <ChoiceField
         label="Скорость задана как"
         value={form.rate_kind}
@@ -469,9 +516,9 @@ function DebugFields(props: BaseProps & { quick: boolean }) {
           <NumberField label="Output back-off total (OBO транспондера)" unit="дБ" hint="AUTO: по характеристике усилителя из IBO" {...flat(props, 'obo_total_db')} />
         </>
       )}
-      <NumberField label="Coupling loss, uplink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0)" {...site('uplink', 'coupling_loss_db')} />
+      <NumberField label="Coupling loss, uplink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0, стандартная 0.5)" {...site('uplink', 'coupling_loss_db')} />
       <NumberField label="Antenna mispoint, uplink" unit="дБ" hint="AUTO: таблица методики по диаметру и диапазону" {...site('uplink', 'mispoint_loss_db')} />
-      <NumberField label="Coupling loss, downlink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0)" {...site('downlink', 'coupling_loss_db')} />
+      <NumberField label="Coupling loss, downlink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0, стандартная 0.5)" {...site('downlink', 'coupling_loss_db')} />
       <NumberField label="Antenna mispoint, downlink" unit="дБ" hint="AUTO: таблица методики по диаметру и диапазону" {...site('downlink', 'mispoint_loss_db')} />
       {quick && <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0 дБ (типично 0.5–1.5)" {...flat(props, 'system_margin_db')} />}
     </details>

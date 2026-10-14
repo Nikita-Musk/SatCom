@@ -18,7 +18,7 @@ export interface SiteForm {
   frequency_ghz: string // обязательно
   polarization_tilt_deg: string // AUTO: круговая
   antenna_diameter_m: string // обязательно
-  station_type: string // VSAT или HUB: типовой coupling loss 0.3 / 1.0 дБ
+  station_type: string // VSAT, HUB или DEFAULT: типовой coupling loss 0.3 / 1.0 / 0.5 дБ
   antenna_efficiency: string // AUTO: 0.65
   antenna_gain_dbi: string // AUTO: по диаметру и КПД
   coupling_loss_db: string // AUTO: по диапазону и направлению
@@ -102,6 +102,8 @@ export interface BudgetForm {
   spacing_factor: string // AUTO: 1.3
   allocation_step_mhz: string // AUTO: 0.01
   implementation_loss_db: string // AUTO: 0
+  threshold_mode: ThresholdMode // откуда требуемый порог Es/N0: из ModCod или вручную
+  threshold_value: string // введённое вручную число (Es/N0 или Eb/N0, по threshold_mode)
   system_margin_db: string // AUTO: 0
 
   overall_availability_pct: string // число — жёсткое требование (ровно столько); пусто — AUTO: максимальная при заданной мощности
@@ -128,7 +130,40 @@ export const STANDARDS = ['DVB-S2', 'DVB-S2X']
 export const STATION_TYPE_CHOICES: [string, string][] = [
   ['VSAT', 'VSAT (coupling loss 0.3 дБ)'],
   ['HUB', 'HUB (coupling loss 1 дБ)'],
+  ['DEFAULT', 'Стандартная (coupling loss 0.5 дБ)'],
 ]
+
+/** Откуда берётся требуемый порог демодулятора: из ModCod (стандарт или модем) или вводится вручную как Es/N0 либо Eb/N0. */
+export type ThresholdMode = 'modcod' | 'es_n0' | 'eb_n0'
+export const THRESHOLD_CHOICES: [ThresholdMode, string][] = [
+  ['modcod', 'По ModCod (стандарт или модем)'],
+  ['es_n0', 'Вручную: Es/N0'],
+  ['eb_n0', 'Вручную: Eb/N0'],
+]
+
+/** Eb/N0 = Es/N0 − 10·lg η, где η — спектральная эффективность ModCod (ETSI EN 302 307-1, Table 13, примечание). */
+export const esToEb = (es: number, efficiency: number) => es - 10 * Math.log10(efficiency)
+export const ebToEs = (eb: number, efficiency: number) => eb + 10 * Math.log10(efficiency)
+
+const round2 = (value: number) => String(Math.round(value * 100) / 100)
+
+/**
+ * Смена способа задания порога: введённое число пересчитывается (Es/N0 ↔ Eb/N0), из ModCod подставляется его значение,
+ * чтобы поле не было пустым.
+ */
+export function withThresholdMode(
+  form: BudgetForm,
+  mode: ThresholdMode,
+  modcod: { ideal_es_n0_db: number; spectral_efficiency: number } | undefined,
+): Partial<BudgetForm> {
+  if (mode === 'modcod') return { threshold_mode: mode, threshold_value: '' }
+  const typed = Number(form.threshold_value.replace(',', '.'))
+  const hasTyped = form.threshold_mode !== 'modcod' && form.threshold_value.trim() !== '' && Number.isFinite(typed)
+  if (!modcod) return { threshold_mode: mode, threshold_value: hasTyped ? form.threshold_value : '' }
+  let es = modcod.ideal_es_n0_db
+  if (hasTyped) es = form.threshold_mode === 'es_n0' ? typed : ebToEs(typed, modcod.spectral_efficiency)
+  return { threshold_mode: mode, threshold_value: round2(mode === 'es_n0' ? es : esToEb(es, modcod.spectral_efficiency)) }
+}
 /** Roll-off, которые допускает стандарт: DVB-S2 — 0.35 / 0.25 / 0.20, DVB-S2X ещё 0.15 / 0.10 / 0.05. */
 export const ROLL_OFFS: Record<string, string[]> = {
   'DVB-S2': ['0.20', '0.25', '0.35'],
@@ -242,6 +277,8 @@ export const defaultBudgetForm: BudgetForm = {
   spacing_factor: '',
   allocation_step_mhz: '',
   implementation_loss_db: '',
+  threshold_mode: 'modcod',
+  threshold_value: '',
   system_margin_db: '',
 
   overall_availability_pct: '99.5',
@@ -306,8 +343,8 @@ function site(f: SiteForm, name: string): BudgetSite {
   }
 }
 
-function stationType(value: string, name: string): 'VSAT' | 'HUB' {
-  if (value !== 'VSAT' && value !== 'HUB') throw new Error(`Тип станции (${name}): выберите VSAT или HUB`)
+function stationType(value: string, name: string): 'VSAT' | 'HUB' | 'DEFAULT' {
+  if (value !== 'VSAT' && value !== 'HUB' && value !== 'DEFAULT') throw new Error(`Тип станции (${name}): выберите VSAT, HUB или стандартную`)
   return value
 }
 
@@ -375,6 +412,7 @@ export function missingRequired(f: BudgetForm): string[] {
   need(f.eirp_saturation_dbw, 'EIRP насыщения')
   need(f.bandwidth_mhz, 'Полоса транспондера')
   if (!(f.solve_for === 'information_rate')) need(f.rate_value, RATE_LABELS[f.rate_kind])
+  if (f.threshold_mode !== 'modcod') need(f.threshold_value, f.threshold_mode === 'es_n0' ? 'Требуемый Es/N0' : 'Требуемый Eb/N0')
   need(f.standard, 'Стандарт ModCod')
   f.neighbours.forEach((n, i) => need(n.longitude, `Долгота соседнего спутника ${i + 1}`))
   if (f.power_mode !== 'sized' && f.solve_for !== 'uplink_power') need(f.power_value, f.power_mode === 'eirp' ? 'EIRP несущей' : 'Мощность HPA')
@@ -464,6 +502,8 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       spacing_factor: optional(f.spacing_factor, 'Carrier spacing factor'),
       allocation_step_mhz: optional(f.allocation_step_mhz, 'Шаг выделения полосы'),
       implementation_loss_db: optional(f.implementation_loss_db, 'Implementation loss'),
+      required_es_n0_db: f.threshold_mode === 'es_n0' ? required(f.threshold_value, 'Требуемый Es/N0') : undefined,
+      required_eb_n0_db: f.threshold_mode === 'eb_n0' ? required(f.threshold_value, 'Требуемый Eb/N0') : undefined,
       system_margin_db: optional(f.system_margin_db, 'System margin'),
     },
     availability: {
@@ -573,6 +613,8 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     spacing_factor: text(c.spacing_factor),
     allocation_step_mhz: text(c.allocation_step_mhz),
     implementation_loss_db: text(c.implementation_loss_db),
+    threshold_mode: c.required_es_n0_db != null ? 'es_n0' : c.required_eb_n0_db != null ? 'eb_n0' : 'modcod',
+    threshold_value: text(c.required_es_n0_db ?? c.required_eb_n0_db),
     system_margin_db: text(c.system_margin_db),
 
     // solve_for = availability — доступность искали (AUTO): введённое число было лишь стартовым и значения не имело

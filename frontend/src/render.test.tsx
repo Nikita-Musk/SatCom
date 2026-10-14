@@ -589,3 +589,46 @@ describe('the band flag', () => {
     expect(html).toContain('Диапазон расчёта')
   })
 })
+
+describe('the demodulator threshold in the forms', () => {
+  const modcods = [
+    { modulation: 'QPSK', fec_rate: '3/4', spectral_efficiency: 1.487473, ideal_es_n0_db: 4.03 },
+    { modulation: 'QPSK', fec_rate: '2/3', spectral_efficiency: 1.322253, ideal_es_n0_db: 3.1 },
+  ]
+
+  it('is offered in the quick and in the full form with the values of the chosen ModCod', () => {
+    for (const html of [
+      text(renderToString(<QuickInputs {...props} modems={[]} modcods={modcods} />)),
+      text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={modcods} />)),
+    ]) {
+      expect(html).toContain('Требуемый порог демодулятора')
+      for (const choice of ['По ModCod (стандарт или модем)', 'Вручную: Es/N0', 'Вручную: Eb/N0']) expect(html).toContain(choice)
+      expect(html).toContain('Из ModCod: Es/N0 4,03 дБ · Eb/N0 2,31 дБ')
+      expect(html).not.toContain('Требуемый Es/N0<') // поля ввода нет, пока выбран ModCod
+    }
+  })
+
+  it('shows an input and the other quantity when the threshold is typed', () => {
+    const es = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, threshold_mode: 'es_n0', threshold_value: '5' }} update={noop} modems={[]} modcods={modcods} />))
+    expect(es).toContain('Требуемый Es/N0')
+    expect(es).toContain('Eb/N0 = 3,28 дБ')
+    expect(es).not.toContain('Из ModCod: Es/N0')
+    const eb = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, threshold_mode: 'eb_n0', threshold_value: '3' }} update={noop} modems={[]} modcods={modcods} />))
+    expect(eb).toContain('Требуемый Eb/N0')
+    expect(eb).toContain('Es/N0 = 4,72 дБ')
+  })
+
+  it('marks the typed threshold as required', () => {
+    const countStars = (html: string) => (html.match(/class="required"/g) ?? []).length
+    const empty = renderToString(<QuickInputs form={{ ...defaultBudgetForm, threshold_mode: 'es_n0', threshold_value: '' }} update={noop} modems={[]} modcods={modcods} />)
+    expect(countStars(empty)).toBe(countStars(renderToString(<QuickInputs {...props} modems={[]} modcods={modcods} />)) + 1)
+  })
+
+  it('names the equivalent in the report', () => {
+    expect(text(renderToString(<BudgetReportView response={response} />))).toContain('Required Eb/No')
+  })
+
+  it('offers the standard station among the station types', () => {
+    expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={modcods} />))).toContain('Стандартная (coupling loss 0.5 дБ)')
+  })
+})

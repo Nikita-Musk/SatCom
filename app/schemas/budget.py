@@ -26,15 +26,15 @@ class StationSiteParams(BaseModel):
         description="Tilt against horizontal as in ITU-R P.838: 0 horizontal, 90 vertical, 45 circular; AUTO: circular",
     )
     antenna_diameter_m: float = Field(..., gt=0)
-    station_type: Literal["VSAT", "HUB"] | None = Field(
-        None, description="VSAT or HUB: sets the typical coupling loss (0.3 / 1.0 dB); AUTO: VSAT"
+    station_type: Literal["VSAT", "HUB", "DEFAULT"] | None = Field(
+        None, description="VSAT, HUB or DEFAULT: sets the typical coupling loss (0.3 / 1.0 / 0.5 dB); AUTO: VSAT"
     )
     antenna_efficiency: float | None = Field(
         None, gt=0, le=1, description="AUTO: from the methodology's antenna gain table (C 0.65/0.70, Ku 0.60/0.65 transmit/receive)"
     )
     antenna_gain_dbi: float | None = Field(None, description="Fixed gain instead of diameter and efficiency, dBi")
     coupling_loss_db: float | None = Field(
-        None, ge=0, description="Waveguide / coupling loss, dB; AUTO: 0.3 for a VSAT, 1.0 for a HUB"
+        None, ge=0, description="Waveguide / coupling loss, dB; AUTO: 0.3 for a VSAT, 1.0 for a HUB, 0.5 for a DEFAULT station"
     )
     pointing_error_deg: float | None = Field(
         None, ge=0, description="Pointing error of the antenna, degrees; the mispointing loss follows from it. Ignored when mispoint_loss_db is given"
@@ -176,6 +176,25 @@ class CarrierParams(BaseModel):
     roll_off: float | None = Field(None, ge=0, le=1, description="AUTO: 0.20")
     spacing_factor: float | None = Field(None, gt=0, description="Carrier spacing factor; AUTO: 1 + roll-off")
     allocation_step_mhz: float | None = Field(None, gt=0, description="AUTO: 0.01")
+    required_es_n0_db: float | None = Field(
+        None,
+        ge=-20,
+        le=40,
+        description=(
+            "Required Es/N0 of the demodulator, dB: the threshold of the equipment instead of the ideal one of the chosen "
+            "ModCod (which still gives the spectral efficiency). AUTO: from the ModCod (standard or modem). Not together "
+            "with required_eb_n0_db"
+        ),
+    )
+    required_eb_n0_db: float | None = Field(
+        None,
+        ge=-20,
+        le=40,
+        description=(
+            "Required Eb/N0 of the demodulator, dB (per information bit): Es/N0 = Eb/N0 + 10·log10(spectral efficiency of the "
+            "chosen ModCod, ETSI EN 302 307-1 Table 13 note). AUTO: from the ModCod. Not together with required_es_n0_db"
+        ),
+    )
     implementation_loss_db: float | None = Field(None, ge=0, description="AUTO: 0 (ideal demodulator)")
     system_margin_db: float | None = Field(None, ge=0, description="AUTO: 1.0 dB (typical 0.5-1.5)")
 
@@ -243,6 +262,8 @@ class BudgetRequest(BaseModel):
         up, carrier = self.uplink, self.carrier
         if up.eirp_dbw is not None and up.hpa_power_w is not None:
             raise ValueError("Give either the uplink EIRP or the HPA power, not both")
+        if carrier.required_es_n0_db is not None and carrier.required_eb_n0_db is not None:
+            raise ValueError("Give either the required Es/N0 or the required Eb/N0, not both")
 
         rates = [carrier.information_rate_mbps, carrier.symbol_rate_msps, carrier.occupied_bandwidth_mhz]
         given = sum(r is not None for r in rates)
@@ -434,6 +455,7 @@ class DerivedInputsDto(BaseModel):
     spectral_efficiency: float
     fec_rate_effective: float
     required_es_n0_db: float
+    required_eb_n0_db: float
     uplink_availability_pct: float
     downlink_availability_pct: float
     band: str | None = Field(None, description="Band whose typical values were used: the chosen one, else by the frequencies")

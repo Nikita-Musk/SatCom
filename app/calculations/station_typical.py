@@ -3,7 +3,8 @@ Typical values of an earth station and its link, taken from the user's methodolo
 the figures are given as typical, their correctness for today's equipment is not guaranteed) and used when the
 user has not entered his own. Everything chosen from here is listed in the report as an automatic choice.
 
-  * Station type. Coupling loss (feed, OMT, waveguide between the HPA/LNA and the antenna): VSAT 0.3 dB, HUB 1 dB.
+  * Station type. Coupling loss (feed, OMT, waveguide between the HPA/LNA and the antenna): VSAT 0.3 dB, HUB 1 dB,
+    DEFAULT 0.5 dB (the value of the user's SatMaster runs).
   * Antenna gain. The methodology gives the gain of antennas of 0.6–11.3 m as  G = G0 + 20·lg(f / f0)  with
     f0 = 6.0 / 3.8 GHz (C-band transmit / receive) and 14.25 / 12.50 GHz (Ku-band transmit / receive). Such a
     gain is that of a constant aperture efficiency:  C-band 0.65 (transmit) and 0.70 (receive), Ku-band 0.60 and
@@ -28,8 +29,8 @@ from app.calculations.constants import LIGHT_SPEED
 from app.calculations.single_carrier import single_carrier_twta_raw_obo_db
 from app.calculations.station_losses import resolve_band
 
-StationType = Literal["VSAT", "HUB"]
-STATION_TYPES: tuple[StationType, ...] = ("VSAT", "HUB")
+StationType = Literal["VSAT", "HUB", "DEFAULT"]
+STATION_TYPES: tuple[StationType, ...] = ("VSAT", "HUB", "DEFAULT")
 Direction = Literal["transmit", "receive"]
 
 
@@ -37,7 +38,7 @@ def direction_of(leg: str) -> Direction:
     """The uplink station transmits, the downlink station receives."""
     return "transmit" if leg == "uplink" else "receive"
 
-COUPLING_LOSS_DB: dict[str, float] = {"VSAT": 0.3, "HUB": 1.0}
+COUPLING_LOSS_DB: dict[str, float] = {"VSAT": 0.3, "HUB": 1.0, "DEFAULT": 0.5}
 
 # --- antenna gain: G0 (dBi) at f0 for C Tx, C Rx, Ku Tx, Ku Rx -------------------------------------------------
 GAIN_REFERENCE_GHZ = {("C", "transmit"): 6.0, ("C", "receive"): 3.8, ("Ku", "transmit"): 14.25, ("Ku", "receive"): 12.50}
@@ -138,7 +139,7 @@ def methodology_mispointing_loss_db(
 
 
 def typical_coupling_loss_db(station_type: str) -> float:
-    """Coupling loss of a VSAT (0.3 dB) or of a HUB (1 dB)."""
+    """Coupling loss of a VSAT (0.3 dB), of a HUB (1 dB) or of a DEFAULT station (0.5 dB)."""
     try:
         return COUPLING_LOSS_DB[station_type]
     except KeyError:

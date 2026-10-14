@@ -157,6 +157,9 @@ class BudgetAnalysis:
                 candidate = request.model_copy(deep=True)
                 candidate.carrier.modulation = modcod.modulation
                 candidate.carrier.fec_rate = modcod.fec_rate
+                # Порог, введённый вручную, относится к выбранному ModCod: у других ModCod он свой (из каталога)
+                candidate.carrier.required_es_n0_db = None
+                candidate.carrier.required_eb_n0_db = None
                 mode, row.metrics = self._metrics(candidate)
                 row.required_es_over_no_db = modcod.ideal_es_n0_db
             except ValueError as exc:

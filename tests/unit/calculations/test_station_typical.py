@@ -21,6 +21,7 @@ class TestCouplingLoss:
     def test_vsat_and_hub(self):
         assert typical_coupling_loss_db("VSAT") == 0.3
         assert typical_coupling_loss_db("HUB") == 1.0
+        assert typical_coupling_loss_db("DEFAULT") == 0.5
 
     def test_unknown_type(self):
         with pytest.raises(ValueError, match="Unknown station type"):

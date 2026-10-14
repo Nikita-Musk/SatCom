@@ -215,6 +215,7 @@
   "spectral_efficiency": 1.487473,
   "fec_rate_effective": 0.7437,
   "required_es_n0_db": 4.03,
+  "required_eb_n0_db": 2.31,
   "uplink_availability_pct": 99.5962,
   "downlink_availability_pct": 99.9034,
   "band": "Ku"

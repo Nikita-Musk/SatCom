@@ -1,5 +1,6 @@
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from typing import NamedTuple
 from app.application.auto_inputs import (
     TYPICAL_ALLOCATION_STEP_MHZ,
@@ -83,6 +84,7 @@ from app.schemas.budget import (
     AttenuationResult,
     BudgetRequest,
     BudgetResponse,
+    CarrierParams,
     CaseResultDto,
     DerivedInputsDto,
     DownlinkParams,
@@ -522,6 +524,19 @@ class CalculateCarrierBudget:
             downlink=leg(a.downlink),
         )
 
+    @staticmethod
+    def _with_given_threshold(modcod: ModCod, c: CarrierParams) -> ModCod:
+        """
+        The ModCod with the demodulator threshold of the equipment when the user gave it (Es/N0, or Eb/N0 that is
+        converted with the spectral efficiency of the ModCod: Es/N0 = Eb/N0 + 10·log10 η). The ModCod itself still
+        defines the spectral efficiency, hence the symbol rate and the bandwidth.
+        """
+        if c.required_es_n0_db is not None:
+            return replace(modcod, ideal_es_n0_db=c.required_es_n0_db)
+        if c.required_eb_n0_db is not None:
+            return replace(modcod, ideal_es_n0_db=c.required_eb_n0_db + 10 * math.log10(modcod.spectral_efficiency))
+        return modcod
+
     def _carrier(self, request: BudgetRequest, modcod: ModCod, auto: AutoInputs) -> CarrierSpec:
         c = request.carrier
         roll_off = auto.pick("carrier.roll_off", c.roll_off, TYPICAL_ROLL_OFF)
@@ -552,7 +567,7 @@ class CalculateCarrierBudget:
         up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
         propagation = self._propagation_factory(int(request.rainfall_map[-1]))
         catalog = self._catalog(c.modem_id, c.standard)
-        modcod = catalog.get(c.modulation, c.fec_rate)
+        modcod = self._with_given_threshold(catalog.get(c.modulation, c.fec_rate), c)
         carrier = self._carrier(request, modcod, auto)
         if isinstance(catalog, Modem):
             catalog.check_symbol_rate(carrier.symbol_rate_sps, modcod.modulation)
@@ -760,6 +775,7 @@ class CalculateCarrierBudget:
                 spectral_efficiency=_r(carrier.modcod.spectral_efficiency, 6),
                 fec_rate_effective=_r(carrier.fec_rate_effective, 4),
                 required_es_n0_db=_r(carrier.required_es_n0_db),
+                required_eb_n0_db=_r(carrier.modcod.required_eb_n0_db),
                 uplink_availability_pct=_r(100 - result.uplink_unavailability_pct, 4),
                 downlink_availability_pct=_r(100 - result.downlink_unavailability_pct, 4),
             ),

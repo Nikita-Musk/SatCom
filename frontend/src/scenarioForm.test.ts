@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applySatelliteProfile, bandOfFrequency, defaultBudgetForm, profileFromForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, withBand, type BudgetForm } from './budgetForm'
+import { applySatelliteProfile, bandOfFrequency, defaultBudgetForm, ebToEs, esToEb, STATION_TYPE_CHOICES, withThresholdMode, profileFromForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, withBand, type BudgetForm } from './budgetForm'
 import type { BudgetRequest } from './budgetTypes'
 import { bestIndex, COMPARISON_METRICS } from './compare'
 import budgetResponse from './fixtures/budget-response.json'
@@ -331,5 +331,79 @@ describe('the band of the calculation', () => {
     const changed = withBand(form, 'C')
     expect(changed.uplink?.antenna_diameter_m).toBe('4.5')
     expect(changed.uplink?.station_type).toBe('HUB')
+  })
+})
+
+describe('the demodulator threshold: from the ModCod or typed', () => {
+  const qpsk34 = { ideal_es_n0_db: 4.03, spectral_efficiency: 1.487473 }
+
+  it('follows the ModCod by default and sends nothing', () => {
+    expect(defaultBudgetForm.threshold_mode).toBe('modcod')
+    const carrier = toBudgetRequest(defaultBudgetForm).carrier
+    expect(carrier.required_es_n0_db).toBeUndefined()
+    expect(carrier.required_eb_n0_db).toBeUndefined()
+  })
+
+  it('converts between Es/N0 and Eb/N0 with the spectral efficiency (ETSI EN 302 307-1, Table 13)', () => {
+    expect(esToEb(4.03, 1.487473)).toBeCloseTo(2.3, 1) // QPSK 3/4: 2.31 дБ
+    expect(ebToEs(esToEb(7.91, 2.228124), 2.228124)).toBeCloseTo(7.91, 10)
+  })
+
+  it('sends the typed Es/N0 or Eb/N0 and reads it back from a saved scenario', () => {
+    const es = toBudgetRequest({ ...defaultBudgetForm, threshold_mode: 'es_n0', threshold_value: '5,2' }).carrier
+    expect(es.required_es_n0_db).toBe(5.2)
+    expect(es.required_eb_n0_db).toBeUndefined()
+    const eb = toBudgetRequest({ ...defaultBudgetForm, threshold_mode: 'eb_n0', threshold_value: '3.1' }).carrier
+    expect(eb.required_eb_n0_db).toBe(3.1)
+    expect(eb.required_es_n0_db).toBeUndefined()
+    const back = fromBudgetRequest(toBudgetRequest({ ...defaultBudgetForm, threshold_mode: 'eb_n0', threshold_value: '3.1' }))
+    expect([back.threshold_mode, back.threshold_value]).toEqual(['eb_n0', '3.1'])
+    const backEs = fromBudgetRequest(toBudgetRequest({ ...defaultBudgetForm, threshold_mode: 'es_n0', threshold_value: '5.2' }))
+    expect([backEs.threshold_mode, backEs.threshold_value]).toEqual(['es_n0', '5.2'])
+    expect(fromBudgetRequest(toBudgetRequest(defaultBudgetForm)).threshold_mode).toBe('modcod')
+  })
+
+  it('does not build a request while a manual threshold is empty', () => {
+    const form = { ...defaultBudgetForm, threshold_mode: 'es_n0' as const, threshold_value: '' }
+    expect(() => toBudgetRequest(form)).toThrow(/Es\/N0/)
+    expect(missingRequired(form)).toContain('Требуемый Es/N0')
+    expect(missingRequired({ ...form, threshold_mode: 'eb_n0' })).toContain('Требуемый Eb/N0')
+    expect(missingRequired({ ...form, threshold_value: '5' })).not.toContain('Требуемый Es/N0')
+  })
+
+  it('fills the field from the ModCod when the manual entry is switched on, and converts what was typed', () => {
+    const toEs = withThresholdMode(defaultBudgetForm, 'es_n0', qpsk34)
+    expect([toEs.threshold_mode, toEs.threshold_value]).toEqual(['es_n0', '4.03'])
+    const toEb = withThresholdMode(defaultBudgetForm, 'eb_n0', qpsk34)
+    expect(toEb.threshold_mode).toBe('eb_n0')
+    expect(Number(toEb.threshold_value)).toBeCloseTo(2.31, 2)
+    // введено Es/N0 = 5 → при переключении на Eb/N0 число пересчитывается
+    const typed = { ...defaultBudgetForm, threshold_mode: 'es_n0' as const, threshold_value: '5' }
+    expect(Number(withThresholdMode(typed, 'eb_n0', qpsk34).threshold_value)).toBeCloseTo(5 - 10 * Math.log10(1.487473), 2)
+    expect(withThresholdMode(typed, 'modcod', qpsk34)).toEqual({ threshold_mode: 'modcod', threshold_value: '' })
+  })
+
+  it('keeps the typed value when there is no ModCod to convert with', () => {
+    const typed = { ...defaultBudgetForm, threshold_mode: 'es_n0' as const, threshold_value: '5' }
+    expect(withThresholdMode(typed, 'eb_n0', undefined)).toEqual({ threshold_mode: 'eb_n0', threshold_value: '5' })
+  })
+})
+
+describe('the station type with the standard coupling loss', () => {
+  it('offers VSAT, HUB and a standard station of 0.5 dB', () => {
+    expect(STATION_TYPE_CHOICES.map(([value]) => value)).toEqual(['VSAT', 'HUB', 'DEFAULT'])
+    expect(STATION_TYPE_CHOICES.find(([value]) => value === 'DEFAULT')?.[1]).toContain('0.5')
+  })
+
+  it('is sent as it is and read back', () => {
+    const form = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, station_type: 'DEFAULT' } }
+    const request = toBudgetRequest(form)
+    expect(request.uplink.site.station_type).toBe('DEFAULT')
+    expect(fromBudgetRequest(request).uplink.station_type).toBe('DEFAULT')
+  })
+
+  it('still rejects an unknown type', () => {
+    const form = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, station_type: 'GATEWAY' } }
+    expect(() => toBudgetRequest(form)).toThrow(/Тип станции/)
   })
 })
