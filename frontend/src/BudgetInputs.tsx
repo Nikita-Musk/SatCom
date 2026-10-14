@@ -417,9 +417,9 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           <NumberField label="G/T reference" unit="дБ/К" hint="AUTO: 0" {...flat(props, 'g_over_t_reference_db_k')} />
           <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
           <NumberField label="Input back-off total" unit="дБ" hint="AUTO: подбирается по линии (доля мощности несущей = доле её полосы); не глубже OBO 6 дБ и не ближе к насыщению, чем допускает ModCod" {...flat(props, 'ibo_total_db')} />
-          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по характеристике усилителя из IBO; не глубже 6 дБ (верх типичного диапазона 3–7 дБ у лампового усилителя)" {...flat(props, 'obo_total_db')} />
+          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по характеристике усилителя из IBO (TWTA: IBO 7 ↔ OBO 3.2, IBO 10 ↔ OBO 4.5); не глубже 6 дБ" {...flat(props, 'obo_total_db')} />
           <CheckboxField
-            label="Подбирать рабочую точку транспондера по линии (доля мощности = доле полосы, PEB = BW); снять — фиксированная точка: IBO 5 / OBO 3 при нескольких несущих, точка ModCod при одной"
+            label="Подбирать рабочую точку транспондера по линии (доля мощности = доле полосы, PEB = BW); снять — фиксированная точка: OBO 3 дБ и IBO по характеристике усилителя (TWTA ≈ 6.6) при нескольких несущих, точка ModCod при одной"
             checked={form.balanced}
             onChange={(balanced) => update({ balanced })}
           />

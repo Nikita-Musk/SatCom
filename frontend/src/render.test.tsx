@@ -211,7 +211,7 @@ describe('report', () => {
   it('shows the found value above the report', () => {
     const html = text(renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />))
     expect(html).toContain('Минимальный диаметр антенны uplink')
-    expect(html).toContain('0,811 м')
+    expect(html).toContain('0,688 м')
     expect(html).toContain('Запас при этом значении')
   })
 

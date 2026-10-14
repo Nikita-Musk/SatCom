@@ -137,9 +137,9 @@ class TestMultiCarrierTransponder:
     def test_only_the_input_back_off_given_uses_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "ibo_total_db": 4.5}
         body = post(client, automatic)
-        # TWTA: IBO 4.5 → OBO 2.9 → C/IM = 21 + 2·(2.9 − 3.5)
-        assert body["derived"]["transponder_obo_db"] == pytest.approx(2.9)
-        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(19.8, abs=0.01)
+        # TWTA: IBO 4.5 → OBO 1.87 (EBU: IBO 4 ↔ OBO 1.6, IBO 7 ↔ OBO 3.2) → C/IM = 21 + 2·(1.87 − 3.5)
+        assert body["derived"]["transponder_obo_db"] == pytest.approx(1.87, abs=0.01)
+        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(17.73, abs=0.02)
 
     def test_a_given_c_over_im_is_kept(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "c_over_im_db": 17.0}
@@ -236,14 +236,19 @@ class TestDefaultPointOfASharedTransponder:
         d = post(client, demanding)["derived"]
         assert d["transponder_backoff_source"] == "balanced" and d["transponder_obo_db"] < 3.0
 
-    def test_the_fixed_point_is_ibo_5_obo_3(self, client, automatic):
+    def test_the_fixed_point_is_obo_3_with_the_input_back_off_of_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 4, "balanced": False}
         body = post(client, automatic)
         d = body["derived"]
-        assert (d["transponder_ibo_db"], d["transponder_obo_db"], d["transponder_backoff_source"]) == (5.0, 3.0, "typical")
+        # как в SatMaster: OBO 3 дБ вводится, IBO — AUTO по кривой усилителя (TWTA: 6.62 дБ, LTWTA: 4.49 дБ, SSPA: 3.6 дБ)
+        assert (d["transponder_obo_db"], d["transponder_backoff_source"]) == (3.0, "typical")
+        assert d["transponder_ibo_db"] == pytest.approx(6.62, abs=0.01)
         notes = assumptions(body)
-        assert notes["transponder.ibo_total_db"]["value"] == 5.0 and notes["transponder.obo_total_db"]["value"] == 3.0
-        assert notes["transponder.ibo_total_db"]["source"] == "typical"
+        assert notes["transponder.obo_total_db"]["value"] == 3.0 and notes["transponder.obo_total_db"]["source"] == "typical"
+        assert notes["transponder.ibo_total_db"]["value"] == pytest.approx(6.62, abs=0.01)
+        assert notes["transponder.ibo_total_db"]["source"] == "computed"
+        automatic["satellite"]["transponder"]["type"] = "LTWTA"
+        assert post(client, automatic)["derived"]["transponder_ibo_db"] == pytest.approx(4.49, abs=0.02)
 
     def test_the_c_over_im_follows_the_output_back_off_of_the_fixed_point(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 4, "balanced": False}

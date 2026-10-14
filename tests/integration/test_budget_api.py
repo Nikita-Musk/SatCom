@@ -206,7 +206,7 @@ class TestAutomaticBackoff:
         d, ss = body["derived"], body["space_segment"]
         # 10 Мбит/с QPSK 3/4 на антенну 2.4 м — у линии большой запас мощности: точка у предела OBO 6 дБ (IBO по характеристике)
         assert d["transponder_backoff_source"] == "spare_power" and d["hpa_backoff_source"] == "typical"
-        assert d["transponder_obo_db"] == 6.0 and d["transponder_ibo_db"] == pytest.approx(7.9, abs=0.05)
+        assert d["transponder_obo_db"] == 6.0 and d["transponder_ibo_db"] == pytest.approx(11.5, abs=0.05)
         assert ss["power_used_pct"] < ss["bandwidth_used_pct"]  # мощности нужно меньше, чем полосы
         assert body["link_works"] is True and ss["fits_transponder"] is True
 
@@ -246,7 +246,8 @@ class TestAutomaticBackoff:
     def test_a_given_output_back_off_gets_its_input_back_off_from_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"]["obo_total_db"] = 2.9
         d = post(client, automatic)["derived"]
-        assert d["transponder_backoff_source"] == "curve" and d["transponder_ibo_db"] == pytest.approx(4.5)
+        # кривая TWTA: IBO 4 ↔ OBO 1.6 и IBO 7 ↔ OBO 3.2 (EBU Technical Review 2007)
+        assert d["transponder_backoff_source"] == "curve" and d["transponder_ibo_db"] == pytest.approx(6.44, abs=0.01)
 
     def test_an_unknown_transponder_type_is_rejected(self, client, automatic):
         automatic["satellite"]["transponder"]["type"] = "KLYSTRON"

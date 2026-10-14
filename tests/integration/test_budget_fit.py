@@ -116,7 +116,7 @@ class TestLoneCarrier:
         body = post(client, automatic)
         d = body["derived"]
         assert d["transponder_backoff_source"] == "balanced"
-        assert 3.0 < d["transponder_obo_db"] < 6.0 and 5.0 < d["transponder_ibo_db"] < 8.0
+        assert 3.0 < d["transponder_obo_db"] < 6.0 and 7.0 < d["transponder_ibo_db"] < 11.5
         assert body["space_segment"]["power_equivalent_bandwidth_mhz"] == pytest.approx(36.0, abs=0.01)
 
     def test_a_link_with_power_to_spare_leaves_it_in_the_transponder(self, client, automatic):
@@ -186,11 +186,12 @@ class TestSharedCarrier:
             ibo[rate] = post(client, demanding)["derived"]["transponder_ibo_db"]
         assert max(ibo.values()) - min(ibo.values()) < 0.05
 
-    def test_a_weaker_downlink_antenna_moves_the_point_closer_to_saturation(self, client, demanding):
+    def test_a_weaker_downlink_antenna_moves_the_point_closer_to_saturation(self, client, automatic):
+        # QPSK 3/4: большая антенна — запас мощности (предел OBO 6 дБ), меньшая — баланс, ещё меньше — глубже в насыщение
         points = []
-        for dish in (2.4, 1.8, 1.2):
-            demanding["downlink"]["site"]["antenna_diameter_m"] = dish
-            body = post(client, demanding)
+        for dish in (2.4, 1.2, 0.75):
+            automatic["downlink"]["site"]["antenna_diameter_m"] = dish
+            body = post(client, automatic)
             points.append((body["derived"]["transponder_obo_db"], body["derived"]["transponder_backoff_source"]))
         obos = [p[0] for p in points]
         assert obos == sorted(obos, reverse=True) and obos[0] > obos[-1]
@@ -207,7 +208,9 @@ class TestSharedCarrier:
         demanding["satellite"]["transponder"]["balanced"] = False
         body = post(client, demanding)
         d = body["derived"]
-        assert (d["transponder_ibo_db"], d["transponder_obo_db"], d["transponder_backoff_source"]) == (5.0, 3.0, "typical")
+        # OBO 3 дБ вводится, IBO — по характеристике усилителя (как AUTO-IBO у SatMaster): TWTA 6.62 дБ
+        assert (d["transponder_obo_db"], d["transponder_backoff_source"]) == (3.0, "typical")
+        assert d["transponder_ibo_db"] == pytest.approx(6.62, abs=0.01)
         # у этой линии мощности нужно больше доли полосы: при фиксированной точке получается перегруз
         assert body["space_segment"]["power_used_pct"] > body["space_segment"]["bandwidth_used_pct"]
 
@@ -235,3 +238,28 @@ class TestContinuityOfTheOperatingPoint:
             assert -0.5 - 1e-6 <= after - before <= 1e-6
         for before, after in zip(ibos, ibos[1:], strict=False):
             assert -0.5 - 1e-6 <= after - before <= 1e-6
+
+
+class TestCompressionOfThePlannedPoint:
+    """IBO − OBO of the planned point (the compression) moves the power of the station almost one to one."""
+
+    def test_a_larger_input_back_off_at_the_same_output_back_off_lowers_the_station_power(self, client, automatic):
+        import math
+
+        automatic["downlink"]["site"]["antenna_diameter_m"] = 0.9
+        automatic["satellite"]["transponder"] |= {"carriers": 1}
+        watts = {}
+        for ibo in (5.0, 6.6):  # IBO 5 вводят «по привычке»; по кривой TWTA OBO 3 дБ отвечает IBO 6.6 дБ
+            automatic["satellite"]["transponder"] |= {"ibo_total_db": ibo, "obo_total_db": 3.0}
+            watts[ibo] = post(client, automatic)["station_power"]["hpa_power_w"]
+        gain_db = 10 * math.log10(watts[5.0] / watts[6.6])
+        assert 1.0 < gain_db < 1.7  # разность IBO на 1.6 дБ почти полностью переходит в мощность BUC
+
+    def test_the_automatic_input_back_off_of_the_fixed_point_follows_the_characteristic(self, client, automatic):
+        automatic["satellite"]["transponder"] |= {"carriers": 4, "balanced": False}
+        twta = post(client, automatic)["derived"]["transponder_ibo_db"]
+        automatic["satellite"]["transponder"]["type"] = "LTWTA"
+        ltwta = post(client, automatic)["derived"]["transponder_ibo_db"]
+        automatic["satellite"]["transponder"]["type"] = "SSPA"
+        sspa = post(client, automatic)["derived"]["transponder_ibo_db"]
+        assert ltwta < twta and sspa < twta  # линеаризованный и твердотельный усилители сжимают меньше

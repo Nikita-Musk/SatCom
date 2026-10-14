@@ -16,9 +16,8 @@ from app.application.auto_inputs import (
 )
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
-from app.calculations.transmitter import calculate_obo_from_ibo
+from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_from_ibo
 from app.calculations.multi_carrier import (
-    SHARED_TRANSPONDER_IBO_DB,
     PLANNED_OBO_CEILING_DB,
     SHARED_TRANSPONDER_OBO_DB,
     TYPICAL_MULTI_CARRIER_C_OVER_IM_DB,
@@ -325,8 +324,9 @@ class CalculateCarrierBudget:
           * not closer to saturation than the ModCod allows (EBU Tech. Review 2007): a link that needs more power does
             not fit (PEB above BW) — the calculation is impossible;
           * the C/IM of a shared transponder follows the output back-off (third-order products); a lone carrier has none.
-        `balanced: false` switches the choice off: the fixed point of the methodology (a shared transponder IBO 5 dB /
-        OBO 3 dB, a lone carrier the point of its ModCod).
+        `balanced: false` switches the choice off: the fixed point of the methodology (a shared transponder OBO 3 dB with
+        the input back-off of the amplifier characteristic, as SatMaster does with its AUTO IBO; a lone carrier the
+        point of its ModCod).
         Without the number of carriers it follows from the band: a carrier that takes the whole transponder is
         alone in it, a narrower one shares the transponder (while the rate itself is being searched for, one).
         """
@@ -361,8 +361,15 @@ class CalculateCarrierBudget:
         if tp.balanced is False:  # фиксированная точка методики вместо подбора по линии
             if lone:
                 return TransponderPoint(None, None, tp.c_over_im_db)
-            ibo = auto.pick("transponder.ibo_total_db", None, SHARED_TRANSPONDER_IBO_DB, "дБ")
+            # Как у SatMaster: OBO 3 дБ вводится, IBO берётся по характеристике усилителя (AUTO)
             obo = auto.pick("transponder.obo_total_db", None, SHARED_TRANSPONDER_OBO_DB, "дБ")
+            ibo = auto.pick(
+                "transponder.ibo_total_db",
+                None,
+                calculate_ibo_from_obo(SHARED_TRANSPONDER_OBO_DB, tp.type or TYPICAL_TRANSPONDER_TYPE),
+                "дБ",
+                "computed",
+            )
             c_over_im = tp.c_over_im_db
             if c_over_im is None:
                 c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_obo_db(obo), "дБ", "computed")

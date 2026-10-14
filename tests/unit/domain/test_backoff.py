@@ -18,21 +18,21 @@ class TestInverseCharacteristic:
         assert calculate_ibo_from_obo(calculate_obo_from_ibo(ibo, kind), kind) == pytest.approx(ibo, abs=1e-9)
 
     def test_known_points(self):
-        # Точки таблицы TWTA: IBO 4.5 ↔ OBO 2.9, IBO 6.0 ↔ OBO 4.2
-        assert calculate_ibo_from_obo(2.9, "TWTA") == pytest.approx(4.5)
-        assert calculate_ibo_from_obo(4.2, "TWTA") == pytest.approx(6.0)
+        # Точки кривой TWTA (EBU 2007, satsig.net): IBO 4 ↔ OBO 1.6, IBO 7 ↔ OBO 3.2
+        assert calculate_ibo_from_obo(1.6, "TWTA") == pytest.approx(4.0)
+        assert calculate_ibo_from_obo(3.2, "TWTA") == pytest.approx(7.0)
 
     def test_interpolates_between_points(self):
-        # между (IBO 1.0, OBO 0.5) и (IBO 1.5, OBO 0.8)
-        assert calculate_ibo_from_obo(0.65, "TWTA") == pytest.approx(1.25)
+        # между (IBO 1.0, OBO 0.4) и (IBO 4.0, OBO 1.6)
+        assert calculate_ibo_from_obo(1.0, "TWTA") == pytest.approx(2.5)
 
     def test_sspa_compresses_less_than_twta(self):
         assert calculate_ibo_from_obo(3.0, "SSPA") < calculate_ibo_from_obo(3.0, "TWTA")
 
     def test_beyond_the_characteristic_the_amplifier_is_linear(self):
-        # TWTA: IBO 12 ↔ OBO 10.3; глубже сжатие не растёт, обе величины идут 1:1
-        assert calculate_obo_from_ibo(15.0, "TWTA") == pytest.approx(13.3)
-        assert calculate_ibo_from_obo(13.3, "TWTA") == pytest.approx(15.0)
+        # TWTA: IBO 12 ↔ OBO 6.5; глубже сжатие не растёт, обе величины идут 1:1
+        assert calculate_obo_from_ibo(15.0, "TWTA") == pytest.approx(9.5)
+        assert calculate_ibo_from_obo(9.5, "TWTA") == pytest.approx(15.0)
         assert calculate_ibo_from_obo(calculate_obo_from_ibo(30.0, "SSPA"), "SSPA") == pytest.approx(30.0)
 
     def test_unknown_amplifier_and_negative_obo(self):
@@ -49,12 +49,12 @@ class TestResolveBackoff:
         assert b.compression_db == pytest.approx(1.48)
 
     def test_only_obo_given_uses_the_characteristic(self):
-        b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), obo_db=2.9)
-        assert b.source == "curve" and b.ibo_db == pytest.approx(4.5)
+        b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), obo_db=3.0)
+        assert b.source == "curve" and b.ibo_db == pytest.approx(6.625)  # 4 + (3.0 − 1.6)·3/1.6
 
     def test_only_ibo_given_uses_the_characteristic(self):
-        b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), ibo_db=4.5)
-        assert b.source == "curve" and b.obo_db == pytest.approx(2.9)
+        b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), ibo_db=4.0)
+        assert b.source == "curve" and b.obo_db == pytest.approx(1.6)
 
     def test_nothing_given_follows_the_modcod(self):
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"))
