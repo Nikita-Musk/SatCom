@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applySatelliteProfile, bandOfFrequency, defaultBudgetForm, ebToEs, esToEb, STATION_TYPE_CHOICES, withThresholdMode, profileFromForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, withBand, type BudgetForm } from './budgetForm'
+import { applySatelliteProfile, bandOfFrequency, neighbourFromCandidate, defaultBudgetForm, ebToEs, esToEb, STATION_TYPE_CHOICES, withThresholdMode, profileFromForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, withBand, type BudgetForm } from './budgetForm'
 import type { BudgetRequest } from './budgetTypes'
 import { bestIndex, COMPARISON_METRICS } from './compare'
 import budgetResponse from './fixtures/budget-response.json'
@@ -405,5 +405,21 @@ describe('the station type with the standard coupling loss', () => {
   it('still rejects an unknown type', () => {
     const form = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, station_type: 'GATEWAY' } }
     expect(() => toBudgetRequest(form)).toThrow(/Тип станции/)
+  })
+})
+
+describe('a neighbour from the catalogue', () => {
+  it('takes the slot and the name, the rest stays AUTO', () => {
+    const n = neighbourFromCandidate({ id: 7, name: 'YAHSAT 1A', norad_id: 37392, longitude_deg: 52.51, separation_deg: 1.0, east: true })
+    expect(n.name).toBe('YAHSAT 1A')
+    expect(n.longitude).toMatch(/52[.,]51.*E|52[.,]51°/i)
+    expect([n.power_offset_db, n.bandwidth_mhz, n.center_offset_mhz, n.orthogonal]).toEqual(['', '', '', false])
+  })
+
+  it('goes into the request as a neighbour with the longitude of the catalogue', () => {
+    const n = neighbourFromCandidate({ id: 8, name: 'WEST 2', norad_id: 1, longitude_deg: 49.5, separation_deg: 2, east: false })
+    const request = toBudgetRequest({ ...defaultBudgetForm, neighbours: [n] })
+    expect(request.adjacent_satellites?.[0].longitude_deg).toBeCloseTo(49.5, 6)
+    expect(request.adjacent_satellites?.[0].name).toBe('WEST 2')
   })
 })

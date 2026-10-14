@@ -30,6 +30,17 @@ class SatelliteInfo(BaseModel):
     profile: SatelliteProfileData | None = None
 
 
+class NeighbourCandidate(BaseModel):
+    """A catalogue satellite near a slot: a possible interferer (the catalogue knows slots, not bands or coverage)."""
+
+    id: int
+    name: str
+    norad_id: int
+    longitude_deg: float
+    separation_deg: float = Field(description="Distance along the orbit, always positive")
+    east: bool = Field(description="Stands east of the slot")
+
+
 class CountryInfo(BaseModel):
     iso: str
     name: str

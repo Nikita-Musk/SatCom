@@ -181,10 +181,10 @@ class TestNeighbourInTheReport:
 
     def test_no_neighbours_leaves_the_report_as_before(self, client, plain):
         body = post(client, plain)
-        assert body["adjacent_satellites"] == []
-        # без соседей в списке остаётся типовая плотность Csat/ASIo 100 дБ·Гц (см. test_budget_auto.TestAdjacentSatelliteDefault)
+        # без списка соседей остаются два типовых на ±2° (см. test_budget_auto.TestAdjacentSatelliteDefault)
+        assert [n["nominal"] for n in body["adjacent_satellites"]] == [True, True]
         assumed = {a["key"]: a for a in body["assumptions"]}["downlink.interference.adjacent_satellite"]
-        assert assumed["source"] == "typical" and assumed["value"] == 100.0
+        assert assumed["source"] == "computed"
 
     def test_a_scenario_with_neighbours_roundtrips(self, client, plain):
         plain["adjacent_satellites"] = [{"longitude_deg": 45.0, "orthogonal_polarization": True}]

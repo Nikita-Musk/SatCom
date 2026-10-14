@@ -211,7 +211,7 @@ describe('report', () => {
   it('shows the found value above the report', () => {
     const html = text(renderToString(<BudgetReportView response={budgetSolution as BudgetResponse} />))
     expect(html).toContain('Минимальный диаметр антенны uplink')
-    expect(html).toContain('0,86 м')
+    expect(html).toContain('1,113 м')
     expect(html).toContain('Запас при этом значении')
   })
 
@@ -630,5 +630,30 @@ describe('the demodulator threshold in the forms', () => {
 
   it('offers the standard station among the station types', () => {
     expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={modcods} />))).toContain('Стандартная (coupling loss 0.5 дБ)')
+  })
+})
+
+describe('neighbours: the typical ones and the search in the catalogue', () => {
+  it('the full form explains the typical neighbours at ±2° and offers the search', () => {
+    const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
+    expect(html).toContain('два типовых соседа на ±2°')
+    expect(html).toContain('Подобрать соседей по каталогу')
+    expect(html).not.toContain('помехи от соседей не учитываются')
+  })
+
+  it('the report lists the typical neighbours with their interference', () => {
+    const typical = {
+      ...response,
+      adjacent_satellites: ['−2°', '+2°'].map((slot, i) => ({
+        ...response.adjacent_satellites[0],
+        name: `${slot} (типовой сосед)`,
+        longitude_deg: 40 + 4 * i,
+        nominal: true,
+      })),
+    }
+    const html = text(renderToString(<BudgetReportView response={typical} />))
+    expect(html).toContain('−2° (типовой сосед)')
+    expect(html).toContain('+2° (типовой сосед)')
+    expect(html).toContain('Csat/ASIo')
   })
 })

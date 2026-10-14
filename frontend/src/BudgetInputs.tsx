@@ -1,4 +1,4 @@
-import { deleteSatelliteProfile, saveSatelliteProfile } from './api'
+import { deleteSatelliteProfile, fetchNeighbourCandidates, saveSatelliteProfile } from './api'
 import { PlacePicker, SatellitePicker } from './CatalogPickers'
 import { useState } from 'react'
 import { CheckboxField, ChoiceField, CoordinateField, NumberField, RadioField, SelectField } from './Field'
@@ -11,6 +11,7 @@ import {
   profileFromForm,
   ANTENNA_PATTERNS,
   emptyNeighbour,
+  neighbourFromCandidate,
   RAINFALL_CHOICES,
   ROLL_OFFS,
   SOLVE_CHOICES,
@@ -30,6 +31,8 @@ import {
   type SolveChoice,
   type ThresholdMode,
 } from './budgetForm'
+import type { NeighbourCandidate } from './budgetTypes'
+import { parseCoordinate } from './coordinates'
 import type { ModCodInfo, ModemInfo } from './types'
 
 type Update = (change: Partial<BudgetForm>) => void
@@ -202,6 +205,54 @@ function DensityFields({ title, value, onChange }: { title: string; value: Densi
 
 
 /** Соседние спутники: помеха считается по диаграммам направленности антенн станций (ITU-R S.580 / S.465 / S.731). */
+/** Спутники каталога рядом с нашим слотом: кнопка «Подобрать по каталогу» и «Добавить» у каждого. */
+function NeighbourCandidates({ form, onAdd }: { form: BudgetForm; onAdd: (candidate: NeighbourCandidate) => void }) {
+  const [found, setFound] = useState<NeighbourCandidate[] | null>(null)
+  const [error, setError] = useState('')
+  const parsed = parseCoordinate(form.satellite_longitude, 'lon')
+  const load = async () => {
+    if (!parsed.ok) return
+    setError('')
+    try {
+      setFound(await fetchNeighbourCandidates(parsed.value))
+    } catch (e) {
+      setFound(null)
+      setError(e instanceof Error ? e.message : 'Не удалось получить каталог')
+    }
+  }
+  return (
+    <div className="picker">
+      <div className="actions">
+        <button type="button" className="secondary" disabled={!parsed.ok} onClick={load}>
+          Подобрать соседей по каталогу
+        </button>
+      </div>
+      {!parsed.ok && <p className="hint">Сначала задайте долготу спутника.</p>}
+      {error && <p className="hint-error">{error}</p>}
+      {found && (
+        <>
+          <p className="hint">
+            Спутники, удерживающие слот в пределах 6° от нашего. В каталоге только положения: какие из них работают в вашей полосе и
+            покрывают ту же зону, неизвестно — добавьте те, что действительно мешают (с их мощностью и полосой, если знаете).
+          </p>
+          {found.length === 0 && <p className="hint">Рядом никого нет (или каталог пуст).</p>}
+          <ul className="candidates">
+            {found.map((c) => (
+              <li key={c.id}>
+                {c.name} — {c.east ? '+' : '−'}
+                {c.separation_deg.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}° ({c.longitude_deg.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}°)
+                <button type="button" className="secondary" onClick={() => onAdd(c)}>
+                  Добавить
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
+
 function NeighbourFields(props: BaseProps) {
   const { form, update } = props
   const change = (index: number, patch: Partial<NeighbourForm>) =>
@@ -210,10 +261,12 @@ function NeighbourFields(props: BaseProps) {
     <fieldset className="card">
       <legend>Соседние спутники и повторное использование частот</legend>
       <p className="hint">
-        Пусто — AUTO: помехи от соседей не учитываются. Для каждого соседа программа сама находит угол между спутниками со станции,
-        подавление антенной станции (Uplink и Downlink отдельно) и добавляет Csat/ASIo в бюджет. Сеть соседа по умолчанию считается
-        такого же класса, как наша (та же мощность и полоса).
+        Пусто — AUTO: два типовых соседа на ±2° (стандартное разнесение GEO) сети того же класса, что наша (та же мощность и полоса,
+        та же полоса частот и поляризация); их Csat/ASIo считается по диаграмме каждой антенны (чем меньше антенна, тем хуже подавление)
+        и по полосе транспондера. Для каждого перечисленного соседа программа сама находит угол между спутниками со станции,
+        подавление антенной станции (Uplink и Downlink отдельно) и добавляет Csat/ASIo в бюджет вместо типовых соседей.
       </p>
+      <NeighbourCandidates form={form} onAdd={(candidate) => update({ neighbours: [...form.neighbours, neighbourFromCandidate(candidate)] })} />
       {form.neighbours.map((n, index) => (
         <div key={index} className="neighbour">
           <h4>Сосед {index + 1}</h4>

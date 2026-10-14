@@ -235,6 +235,8 @@ export interface AdjacentSatelliteResult {
   longitude_deg: number
   pattern: string
   orthogonal_polarization: boolean
+  /** Типовой сосед на ±2° (список не задан), а не реальный спутник. */
+  nominal?: boolean
   uplink: AdjacentLeg
   downlink: AdjacentLeg
 }
@@ -418,4 +420,14 @@ export interface PlaceInfo {
   longitude_deg: number
   elevation_m: number | null
   population: number
+}
+
+/** Спутник каталога рядом со слотом: возможный сосед (в каталоге есть положения, но нет полос и покрытия). */
+export interface NeighbourCandidate {
+  id: number
+  name: string
+  norad_id: number
+  longitude_deg: number
+  separation_deg: number
+  east: boolean
 }

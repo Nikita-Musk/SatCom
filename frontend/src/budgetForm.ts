@@ -1,5 +1,5 @@
 import { formatCoordinate, parseCoordinate, type Axis } from './coordinates'
-import type { AntennaPattern, Band, BudgetRequest, BudgetSite, InterferenceDensities, SatelliteProfileData, SolveFor } from './budgetTypes'
+import type { AntennaPattern, Band, BudgetRequest, NeighbourCandidate, BudgetSite, InterferenceDensities, SatelliteProfileData, SolveFor } from './budgetTypes'
 
 export type PowerMode = 'sized' | 'eirp' | 'hpa_power'
 export type RateKind = 'information_rate' | 'symbol_rate' | 'occupied_bandwidth'
@@ -51,6 +51,13 @@ export const emptyNeighbour = (): NeighbourForm => ({
   bandwidth_mhz: '',
   center_offset_mhz: '',
   orthogonal: false,
+})
+
+/** Сосед формы из спутника каталога: долгота и название, остальное — AUTO (сеть того же класса). */
+export const neighbourFromCandidate = (c: NeighbourCandidate): NeighbourForm => ({
+  ...emptyNeighbour(),
+  longitude: formatCoordinate(c.longitude_deg, 'lon'),
+  name: c.name,
 })
 
 export const ANTENNA_PATTERNS: AntennaPattern[] = ['ITU-R S.580-6', 'ITU-R S.465-6']

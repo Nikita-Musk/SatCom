@@ -22,6 +22,9 @@ from app.domain.units import Frequency
 from app.validation.validators import validate_finite, validate_range
 
 PATTERNS = ("ITU-R S.580-6", "ITU-R S.465-6")
+# Типовое разнесение GEO-спутников одной полосы (регуляторная норма 2°): когда соседи не перечислены, помеху считают от двух
+# сетей того же класса на ±2°. Реальные соседи (по каталогу — только положения, полосы и покрытия в нём нет) вводятся списком
+NOMINAL_ORBITAL_SPACING_DEG = 2.0
 MIN_SEPARATION_DEG = 0.01  # ближе — это один и тот же слот
 
 Leg = Literal["uplink", "downlink"]
@@ -35,6 +38,7 @@ class AdjacentSatellite:
     bandwidth: Frequency | None = None  # None: как у нашего транспондера
     center_offset_hz: float = 0.0
     orthogonal_polarization: bool = False
+    nominal: bool = False  # типовой сосед на стандартном разнесении, а не реальный спутник из списка
 
     def __post_init__(self) -> None:
         if not self.name.strip():

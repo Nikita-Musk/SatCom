@@ -82,7 +82,13 @@ class FrequencyReuseParams(BaseModel):
 
 class UplinkParams(BaseModel):
     site: StationSiteParams
-    interference: InterferenceDensityParams | None = Field(None, description="AUTO: interference is not accounted for")
+    interference: InterferenceDensityParams | None = Field(
+        None,
+        description=(
+            "AUTO: adjacent channel and co-channel from the methodology; adjacent satellites from two typical neighbours "
+            "at ±2° (calculated from the antenna pattern) when none are listed"
+        ),
+    )
     hpa_c_over_imo_dbhz: float | None = Field(
         None, description="Intermodulation density of the station HPA, dB·Hz; AUTO: not accounted for"
     )
@@ -503,6 +509,7 @@ class AdjacentSatelliteResult(BaseModel):
     longitude_deg: float
     pattern: str
     orthogonal_polarization: bool
+    nominal: bool = Field(False, description="A typical neighbour at the standard orbital spacing (none were listed), not a real satellite")
     uplink: AdjacentLegDto
     downlink: AdjacentLegDto
 

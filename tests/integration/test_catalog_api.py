@@ -167,3 +167,57 @@ class TestSatelliteProfiles:
 
 def self_sat(norad, name, lon):
     return sat(norad, name, lon)
+
+
+class TestNeighbourCandidates:
+    @pytest.fixture
+    def crowded(self, db_session):
+        SqlAlchemySatelliteCatalog(db_session).replace_all(
+            [
+                sat(10, "WANTED", 51.5),
+                sat(11, "SAME SLOT", 51.52),
+                sat(12, "EAST 1", 52.5),
+                sat(13, "WEST 2", 49.5),
+                sat(14, "EAST 3.5", 55.0),
+                sat(15, "FAR", 70.0),
+                sat(16, "DRIFTING", 52.0, drift=0.4),
+                sat(17, "INCLINED", 53.0, inc=6.0),
+            ]
+        )
+
+    def get(self, client, **params):
+        response = client.get("/api/v1/satellites/neighbours", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def test_the_nearest_come_first_with_the_side_and_the_distance(self, client, crowded):
+        found = self.get(client, longitude_deg=51.5)
+        assert [n["name"] for n in found] == ["EAST 1", "WEST 2", "EAST 3.5"]
+        assert [(n["separation_deg"], n["east"]) for n in found] == [(1.0, True), (2.0, False), (3.5, True)]
+
+    def test_the_satellite_itself_and_its_slot_are_not_a_neighbour(self, client, crowded):
+        names = [n["name"] for n in self.get(client, longitude_deg=51.5)]
+        assert "WANTED" not in names and "SAME SLOT" not in names
+
+    def test_drifting_and_inclined_ones_are_not_neighbours(self, client, crowded):
+        names = [n["name"] for n in self.get(client, longitude_deg=51.5, window_deg=10)]
+        assert "DRIFTING" not in names and "INCLINED" not in names
+
+    def test_the_window_limits_the_search(self, client, crowded):
+        assert [n["name"] for n in self.get(client, longitude_deg=51.5, window_deg=1.5)] == ["EAST 1"]
+        assert "FAR" in [n["name"] for n in self.get(client, longitude_deg=51.5, window_deg=20)]
+
+    def test_the_orbit_is_a_circle(self, client, db_session):
+        SqlAlchemySatelliteCatalog(db_session).replace_all([sat(20, "ACROSS EAST", -179.0), sat(21, "ACROSS WEST", 178.0)])
+        found = self.get(client, longitude_deg=179.5)
+        assert [(n["name"], n["separation_deg"], n["east"]) for n in found] == [
+            ("ACROSS EAST", 1.5, True),
+            ("ACROSS WEST", 1.5, False),
+        ]
+
+    def test_the_limit_applies(self, client, crowded):
+        assert len(self.get(client, longitude_deg=51.5, window_deg=30, limit=2)) == 2
+
+    def test_a_bad_longitude_is_422(self, client):
+        assert client.get("/api/v1/satellites/neighbours", params={"longitude_deg": 200}).status_code == 422
+        assert client.get("/api/v1/satellites/neighbours").status_code == 422

@@ -554,6 +554,7 @@
    "longitude_deg": 45.0,
    "pattern": "ITU-R S.580-6",
    "orthogonal_polarization": false,
+   "nominal": false,
    "uplink": {
     "visible": true,
     "separation_deg": 3.523,

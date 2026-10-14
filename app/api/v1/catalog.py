@@ -2,9 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api.dependencies import get_place_catalog, get_satellite_catalog
 from app.domain.catalog import PlaceCatalog, SatelliteCatalog, SatelliteProfile
-from app.schemas.catalog import CountryInfo, PlaceInfo, SatelliteInfo, SatelliteProfileData
+from app.schemas.catalog import CountryInfo, NeighbourCandidate, PlaceInfo, SatelliteInfo, SatelliteProfileData
 
 router = APIRouter(tags=["catalog"])
+
+# Ближе этого — тот же слот (сам спутник, который считаем)
+SAME_SLOT_DEG = 0.05
 
 
 def _profile_data(profile: SatelliteProfile) -> SatelliteProfileData:
@@ -34,6 +37,34 @@ def list_satellites(
         )
         for s in catalog.search(q, station_kept_only=not all, limit=limit)
     ]
+
+
+@router.get("/satellites/neighbours", response_model=list[NeighbourCandidate])
+def satellite_neighbours(
+    longitude_deg: float = Query(..., ge=-180, le=180, description="Slot of the wanted satellite"),
+    window_deg: float = Query(6.0, gt=0, le=30, description="How far along the orbit to look, each side"),
+    limit: int = Query(40, ge=1, le=200),
+    catalog: SatelliteCatalog = Depends(get_satellite_catalog),
+) -> list[NeighbourCandidate]:
+    """
+    Satellites that hold their slot near the given one, nearest first: candidates for the list of neighbours of a
+    budget. The catalogue has no bands and no coverage, so which of them really interfere is for the user to decide.
+    """
+    found = []
+    for s in catalog.search("", station_kept_only=True, limit=1000):
+        offset = (s.longitude_deg - longitude_deg + 180.0) % 360.0 - 180.0
+        if SAME_SLOT_DEG <= abs(offset) <= window_deg:
+            found.append(
+                NeighbourCandidate(
+                    id=s.id or 0,
+                    name=s.name,
+                    norad_id=s.norad_id,
+                    longitude_deg=s.longitude_deg,
+                    separation_deg=round(abs(offset), 3),
+                    east=offset > 0,
+                )
+            )
+    return sorted(found, key=lambda n: n.separation_deg)[:limit]
 
 
 @router.put("/satellites/{satellite_id}/profile", response_model=SatelliteProfileData)

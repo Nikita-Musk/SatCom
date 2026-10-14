@@ -4,6 +4,7 @@ import type {
   CountryInfo,
   ModCodTable,
   PlaceInfo,
+  NeighbourCandidate,
   SatelliteInfo,
   SatelliteProfileData,
   ScenarioOut,
@@ -86,6 +87,10 @@ export const calculateBudget = (request: BudgetRequest) =>
 
 export const fetchSatellites = (query = '', all = false) =>
   call<SatelliteInfo[]>(`/api/v1/satellites?q=${encodeURIComponent(query)}&all=${all}`)
+
+/** Спутники каталога, удерживающие слот рядом с заданным долготой, ближайшие первыми. */
+export const fetchNeighbourCandidates = (longitudeDeg: number, windowDeg = 6) =>
+  call<NeighbourCandidate[]>(`/api/v1/satellites/neighbours?longitude_deg=${longitudeDeg}&window_deg=${windowDeg}`)
 
 export const fetchCountries = () => call<CountryInfo[]>('/api/v1/countries')
 
