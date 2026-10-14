@@ -224,25 +224,31 @@ class TestAutomaticValues:
         data["downlink"]["site"].update(latitude_deg=0.0, longitude_deg=-28.0)
         assert assumptions(post(client, data))["uplink.altitude_m"]["value"] >= 0.0
 
-    def test_antenna_noise_is_the_atmosphere_plus_spillover(self, client):
+    def test_antenna_noise_is_the_sky_plus_the_ground_that_a_poor_antenna_sees(self, client):
+        # Модель SatMaster Pro (11 AUTO-точек его отчётов): небо при 275 К плюс земля и перелив 90·(1 − КПД)
         body = post(client, minimal())
         gas_db = body["cases"][0]["downlink"]["attenuation"]["gaseous_db"]
-        surface_k = float(itur.surface_mean_temperature(6.0, 37.0).value)
+        efficiency = assumptions(body)["downlink.antenna_efficiency"]["value"]
         inverse = 10 ** (-gas_db / 10)
-        # Шум антенны в отчёте SatMaster — без космического фона (его добавляет цепочка шума приёмника, 2.725 К)
-        expected = surface_k * (1 - inverse) + 21.0  # перелив в Ku-диапазоне (11.5 ГГц) — медиана по паспортам
+        expected = 275.0 * (1 - inverse) + 2.725 * inverse + 90.0 * (1 - efficiency)
         assert body["derived"]["antenna_noise_k"] == pytest.approx(expected, abs=0.2)
         assert 20.0 < body["derived"]["antenna_noise_k"] < 80.0
 
-    def test_the_spillover_follows_the_band(self, client):
+    def test_a_worse_antenna_is_noisier_and_the_band_does_not_matter(self, client):
+        def noise(efficiency, frequency=11.5):
+            data = minimal()
+            data["downlink"]["site"].update(antenna_efficiency=efficiency, frequency_ghz=frequency)
+            return post(client, data)["derived"]["antenna_noise_k"]
+
+        assert noise(0.5) - noise(0.7) == pytest.approx(90.0 * 0.2, abs=0.05)
+        # C-диапазон: меняется лишь небо (газы), добавка земли та же
+        assert noise(0.6, 3.9) - noise(0.6, 11.5) == pytest.approx(0.0, abs=6.0)
+
+    def test_a_typed_gain_sets_the_efficiency_for_the_noise(self, client):
+        # КПД «подразумевается» заданным усилением: 4.5 м на 11.7 ГГц при 40.22 дБи — КПД 3.5 %, антенна очень шумная
         data = minimal()
-        data["downlink"]["site"]["frequency_ghz"] = 3.9  # C-band
-        data["uplink"]["site"]["frequency_ghz"] = 6.2
-        body = post(client, data)
-        gas_db = body["cases"][0]["downlink"]["attenuation"]["gaseous_db"]
-        surface_k = float(itur.surface_mean_temperature(6.0, 37.0).value)
-        inverse = 10 ** (-gas_db / 10)
-        assert body["derived"]["antenna_noise_k"] == pytest.approx(surface_k * (1 - inverse) + 38.0, abs=0.2)
+        data["downlink"]["site"].update(antenna_diameter_m=4.5, frequency_ghz=11.7, antenna_gain_dbi=40.22)
+        assert post(client, data)["derived"]["antenna_noise_k"] > 90.0
 
     def test_a_given_antenna_noise_is_used(self, client):
         data = minimal()

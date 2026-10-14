@@ -17,6 +17,7 @@ export interface BudgetSite {
   longitude_deg: number
   altitude_m?: number
   frequency_ghz: number
+  polarization?: 'horizontal' | 'vertical' | 'circular'
   polarization_tilt_deg?: number
   antenna_diameter_m: number
   station_type?: 'VSAT' | 'HUB' | 'DEFAULT'

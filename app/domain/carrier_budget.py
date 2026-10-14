@@ -15,13 +15,13 @@ from app.calculations.constants import (
     COSMIC_BACKGROUND_K,
     DEFAULT_LNB_NOISE_FIGURE_DB,
     LIGHT_SPEED_KM_S,
+    MEAN_RADIATING_TEMPERATURE_K,
     REFERENCE_TEMPERATURE_K,
-    SPILLOVER_NOISE_K,
 )
 from app.calculations.fspl import calculate_fspl
 from app.calculations.multi_carrier import c_over_im_at_obo_db
 from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_from_ibo
-from app.calculations.noise import calculate_clear_sky_antenna_noise
+from app.calculations.noise import calculate_clear_sky_antenna_noise, calculate_ground_noise_k
 from app.calculations.transponder import (
     HOURS_PER_MONTH,
     HOURS_PER_YEAR,
@@ -68,6 +68,8 @@ class BudgetPropagation(PropagationModel, Protocol):
 
     def topographic_altitude_m(self, latitude_deg: float, longitude_deg: float) -> float: ...
 
+
+_UNSET = object()  # ещё не вычислено
 
 # Допуск на «ровно 100 %»: сбалансированная точка даёт долю мощности 100 % с точностью до округления
 FIT_TOLERANCE_PCT = 0.01
@@ -177,16 +179,14 @@ class UplinkSpec:
 class DownlinkSpec:
     site: StationSite
     interference: InterferenceDensities
-    antenna_noise_temperature_k: float | None  # None → расчёт: небо по газам ITU-R + типовой перелив
+    antenna_noise_temperature_k: float | None  # None → расчёт: небо по газам ITU-R + земля и перелив 90·(1 − КПД)
     lnb_noise_figure_db: float | None = None
     lnb_temperature_k: float | None = None
     reference_temperature_k: float = REFERENCE_TEMPERATURE_K  # T0 для шума фидера и LNB
     mean_radiating_temperature_k: float | None = None  # None → приземная температура по ITU-R P.1510
-    spillover_noise_k: float = SPILLOVER_NOISE_K  # шум антенны не от неба (перелив, земля), если антенна не задана
 
     def __post_init__(self) -> None:
         validate_positive_finite(reference_temperature_k=self.reference_temperature_k)
-        validate_non_negative(spillover_noise_k=self.spillover_noise_k)
         if self.antenna_noise_temperature_k is not None:
             validate_positive_finite(antenna_noise_temperature_k=self.antenna_noise_temperature_k)
         if self.mean_radiating_temperature_k is not None:
@@ -661,19 +661,22 @@ class CarrierBudget:
         self._clear_up = self._clear(uplink.site, self.uplink_geometry)
         self._clear_down = self._clear(downlink.site, self.downlink_geometry)
         self._cache: dict[tuple[str, float], Attenuation] = {}
+        self._power_cap: float | None | object = _UNSET
 
         self._surface_k = downlink.mean_radiating_temperature_k or propagation.surface_temperature_k(
             downlink.site.location
         )
         self.antenna_noise_is_automatic = downlink.antenna_noise_temperature_k is None
-        # Шум антенны без космического фона (как печатает SatMaster): фон добавляется в `_system_noise_k`
+        # Шум антенны в ясную погоду: небо (газы, средняя радиационная температура 275 К) и земля с переливом 90·(1 − КПД)
+        sky_k = calculate_clear_sky_antenna_noise(self._clear_down.gaseous_db, MEAN_RADIATING_TEMPERATURE_K)
         self.antenna_noise_k = (
-            calculate_clear_sky_antenna_noise(
-                self._clear_down.gaseous_db, self._surface_k, self.downlink.spillover_noise_k, cosmic_background_k=0.0
-            )
+            sky_k + calculate_ground_noise_k(downlink.site.efficiency)
             if downlink.antenna_noise_temperature_k is None
             else downlink.antenna_noise_temperature_k
         )
+        # В дождь замирает только шум неба; земля и перелив лежат за антенной и дождём не ослабляются
+        self._ground_noise_k = max(0.0, self.antenna_noise_k - sky_k)
+        self._sky_noise_k = self.antenna_noise_k - self._ground_noise_k
 
     # --- helpers ---------------------------------------------------------------------
 
@@ -760,14 +763,16 @@ class CarrierBudget:
     def _system_noise_k(self, rain_and_cloud_db: float, surface_temperature_k: float) -> float:
         """
         System noise temperature at the LNB input (SatMaster's chain, verified on its reports to 0.05 K in clear sky):
-            T = [ (T_antenna + T_cosmic)/L_rain + T_m·(1 − 1/L_rain) ] / L_c + T0·(1 − 1/L_c) + T_LNB
+            T = [ (T_sky + T_cosmic)/L_rain + T_m·(1 − 1/L_rain) + T_ground ] / L_c + T0·(1 − 1/L_c) + T_LNB
         with the coupling (feed) loss L_c: the antenna noise passes through it like the signal, the feed adds its own
-        thermal noise. In rain the absorption L_rain of rain and clouds attenuates the antenna noise and radiates T_m.
+        thermal noise. In rain the absorption L_rain of rain and clouds attenuates the noise of the sky and radiates T_m;
+        the noise of the ground and the spillover (T_antenna = T_sky + T_ground) lies behind the antenna: rain does not
+        touch it (SatMaster Pro reports with an antenna efficiency of 3.5 %…65 %: the rain temperature is then the same).
         """
         site = self.downlink.site
         loss = 10 ** (site.coupling_loss_db / 10)
         inverse_sky = 10 ** (-rain_and_cloud_db / 10)
-        antenna_k = (self.antenna_noise_k + COSMIC_BACKGROUND_K) * inverse_sky + surface_temperature_k * (1 - inverse_sky)
+        antenna_k = (self._sky_noise_k + COSMIC_BACKGROUND_K) * inverse_sky + surface_temperature_k * (1 - inverse_sky) + self._ground_noise_k
         return antenna_k / loss + self.downlink.reference_temperature_k * (1 - 1 / loss) + self.downlink.lnb_temperature
 
     # --- evaluation ------------------------------------------------------------------
@@ -875,8 +880,9 @@ class CarrierBudget:
             interference_c_over_i_db(self.uplink.interference.adjacent_satellite_dbhz, nb, ibo_pc),
             # Совместно-канальная помеха идёт тем же путём, что и несущая, и замирает вместе с ней
             interference_c_over_i_db(self.uplink.interference.co_channel_dbhz, nb, ibo_pc_clear),
-            # C/IMo усилителя — к несущей при его насыщении; на рабочей точке несущая ниже на выходной бэк-офф HPA
-            self.uplink.hpa_c_over_imo_dbhz - nb - self.hpa_backoff.obo_db,
+            # C/IMo усилителя — к несущей при его насыщении; на рабочей точке несущая ниже на выходной бэк-офф HPA,
+            # а общая мощность делится между несущими HPA: C/IM падает на 10·lg N (отчёты SatMaster, N = 4: −6.02 дБ)
+            self.uplink.hpa_c_over_imo_dbhz - nb - self.hpa_backoff.obo_db - 10 * math.log10(self.uplink.carriers_per_hpa),
             cross_polar_db[0],
         )
         c_n_up = c_no_up - nb
@@ -1099,6 +1105,32 @@ class CarrierBudget:
     def _worst_excess(self, eirp_up_dbw: float, uplink_unavailability_pct: float) -> float:
         return self.evaluate(eirp_up_dbw, uplink_unavailability_pct).worst_excess_margin_db
 
+    def power_cap_eirp(self) -> float | None:
+        """
+        The clear-sky carrier EIRP at which the carrier takes all the power of the transponder (power used 100 %), or
+        None when even a very strong uplink does not get there. A transponder cannot give more: SatMaster stops its
+        search for the minimal power at this point and prints the negative margin that is left.
+        """
+        if self._power_cap is _UNSET:
+            low, high = 20.0, 120.0
+            split = self._split(None)[0]
+            if self.evaluate(high, split).space_segment.power_used_pct <= 100.0:
+                self._power_cap = None
+            else:
+                for _ in range(60):
+                    mid = (low + high) / 2
+                    if self.evaluate(mid, split).space_segment.power_used_pct > 100.0:
+                        high = mid
+                    else:
+                        low = mid
+                self._power_cap = low
+        return self._power_cap  # type: ignore[return-value]
+
+    def _bounded_by_transponder(self, eirp_up_dbw: float) -> float:
+        """The EIRP, but not more than the transponder can carry (`power_cap_eirp`): the margin then stays negative."""
+        cap = self.power_cap_eirp()
+        return eirp_up_dbw if cap is None else min(eirp_up_dbw, cap)
+
     def _required_eirp_for_split(self, uplink_unavailability_pct: float) -> float:
         """Smallest clear-sky EIRP for which both rain situations keep a non-negative margin."""
         low, high = 20.0, 120.0
@@ -1124,7 +1156,7 @@ class CarrierBudget:
         """
         if self.availability.uplink_pct is not None:
             p_up = 100.0 - self.availability.uplink_pct
-            return self._required_eirp_for_split(p_up), p_up
+            return self._bounded_by_transponder(self._required_eirp_for_split(p_up)), p_up
 
         lo, hi = self.split_bounds()
         golden = (math.sqrt(5) - 1) / 2
@@ -1141,7 +1173,8 @@ class CarrierBudget:
                 d = a + golden * (b - a)
                 fd = self._required_eirp_for_split(d)
         best = (a + b) / 2
-        return self._required_eirp_for_split(best), best
+        # Разбиение ищется по мощности, которая нужна для нулевого запаса, а уже потом она ограничивается транспондером
+        return self._bounded_by_transponder(self._required_eirp_for_split(best)), best
 
     def eirp_for_hpa_power_w(self, hpa_power_w: float) -> float:
         """Clear-sky carrier EIRP that an HPA of the given power delivers (inverse of the station power chain)."""

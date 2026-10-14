@@ -19,11 +19,22 @@ class StationSiteParams(BaseModel):
     longitude_deg: float = Field(..., ge=-180, le=180)
     altitude_m: float | None = Field(None, ge=0, description="Height above sea level, m; AUTO: ITU-R P.1511 map")
     frequency_ghz: float = Field(..., gt=0)
+    polarization: Literal["horizontal", "vertical", "circular"] | None = Field(
+        None,
+        description=(
+            "Polarization of the satellite signal as SatMaster names it. For a linear one the tilt seen at the station "
+            "is rotated by the polarization skew (it depends on the station place and the satellite longitude) and goes "
+            "into the rain model; AUTO: circular"
+        ),
+    )
     polarization_tilt_deg: float | None = Field(
         None,
         ge=0,
         le=90,
-        description="Tilt against horizontal as in ITU-R P.838: 0 horizontal, 90 vertical, 45 circular; AUTO: circular",
+        description=(
+            "Tilt at the station against horizontal as in ITU-R P.838: 0 horizontal, 90 vertical, 45 circular; "
+            "replaces `polarization` (no skew is added)"
+        ),
     )
     antenna_diameter_m: float = Field(..., gt=0)
     station_type: Literal["VSAT", "HUB", "DEFAULT"] | None = Field(
@@ -108,7 +119,7 @@ class DownlinkParams(BaseModel):
     site: StationSiteParams
     interference: InterferenceDensityParams | None = Field(None, description="AUTO: interference is not accounted for")
     antenna_noise_temperature_k: float | None = Field(
-        None, gt=0, description="Antenna noise in clear sky, K; AUTO: calculated from the gaseous attenuation plus 30 K of spillover"
+        None, gt=0, description="Antenna noise in clear sky, K; AUTO: sky (gases, 275 K) plus ground and spillover 90·(1 − antenna efficiency)"
     )
     lnb_noise_figure_db: float | None = Field(None, ge=0, description="AUTO (when neither is given): 1.0 dB")
     lnb_temperature_k: float | None = Field(None, ge=0)

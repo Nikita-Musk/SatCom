@@ -133,3 +133,15 @@ def calculate_satellite_separation(
     cosine = sum(x * y for x, y in zip(a, b, strict=True)) / (range_a * range_b)
     angle = math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
     return SatelliteSeparation(angle, range_a, range_b)
+
+
+def polarization_skew_deg(station_lat_deg: float, station_lon_deg: float, satellite_lon_deg: float) -> float:
+    """
+    Angle by which the plane of a linear polarization of a GEO satellite is rotated at the station (the polarization
+    skew), 0…90°: atan( sin Δλ / tan φ ). Zero on the satellite's meridian; it grows with the longitude difference and
+    towards the equator. Seen from the station a satellite "vertical" wave is tilted 90° − skew against the local
+    horizontal, a "horizontal" one skew degrees — that tilt, not the nominal one, belongs in the rain model (ITU-R P.838).
+    """
+    validate_range(station_lat_deg, -90.0, 90.0, "station_lat_deg")
+    delta = math.radians(((satellite_lon_deg - station_lon_deg + 180.0) % 360.0) - 180.0)
+    return math.degrees(math.atan2(abs(math.sin(delta)), abs(math.tan(math.radians(station_lat_deg)))))

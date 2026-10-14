@@ -8,8 +8,9 @@ to about half the beamwidth. The error θe is what a given installation achieves
 0.4°: Eutelsat EESS 502 (Issue 16 Rev. 5, 2022, §4.4.2) requires the beam axis of non-tracking terminals to stay
 within ±0.4° of the satellite.
 
-Spillover noise: antenna noise not coming from the sky (spillover, ground, sidelobes), derived from published antenna
-datasheets (antenna_reference.py).
+Spillover noise of published antenna datasheets (antenna_reference.py, SPILLOVER_NOISE_K below) is kept as a cross-check only:
+the AUTO antenna noise of the budget follows SatMaster Pro, 90·(1 − η) K (calculations/noise.py), which is 10 K above the
+datasheet median for a 65 % antenna in Ku.
 """
 import math
 from typing import Literal
@@ -75,9 +76,4 @@ def typical_mispointing_loss_db(diameter_m: float, frequency_ghz: float) -> floa
     return mispointing_loss_db(diameter_m, frequency_ghz, typical_pointing_error_deg(diameter_m, frequency_ghz))
 
 
-def typical_spillover_noise_k(frequency_ghz: float, band: str | None = None) -> float:
-    """Antenna noise from spillover and ground for the band (30 K outside C and Ku)."""
-    from app.calculations.constants import SPILLOVER_NOISE_K as DEFAULT
-
-    return SPILLOVER_NOISE_K.get(resolve_band(frequency_ghz, band) or "", DEFAULT)
 

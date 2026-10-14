@@ -17,6 +17,7 @@ from app.application.auto_inputs import (
 )
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
+from app.calculations.geometry import polarization_skew_deg
 from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_from_ibo
 from app.calculations.multi_carrier import (
     PLANNED_OBO_CEILING_DB,
@@ -42,7 +43,6 @@ from app.calculations.station_losses import (
     band_of,
     mispointing_loss_db,
     typical_mispointing_loss_db,
-    typical_spillover_noise_k,
 )
 from app.domain.adjacent_satellite import (
     AdjacentLegAssessment,
@@ -236,7 +236,12 @@ class CalculateCarrierBudget:
 
     @staticmethod
     def _site(
-        p: StationSiteParams, leg: str, auto: AutoInputs, propagation: BudgetPropagation, band: str | None
+        p: StationSiteParams,
+        leg: str,
+        auto: AutoInputs,
+        propagation: BudgetPropagation,
+        band: str | None,
+        satellite_longitude_deg: float,
     ) -> StationSite:
         """A station from the request; whatever is empty is chosen automatically and recorded."""
         altitude = (
@@ -261,9 +266,7 @@ class CalculateCarrierBudget:
             location=GroundLocation(p.latitude_deg, p.longitude_deg, Distance(altitude)),
             frequency=Frequency.from_ghz(p.frequency_ghz),
             antenna=Antenna(Distance(p.antenna_diameter_m), efficiency),
-            polarization_tilt_deg=auto.pick(
-                f"{leg}.polarization_tilt_deg", p.polarization_tilt_deg, TYPICAL_POLARIZATION_TILT_DEG, "°"
-            ),
+            polarization_tilt_deg=CalculateCarrierBudget._polarization_tilt_deg(p, leg, auto, satellite_longitude_deg),
             antenna_gain_dbi=p.antenna_gain_dbi,
             coupling_loss_db=auto.pick(
                 f"{leg}.coupling_loss_db", p.coupling_loss_db, typical_coupling_loss_db(station_type), "дБ"
@@ -273,9 +276,20 @@ class CalculateCarrierBudget:
         )
 
     @staticmethod
+    def _polarization_tilt_deg(p: StationSiteParams, leg: str, auto: AutoInputs, satellite_longitude_deg: float) -> float:
+        """Tilt of the wave at the station for the rain model: given, else from the named polarization and its skew."""
+        key = f"{leg}.polarization_tilt_deg"
+        if p.polarization_tilt_deg is not None or p.polarization is None:
+            return auto.pick(key, p.polarization_tilt_deg, TYPICAL_POLARIZATION_TILT_DEG, "°")
+        if p.polarization == "circular":
+            return auto.pick(key, None, 45.0, "°", "computed")
+        skew = polarization_skew_deg(p.latitude_deg, p.longitude_deg, satellite_longitude_deg)
+        return auto.pick(key, None, skew if p.polarization == "horizontal" else 90.0 - skew, "°", "computed")
+
+    @staticmethod
     def _bands(request: BudgetRequest, auto: AutoInputs) -> tuple[str | None, str | None]:
         """
-        The band that picks the typical values (antenna gain, mispointing, LNB, interference, spillover) for the
+        The band that picks the typical values (antenna gain, mispointing, LNB, interference) for the
         uplink and downlink station: the one the user chose — every frequency must lie in it — else the band of each
         frequency, which is recorded as an automatic choice.
         """
@@ -620,8 +634,8 @@ class CalculateCarrierBudget:
             catalog.check_symbol_rate(carrier.symbol_rate_sps, modcod.modulation)
 
         band_up, band_down = self._bands(request, auto)
-        uplink_site = self._site(up.site, "uplink", auto, propagation, band_up)
-        downlink_site = self._site(down.site, "downlink", auto, propagation, band_down)
+        uplink_site = self._site(up.site, "uplink", auto, propagation, band_up, request.satellite.longitude_deg)
+        downlink_site = self._site(down.site, "downlink", auto, propagation, band_down, request.satellite.longitude_deg)
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
         nominal = (
             self._nominal_neighbours(request, uplink_site, downlink_site, auto)
@@ -670,7 +684,6 @@ class CalculateCarrierBudget:
                 lnb_temperature_k=lnb_temperature_k,
                 reference_temperature_k=down.reference_temperature_k,
                 mean_radiating_temperature_k=down.mean_radiating_temperature_k,
-                spillover_noise_k=typical_spillover_noise_k(down.site.frequency_ghz, band_down),
             ),
             satellite_longitude_deg=request.satellite.longitude_deg,
             transponder=TransponderSpec(

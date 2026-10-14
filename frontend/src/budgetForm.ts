@@ -16,7 +16,8 @@ export interface SiteForm {
   longitude: string // обязательно: 35.0E
   altitude_m: string // AUTO: карта ITU-R P.1511
   frequency_ghz: string // обязательно
-  polarization_tilt_deg: string // AUTO: круговая
+  polarization: string // horizontal, vertical, circular; AUTO: круговая
+  polarization_tilt_deg: string // наклон на станции (по ITU-R P.838), заменяет polarization; в форме не вводится
   antenna_diameter_m: string // обязательно
   station_type: string // VSAT, HUB или DEFAULT: типовой coupling loss 0.3 / 1.0 / 0.5 дБ
   antenna_efficiency: string // AUTO: 0.65
@@ -222,6 +223,7 @@ const emptySite = (over: Partial<SiteForm>): SiteForm => ({
   longitude: '',
   altitude_m: '',
   frequency_ghz: '',
+  polarization: '',
   polarization_tilt_deg: '',
   antenna_diameter_m: '',
   station_type: 'VSAT',
@@ -332,13 +334,21 @@ function coordinate(value: string, axis: Axis, label: string): number {
   return result.value
 }
 
+const POLARIZATION_NAMES = ['horizontal', 'vertical', 'circular'] as const
+
+/** Поляризация из списка выбора; пустое значение — AUTO (круговая). */
+function polarizationChoice(value: string): BudgetSite['polarization'] {
+  return POLARIZATION_NAMES.find((name) => name === value)
+}
+
 function site(f: SiteForm, name: string): BudgetSite {
   return {
     latitude_deg: coordinate(f.latitude, 'lat', `Широта (${name})`),
     longitude_deg: coordinate(f.longitude, 'lon', `Долгота (${name})`),
     altitude_m: optional(f.altitude_m, `Высота (${name})`),
     frequency_ghz: required(f.frequency_ghz, `Частота (${name})`),
-    polarization_tilt_deg: optional(f.polarization_tilt_deg, `Поляризация (${name})`),
+    polarization: polarizationChoice(f.polarization),
+    polarization_tilt_deg: optional(f.polarization_tilt_deg, `Наклон поляризации (${name})`),
     antenna_diameter_m: required(f.antenna_diameter_m, `Диаметр антенны (${name})`),
     station_type: stationType(f.station_type, name),
     antenna_efficiency: optional(f.antenna_efficiency, `КПД антенны (${name})`),
@@ -539,6 +549,7 @@ function siteForm(s: BudgetSite): SiteForm {
     longitude: formatCoordinate(s.longitude_deg, 'lon'),
     altitude_m: text(s.altitude_m),
     frequency_ghz: text(s.frequency_ghz),
+    polarization: s.polarization ?? '',
     polarization_tilt_deg: text(s.polarization_tilt_deg),
     antenna_diameter_m: text(s.antenna_diameter_m),
     station_type: s.station_type ?? 'VSAT',

@@ -1,4 +1,4 @@
-import { buildReport, describeAssumption, describeSolution, formatReportCell, transponderFitProblems, type ReportSection } from './budgetReport'
+import { buildReport, describeAssumption, describeSolution, formatReportCell, isCappedByTransponder, transponderFitProblems, type ReportSection } from './budgetReport'
 import type { BudgetResponse } from './budgetTypes'
 
 const fmt = (value: number, digits = 2) => value.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -68,9 +68,11 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
         <div className="verdict-title">
           {response.link_works
             ? 'Связь обеспечивается на заданной доступности'
-            : fitProblems.length > 0
-              ? 'Расчёт неосуществим: несущая не помещается в транспондер'
-              : 'Связь не обеспечивается: запас отрицателен'}
+            : isCappedByTransponder(response)
+              ? 'Расчёт неосуществим: транспондер не даёт нужной мощности'
+              : fitProblems.length > 0
+                ? 'Расчёт неосуществим: несущая не помещается в транспондер'
+                : 'Связь не обеспечивается: запас отрицателен'}
         </div>
         {fitProblems.map((problem) => (
           <div key={problem} className="verdict-margin">{problem}</div>

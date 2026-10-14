@@ -4,7 +4,7 @@ import pytest
 from pyproj import Transformer
 
 from app.calculations.constants import BELINTERSAT_LON_DEG, GEO_ALTITUDE_KM
-from app.calculations.geometry import calculate_link_geometry
+from app.calculations.geometry import calculate_link_geometry, polarization_skew_deg
 
 _TO_ECEF = Transformer.from_crs("EPSG:4979", "EPSG:4978", always_xy=True)
 _A_M = 6378137.0
@@ -159,3 +159,22 @@ class TestSatelliteSeparation:
 
         with pytest.raises(ValueError):
             calculate_satellite_separation(0.0, 0.0, 200.0, 10.0)
+
+
+class TestPolarizationSkew:
+    def test_it_is_zero_on_the_meridian_of_the_satellite(self):
+        assert polarization_skew_deg(50.0, 30.0, 30.0) == pytest.approx(0.0, abs=1e-9)
+
+    def test_it_follows_the_longitude_difference_and_the_latitude(self):
+        # atan(sin 24° / tan 50°) = 18.84°; симметрично по долготе, одинаково в обоих полушариях
+        assert polarization_skew_deg(50.0, 30.0, 54.0) == pytest.approx(18.84, abs=0.01)
+        assert polarization_skew_deg(50.0, 30.0, 6.0) == pytest.approx(18.84, abs=0.01)
+        assert polarization_skew_deg(-50.0, 30.0, 54.0) == pytest.approx(18.84, abs=0.01)
+
+    def test_it_grows_towards_the_equator_and_the_antimeridian_is_handled(self):
+        assert polarization_skew_deg(5.0, 3.0, 51.5) > 80.0
+        assert polarization_skew_deg(50.0, 179.0, -179.0) == pytest.approx(polarization_skew_deg(50.0, 0.0, 2.0), abs=1e-6)
+
+    def test_a_latitude_outside_the_globe_is_rejected(self):
+        with pytest.raises(ValueError):
+            polarization_skew_deg(91.0, 0.0, 10.0)

@@ -2,6 +2,8 @@ import pytest
 
 from app.calculations.noise import (
     calculate_antenna_noise_under_attenuation,
+    calculate_clear_sky_antenna_noise,
+    calculate_ground_noise_k,
     calculate_receiver_noise_temperature,
     calculate_system_noise_temperature,
 )
@@ -70,3 +72,24 @@ class TestAntennaNoiseUnderAttenuation:
             calculate_antenna_noise_under_attenuation(35.0, -1.0)
         with pytest.raises(ValueError):
             calculate_antenna_noise_under_attenuation(0.0, 1.0)
+
+
+class TestGroundNoise:
+    """The antenna noise that does not come from the sky: 90·(1 − η), the law of 11 AUTO points of SatMaster Pro."""
+
+    def test_it_grows_as_the_antenna_gets_worse(self):
+        assert calculate_ground_noise_k(1.0) == 0.0
+        assert calculate_ground_noise_k(0.65) == pytest.approx(31.5)
+        assert calculate_ground_noise_k(0.0346) == pytest.approx(86.9, abs=0.05)
+
+    def test_an_efficiency_outside_zero_to_one_is_rejected(self):
+        with pytest.raises(ValueError):
+            calculate_ground_noise_k(1.2)
+
+    def test_the_sky_noise_is_the_atmosphere_with_the_cosmic_background(self):
+        # 0.13 дБ газов при 275 К: 275·(1 − 10^-0.013) + 2.725·10^-0.013 = 8.11 + 2.65
+        assert calculate_clear_sky_antenna_noise(0.13, 275.0) == pytest.approx(10.754, abs=0.01)
+        assert calculate_clear_sky_antenna_noise(0.0, 275.0) == pytest.approx(2.725)
+
+    def test_the_spillover_is_added_on_request(self):
+        assert calculate_clear_sky_antenna_noise(0.0, 275.0, 30.0) == pytest.approx(32.725)

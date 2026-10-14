@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BACKOFF_SOURCE, budgetToCsv, buildReport, describeAssumption, describeSolution, formatReportCell, transponderFitProblems } from './budgetReport'
+import { BACKOFF_SOURCE, budgetToCsv, buildReport, describeAssumption, describeSolution, formatReportCell, isCappedByTransponder, transponderFitProblems } from './budgetReport'
 import response from './fixtures/budget-response.json'
 import solutionFixture from './fixtures/budget-solution.json'
 import type { BudgetResponse, Solution } from './budgetTypes'
@@ -269,6 +269,18 @@ describe('a carrier that does not fit into the transponder', () => {
       withSegment({ allocated_bandwidth_mhz: 18, bandwidth_used_pct: 50, power_used_pct: 134, power_equivalent_bandwidth_mhz: 48.3 }, 'hpa_power'),
     )
     expect(problem).toContain('Уменьшите EIRP uplink')
+  })
+
+  it('says that the sizing stopped at the power the transponder can give', () => {
+    const capped = withSegment({ allocated_bandwidth_mhz: 18, bandwidth_used_pct: 50, power_used_pct: 100, fits_transponder: true })
+    expect(isCappedByTransponder(capped)).toBe(true)
+    const [problem, ...others] = transponderFitProblems(capped)
+    expect(others).toEqual([])
+    expect(problem).toContain('100 % мощности транспондера')
+    expect(problem).toContain('запас всё равно отрицателен')
+    // с работающей связью или с заданной мощностью это не предел подбора
+    expect(isCappedByTransponder({ ...capped, link_works: true })).toBe(false)
+    expect(isCappedByTransponder({ ...capped, mode: 'hpa_power' })).toBe(false)
   })
 
   it('lists both problems', () => {

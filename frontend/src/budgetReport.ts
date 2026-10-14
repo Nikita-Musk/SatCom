@@ -362,7 +362,7 @@ function assumptionValue(a: Assumption): string {
 /** Русские названия автоматически выбранных данных (по ключу вида «uplink.coupling_loss_db»). */
 const ASSUMPTION_LABELS: Record<string, string> = {
   altitude_m: 'Высота над уровнем моря',
-  polarization_tilt_deg: 'Поляризация (наклон по ITU-R P.838)',
+  polarization_tilt_deg: 'Поляризация (наклон на станции по ITU-R P.838, с учётом скоса)',
   antenna_efficiency: 'КПД антенны',
   coupling_loss_db: 'Coupling loss',
   mispoint_loss_db: 'Antenna mispoint loss',
@@ -423,8 +423,19 @@ const ru = (value: number, digits: number) =>
  * Почему несущая не помещается в транспондер (пустой список — помещается).
  * Полоса транспондера в ответе отдельно не приходит, поэтому она восстанавливается из выделенной полосы несущей.
  */
+/** Подбор мощности упёрся в потолок транспондера: несущая занимает 100 % его мощности, а запас всё равно отрицателен. */
+export function isCappedByTransponder(response: BudgetResponse): boolean {
+  return response.mode === 'sized' && !response.link_works && response.space_segment.power_used_pct >= 99.99
+}
+
 export function transponderFitProblems(response: BudgetResponse): string[] {
   const ss = response.space_segment
+  if (ss.fits_transponder && isCappedByTransponder(response)) {
+    return [
+      `Подбор мощности остановился там, где несущая занимает 100 % мощности транспондера (больше он дать не может), ` +
+        `но запас всё равно отрицателен. Увеличьте приёмную антенну, выберите менее требовательный ModCod, уменьшите скорость или снизьте доступность.`,
+    ]
+  }
   if (ss.fits_transponder) return []
   const transponderMhz = ss.bandwidth_used_pct > 0 ? (ss.allocated_bandwidth_mhz * 100) / ss.bandwidth_used_pct : 0
   const problems: string[] = []

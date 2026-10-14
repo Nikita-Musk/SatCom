@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
+from app.calculations.constants import COSMIC_BACKGROUND_K, MEAN_RADIATING_TEMPERATURE_K, REFERENCE_TEMPERATURE_K
+from app.calculations.noise import calculate_clear_sky_antenna_noise
 from app.domain.antenna import Antenna
 from app.domain.carrier_budget import BudgetPropagation
 from app.domain.earth_station import GroundLocation
@@ -44,14 +46,12 @@ SECTIONS = (
     "Space Segment Utilization",
 )
 
-# Наклон поляризации по ITU-R P.838: 0 — горизонтальная, 90 — вертикальная, 45 — круговая.
-# Проверено по дождю отчёта 1 (вверх «Vertical» 5.56 дБ, вниз «Horizontal» 3.31 дБ): с наклоном 90°/0° наша модель даёт
-# 5.51 и 3.33 дБ, с обратным 6.05 и 3.00 дБ
-POLARIZATION_TILT_DEG = {"horizontal": 0.0, "vertical": 90.0, "circular": 45.0}
+# Поляризация SatMaster → наша: «Vertical» — вертикальная (наклон 90° минус скос), «Horizontal» — горизонтальная
+# (наклон = скос), «Circular» — 45°. Проверено по дождю отчёта 1 и серии из 5 спутников: см. satmaster_report_analysis.md
+POLARIZATIONS = {"horizontal", "vertical", "circular"}
 
-# Эффективная радиационная температура дождя, при которой шум в дожде совпадает с тремя отчётами SatMaster
-# (322.9 / 319.5 / 323.0 К при L = дождь + облака, формула `CarrierBudget._system_noise_k`)
-SATMASTER_RAIN_TEMPERATURE_K = 322.0
+# Приземная температура, если отчёт не позволяет вычислить температуру дождя (дождя в нём нет)
+FALLBACK_RAIN_TEMPERATURE_K = 280.0
 
 
 class ReportError(ValueError):
@@ -127,13 +127,29 @@ def parse_report(text: str) -> SatmasterReport:
 
 INPUTS, SATELLITE, CARRIER, SATURATION, GENERAL, UPLINK, DOWNLINK, TOTALS, DENSITY, POWER, SPACE = SECTIONS
 
-# Строки, которые мы осознанно не воспроизводим, и причина
-KNOWN_DIFFERENCES = {
-    (GENERAL, "XPD during rain"): (
-        "SatMaster считает XPD в дожде по своей формуле (52.8 / 59.9 дБ в Ku, 88.5 / 120.3 дБ в C при круговой "
-        "поляризации), мы — по ITU-R P.618 (около 32 / 35 дБ). У SatMaster она входит в C/CCI в дожде (до 0.05 дБ)"
+# Строки, которые мы осознанно не воспроизводим: (таблица, строка, колонки или None — все, причина, действует и при печатной погоде)
+_XPD_NOTE = (
+    "SatMaster считает XPD в дожде по своей формуле (52.8 / 59.9 дБ в Ku, 88.5 / 120.3 дБ в C при круговой "
+    "поляризации; она зависит и от скоса поляризации), мы — по ITU-R P.618 (около 32 / 35 дБ)"
+)
+KNOWN_DIFFERENCES: tuple[tuple[str, str, tuple[str, ...] | None, str, bool], ...] = (
+    ("General Calculations", "XPD during rain", None, _XPD_NOTE, False),
+    (
+        "Uplink Calculation",
+        "C/CCI",
+        ("Rain Up",),
+        "В дожде SatMaster объединяет C/CCI со своей XPD (comb(C/CCI, XPD) подтверждено на 7 отчётах; до 0.8 дБ при "
+        "угле места 17° и дожде 6 дБ); формулу его XPD мы не знаем, а с P.618 эффект был бы в разы больше",
+        True,
     ),
-}
+    (
+        "Downlink Calculation",
+        "C/CCI",
+        ("Rain Dn",),
+        "В дожде SatMaster объединяет C/CCI со своей XPD (см. то же для uplink)",
+        True,
+    ),
+)
 
 # ITU-R P.618 действует для доступности до 99.999 %
 MAX_MODEL_AVAILABILITY_PCT = 99.999
@@ -158,9 +174,9 @@ def _modcod(report: SatmasterReport) -> tuple[str, str, str]:
     return ("DVB-S2X" if match[1] == "DVBS2X" else "DVB-S2"), modulation, match[4]
 
 
-def _site(report: SatmasterReport, column: int) -> dict[str, float | None]:
+def _site(report: SatmasterReport, column: int) -> dict[str, float | str | None]:
     gain_or_efficiency = report.cell(INPUTS, "Antenna efficiency or gain (+ or - prefix)", column).strip()
-    site: dict[str, float | None] = {
+    site: dict[str, float | str | None] = {
         "latitude_deg": _coordinate(report.cell(INPUTS, "Site latitude", column)),
         "longitude_deg": _coordinate(report.cell(INPUTS, "Site longitude", column)),
         "altitude_m": report.number(INPUTS, "Site altitude", column) * 1000.0,
@@ -174,9 +190,9 @@ def _site(report: SatmasterReport, column: int) -> dict[str, float | None]:
         site["antenna_gain_dbi"] = float(gain_or_efficiency)
     else:
         site["antenna_efficiency"] = float(gain_or_efficiency) / 100.0
-    tilt = POLARIZATION_TILT_DEG.get(report.cell(INPUTS, "Polarization", column).strip().lower())
-    if tilt is not None:
-        site["polarization_tilt_deg"] = tilt
+    polarization = report.cell(INPUTS, "Polarization", column).strip().lower()
+    if polarization in POLARIZATIONS:
+        site["polarization"] = polarization
     return site
 
 
@@ -189,10 +205,35 @@ def _densities(report: SatmasterReport, occurrence: int) -> dict[str, float]:
     }
 
 
-def request_from_report(report: SatmasterReport, *, rainfall_map: str = "ITU-R P.837-6") -> tuple[BudgetRequest, list[str]]:
+def rain_temperature_k(report: SatmasterReport) -> float | None:
+    """
+    The temperature of rain that SatMaster used for the system noise in the downlink rain case, found from the report
+    by the chain of `CarrierBudget._system_noise_k`; None when that case has no rain to judge by. The sky noise fades in
+    rain, the ground noise (T_antenna − T_sky) does not.
+    """
+    absorption_db = report.number(DOWNLINK, "Rain attenuation", 2) + report.number(DOWNLINK, "Cloud attenuation", 2)
+    fade = 1.0 - 10 ** (-absorption_db / 10)
+    if fade < 0.01:
+        return None
+    antenna_k = report.number(INPUTS, "Antenna noise", 1)
+    sky_k = calculate_clear_sky_antenna_noise(report.number(DOWNLINK, "Total attenuation (gas-rain-cloud-scintillation)", 0), MEAN_RADIATING_TEMPERATURE_K)
+    ground_k = max(0.0, antenna_k - sky_k)
+    coupling = 10 ** (report.number(INPUTS, "Coupling loss", 1) / 10)
+    lnb_text = report.cell(INPUTS, "LNB noise figure or temp (+ prefix)", 1).strip()
+    lnb_k = float(lnb_text) if lnb_text.startswith("+") else REFERENCE_TEMPERATURE_K * (10 ** (float(lnb_text) / 10) - 1)
+    feed_k = REFERENCE_TEMPERATURE_K * (1 - 1 / coupling)
+    antenna_part = (report.number(DOWNLINK, "Total system noise", 2) - feed_k - lnb_k) * coupling
+    return float((antenna_part - (antenna_k - ground_k + COSMIC_BACKGROUND_K) * (1 - fade) - ground_k) / fade)
+
+
+def request_from_report(
+    report: SatmasterReport, *, rainfall_map: str = "ITU-R P.837-6", own_antenna_noise: bool = False, report_rain_temperature: bool = True
+) -> tuple[BudgetRequest, list[str]]:
     """
     The request that repeats the report, and the notes about what the budget cannot repeat (ALC, pilots, …).
-    The uplink power is sized when the report asks for MIN, otherwise it is the power the report gives.
+    The uplink power is sized when the report asks for MIN, otherwise it is the power the report gives. The antenna
+    noise is the report's number, or (own_antenna_noise) left AUTO to be calculated by the program; the rain temperature
+    is the one the report implies, or (report_rain_temperature=False) the program's own.
     """
     notes: list[str] = []
     standard, modulation, fec = _modcod(report)
@@ -219,15 +260,18 @@ def request_from_report(report: SatmasterReport, *, rainfall_map: str = "ITU-R P
     downlink: dict[str, object] = {
         "site": _site(report, 1),
         "interference": _densities(report, 1),
-        "antenna_noise_temperature_k": report.number(INPUTS, "Antenna noise", 1),
+        **({} if own_antenna_noise else {"antenna_noise_temperature_k": report.number(INPUTS, "Antenna noise", 1)}),
         # Шум LNB: «+» — температура в кельвинах, иначе шум-фактор в дБ
         **(
             {"lnb_temperature_k": float(lnb_text)}
             if lnb_text.startswith("+")
             else {"lnb_noise_figure_db": float(lnb_text)}
         ),
-        "mean_radiating_temperature_k": SATMASTER_RAIN_TEMPERATURE_K,
     }
+
+    temperature = rain_temperature_k(report) if report_rain_temperature else None
+    if temperature is not None:
+        downlink["mean_radiating_temperature_k"] = round(temperature, 2)
 
     transponder: dict[str, object] = {
         "type": report.cell(SATELLITE, "Transponder type").strip().upper(),
@@ -322,7 +366,7 @@ class PrintedWeather:
         return 0.0
 
     def surface_temperature_k(self, site: GroundLocation) -> float:
-        return SATMASTER_RAIN_TEMPERATURE_K
+        return FALLBACK_RAIN_TEMPERATURE_K
 
     def rain_cross_polar_discrimination_db(
         self, frequency: Frequency, geometry: LinkGeometry, conditions: PropagationConditions, rain_attenuation_db: float
@@ -426,10 +470,9 @@ CASE_ROWS: tuple[Spec, ...] = (
     (UPLINK, "C/No (thermal)", "uplink.c_over_no_dbhz", 0.02, 0.15),
     (UPLINK, "C/ACI", "uplink.interference.adjacent_channel_db", 0.02, 0.1),
     (UPLINK, "C/ASI", "uplink.interference.adjacent_satellite_db", 0.02, 0.1),
-    # SatMaster в дожде объединяет C/CCI со своей «XPD during rain» (формула неизвестна, ≠ P.618): до 0.06 дБ
-    (UPLINK, "C/CCI", "uplink.interference.co_channel_db", 0.06, 0.1),
+    (UPLINK, "C/CCI", "uplink.interference.co_channel_db", 0.02, 0.1),
     (UPLINK, "C/IM", "uplink.interference.intermodulation_db", 0.02, 0.1),
-    (UPLINK, "C/(N+I) [ = Es/(No+Io) ]", "uplink.c_over_ni_db", 0.03, 0.15),
+    (UPLINK, "C/(N+I) [ = Es/(No+Io) ]", "uplink.c_over_ni_db", 0.05, 0.15),
     (DOWNLINK, "Free space loss", "downlink.fspl_db", 0.02, 0.02),
     (DOWNLINK, "Antenna mispoint", "downlink.mispoint_db", 0.005, 0.005),
     (DOWNLINK, "Atmospheric absorption", "downlink.attenuation.gaseous_db", _ATTENUATION, 0.1),
@@ -446,7 +489,7 @@ CASE_ROWS: tuple[Spec, ...] = (
     (DOWNLINK, "C/No (thermal)", "downlink.c_over_no_dbhz", 0.06, 0.2),
     (DOWNLINK, "C/ACI", "downlink.interference.adjacent_channel_db", 0.02, 0.1),
     (DOWNLINK, "C/ASI", "downlink.interference.adjacent_satellite_db", 0.02, 0.1),
-    (DOWNLINK, "C/CCI", "downlink.interference.co_channel_db", 0.06, 0.1),
+    (DOWNLINK, "C/CCI", "downlink.interference.co_channel_db", 0.02, 0.1),
     (DOWNLINK, "C/IM", "downlink.interference.intermodulation_db", 0.02, 0.1),
     (DOWNLINK, "C/(N+I) [ = Es/(No+Io) ]", "downlink.c_over_ni_db", 0.06, 0.2),
     (TOTALS, "C/No (thermal)", "end_to_end.c_over_no_dbhz", 0.06, 0.2),
@@ -473,9 +516,15 @@ def _resolve(root: object, path: str) -> float | None:
     return float(value)
 
 
+def _known_difference(section: str, label: str, column: str, printed: bool) -> str:
+    for rule_section, rule_label, columns, reason, in_printed in KNOWN_DIFFERENCES:
+        if (section, label) == (rule_section, rule_label) and (columns is None or column in columns) and (in_printed or not printed):
+            return reason
+    return ""
+
+
 def _comparison_rows(report: SatmasterReport, response: BudgetResponse, weather: Weather) -> list[RowComparison]:
     printed = weather == "printed"
-    known = {} if printed else KNOWN_DIFFERENCES
     rows: list[RowComparison] = []
 
     def add(spec: Spec, column: str, index: int, root: object, path: str) -> None:
@@ -487,7 +536,7 @@ def _comparison_rows(report: SatmasterReport, response: BudgetResponse, weather:
         rows.append(
             RowComparison(
                 section, label, column, reported, _resolve(root, path),
-                printed_tolerance if printed else model_tolerance, known.get((section, label), ""),
+                printed_tolerance if printed else model_tolerance, _known_difference(section, label, column, printed),
             )
         )
 
@@ -500,6 +549,10 @@ def _comparison_rows(report: SatmasterReport, response: BudgetResponse, weather:
         case = next(c for c in response.cases if c.name == name)
         for spec in CASE_ROWS:
             add(spec, name, index, case, spec[2])
+    if not printed:  # шум антенны в «printed» — исходное число отчёта; иначе сравниваем нашу модель AUTO
+        rows.append(
+            RowComparison(INPUTS, "Antenna noise", "Down", report.number(INPUTS, "Antenna noise", 1), response.derived.antenna_noise_k, 1.0)
+        )
     watts = report.number(POWER, "Required HPA power")
     rows.append(
         RowComparison(
@@ -522,7 +575,9 @@ def compare(report: SatmasterReport, weather: Weather = "printed", rainfall_map:
                sized (the MIN of the report): the difference is the propagation models;
       sized:   as `itu`, and the availability split is found by the program too: the whole program against SatMaster.
     """
-    request, notes = request_from_report(report, rainfall_map=rainfall_map)
+    request, notes = request_from_report(
+        report, rainfall_map=rainfall_map, own_antenna_noise=weather != "printed", report_rain_temperature=weather != "sized"
+    )
     base_request = request.model_copy(deep=True)
     split = (report.number(GENERAL, "Availability (average year)", 0), report.number(GENERAL, "Availability (average year)", 1))
     if weather == "itu" and max(split) > MAX_MODEL_AVAILABILITY_PCT:
@@ -530,11 +585,19 @@ def compare(report: SatmasterReport, weather: Weather = "printed", rainfall_map:
             f"Доля доступности SatMaster ({split[0]} / {split[1]} %) выходит за область ITU-R P.618 (до "
             f"{MAX_MODEL_AVAILABILITY_PCT} %): делим доступность сами"
         )
-    elif weather != "sized":
+    elif weather == "itu":
         request.availability.uplink_pct = split[0]
+    if any(report.number(TOTALS, "Excess margin", i) < -0.005 for i in range(3)):
+        notes.append(
+            "В отчёте SatMaster запас отрицателен: связь не замыкается, подбор остановился на мощности, которую даёт "
+            "транспондер (100 %). Доли доступности в таком отчёте произвольны, поэтому погодные строки могут расходиться"
+        )
     factory: Callable[[int], BudgetPropagation]
     if weather == "printed":
         request.uplink.hpa_power_w = report.number(POWER, "Required HPA power")
+        # Доли доступности печатной погоды не обязаны укладываться в проверку разбиения (SatMaster уходит до 99.9999 %)
+        total_unavailability = 100.0 - report.number(INPUTS, "Overall availability (average year)")
+        request.availability.uplink_pct = 100.0 - min(100.0 - split[0], 0.99 * total_unavailability)
         printed_weather = PrintedWeather(report)
         factory = lambda _version: printed_weather  # noqa: E731
     else:

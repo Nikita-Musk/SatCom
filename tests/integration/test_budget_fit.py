@@ -159,7 +159,10 @@ class TestLoneCarrier:
         automatic["downlink"]["site"]["antenna_diameter_m"] = 0.6
         automatic["carrier"] |= {"modulation": "16APSK", "fec_rate": "3/4", "information_rate_mbps": 40.0}
         body = post(client, automatic)
-        assert body["space_segment"]["power_used_pct"] > 100.0 and body["link_works"] is False
+        # подбор мощности останавливается на потолке транспондера (несущая занимает 100 % его мощности), запас отрицателен
+        assert body["space_segment"]["power_used_pct"] == pytest.approx(100.0, abs=0.05)
+        assert body["link_works"] is False
+        assert min(c["end_to_end"]["excess_margin_db"] for c in body["cases"][1:]) < 0
 
 
 class TestSharedCarrier:
@@ -263,3 +266,23 @@ class TestCompressionOfThePlannedPoint:
         automatic["satellite"]["transponder"]["type"] = "SSPA"
         sspa = post(client, automatic)["derived"]["transponder_ibo_db"]
         assert ltwta < twta and sspa < twta  # линеаризованный и твердотельный усилители сжимают меньше
+
+
+class TestTheTransponderCapsTheSizedPower:
+    """Like SatMaster: the search for the minimal power stops where the carrier takes all the transponder power."""
+
+    def test_the_sizing_stops_at_the_limit_with_a_negative_margin(self, client, automatic):
+        automatic["satellite"]["transponder"]["carriers"] = 1
+        automatic["downlink"]["site"]["antenna_diameter_m"] = 0.6
+        automatic["carrier"] |= {"modulation": "16APSK", "fec_rate": "3/4", "information_rate_mbps": 40.0}
+        capped = post(client, automatic)
+        assert capped["space_segment"]["power_used_pct"] == pytest.approx(100.0, abs=0.05)
+        assert capped["link_works"] is False
+        # более мощная несущая только перегрузит транспондер
+        automatic["uplink"]["hpa_power_w"] = capped["station_power"]["hpa_power_w"] * 3
+        assert post(client, automatic)["space_segment"]["power_used_pct"] > 100.0
+
+    def test_a_link_that_closes_is_not_touched(self, client, automatic):
+        automatic["carrier"]["information_rate_mbps"] = 10.0
+        body = post(client, automatic)
+        assert body["link_works"] is True and body["space_segment"]["power_used_pct"] < 100.0

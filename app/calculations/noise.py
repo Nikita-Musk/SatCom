@@ -10,8 +10,8 @@ calculate_g_over_t()                    →  g/t в дБ/К
         ↓
 calculate_cn()                          →  C/N в дБ
 """
-from .constants import COSMIC_BACKGROUND_K, MEAN_RADIATING_TEMPERATURE_K, SPILLOVER_NOISE_K
-from ..validation.validators import validate_non_negative, validate_positive_finite
+from .constants import COSMIC_BACKGROUND_K, GROUND_NOISE_AT_ZERO_EFFICIENCY_K, MEAN_RADIATING_TEMPERATURE_K
+from ..validation.validators import validate_non_negative, validate_positive_finite, validate_range
 
 
 def calculate_receiver_noise_temperature(
@@ -114,7 +114,7 @@ def calculate_antenna_noise_under_attenuation(
 def calculate_clear_sky_antenna_noise(
     gaseous_attenuation_db: float,
     mean_radiating_temp_k: float,
-    spillover_k: float = SPILLOVER_NOISE_K,
+    spillover_k: float = 0.0,
     cosmic_background_k: float = COSMIC_BACKGROUND_K,
 ) -> float:
     """
@@ -137,3 +137,12 @@ def calculate_clear_sky_antenna_noise(
     inverse_loss = 10 ** (-gaseous_attenuation_db / 10)
     sky = mean_radiating_temp_k * (1 - inverse_loss) + cosmic_background_k * inverse_loss
     return sky + spillover_k
+
+
+def calculate_ground_noise_k(efficiency: float) -> float:
+    """
+    Antenna noise that does not come from the sky (ground and feed spillover): 90·(1 − η), K. A less efficient antenna
+    sees more of the warm ground; it does not depend on the elevation (SatMaster Pro reports, 11 points).
+    """
+    validate_range(efficiency, 0.0, 1.0, "efficiency")
+    return GROUND_NOISE_AT_ZERO_EFFICIENCY_K * (1.0 - efficiency)

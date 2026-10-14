@@ -88,11 +88,12 @@ class TestBudgetWithDvbs2x:
         budget_data["satellite"]["transponder"]["carriers"] = 1
         body = post(client, budget_data)
         # 256APSK требует линейного транспондера (IBO 12.5 дБ), а для запаса на downlink 2.4 м антенне нужна мощность
-        # ближе к насыщению: линия неосуществима — энергетики транспондера не хватает
-        assert body["derived"]["transponder_backoff_source"] == "power_limited"
+        # ближе к насыщению: подбор останавливается там, где несущая занимает всю мощность транспондера (как у SatMaster),
+        # и запас остаётся отрицательным — линия неосуществима, энергетики транспондера не хватает
         assert body["derived"]["transponder_ibo_db"] == pytest.approx(12.5)
-        assert body["space_segment"]["power_used_pct"] > 100.0
-        assert body["space_segment"]["fits_transponder"] is False and body["link_works"] is False
+        assert body["space_segment"]["power_used_pct"] == pytest.approx(100.0, abs=0.05)
+        assert body["link_works"] is False
+        assert min(c["end_to_end"]["excess_margin_db"] for c in body["cases"][1:]) < 0
 
     def test_the_new_roll_offs_are_accepted(self, client, budget_data):
         budget_data["carrier"] |= {"standard": "DVB-S2X", "roll_off": 0.05}

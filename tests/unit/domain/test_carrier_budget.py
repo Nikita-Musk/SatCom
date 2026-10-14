@@ -3,6 +3,7 @@ import math
 import pytest
 
 from app.calculations.constants import COSMIC_BACKGROUND_K as COSMIC
+from app.calculations.constants import MEAN_RADIATING_TEMPERATURE_K as MEAN
 from app.domain.antenna import Antenna
 from app.domain.carrier_budget import (
     AvailabilityTarget,
@@ -229,6 +230,14 @@ class TestUplink:
         # C/IMo — к несущей при насыщении усилителя; рабочая точка ниже на его выходной бэк-офф
         assert clear.interference.intermodulation_db == pytest.approx(140.0 - nb - result.hpa_backoff.obo_db)
 
+    def test_the_hpa_intermodulation_falls_by_10_lg_n_with_n_carriers_in_the_amplifier(self):
+        # отчёты SatMaster: N = 4 носителя на HPA — C/IM вверх ниже ровно на 6.02 дБ
+        one = make_budget(hpa_output_backoff_db=1.0, carriers_per_hpa=1).evaluate(EIRP_UP, 0.2).case("Clear").uplink
+        four = make_budget(hpa_output_backoff_db=1.0, carriers_per_hpa=4).evaluate(EIRP_UP, 0.2).case("Clear").uplink
+        nb = CARRIER.noise_bandwidth_dbhz
+        assert one.interference.intermodulation_db == pytest.approx(140.0 - nb - 1.0)
+        assert four.interference.intermodulation_db - one.interference.intermodulation_db == pytest.approx(-10 * math.log10(4))
+
     def test_combined_c_over_n_plus_i(self, result):
         up = result.case("Clear").uplink
         i = up.interference
@@ -267,7 +276,11 @@ class TestDownlink:
         clear, rain = result.case("Clear").downlink, result.case("Rain Dn").downlink
         absorption = rain.attenuation.rain_db + rain.attenuation.cloud_db  # сцинтилляция шум не создаёт
         inverse = 10 ** (-absorption / 10)
-        antenna_k = (40.0 + COSMIC) * inverse + 290.0 * (1 - inverse)
+        # Земля и перелив (40 К сверх неба) дождём не ослабляются, ослабляется только небо
+        clear_gas_db = clear.attenuation.gaseous_db
+        sky_clear = MEAN * (1 - 10 ** (-clear_gas_db / 10)) + COSMIC * 10 ** (-clear_gas_db / 10)
+        ground = max(0.0, 40.0 - sky_clear)
+        antenna_k = (40.0 - ground + COSMIC) * inverse + 290.0 * (1 - inverse) + ground
         coupling = 10 ** (0.3 / 10)
         expected_t = antenna_k / coupling + 290 * (1 - 1 / coupling) + 290 * (10 ** 0.1 - 1)
         assert rain.system_noise_k == pytest.approx(expected_t)

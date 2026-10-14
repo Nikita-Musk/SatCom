@@ -51,9 +51,9 @@ function flat({ form, update }: BaseProps, key: FlatStringKey) {
 }
 
 export const POLARIZATIONS: [string, string][] = [
-  ['45', 'Круговая'],
-  ['0', 'Линейная горизонтальная (наклон 0° по ITU-R)'],
-  ['90', 'Линейная вертикальная (наклон 90° по ITU-R)'],
+  ['circular', 'Круговая'],
+  ['horizontal', 'Линейная горизонтальная (Horizontal)'],
+  ['vertical', 'Линейная вертикальная (Vertical)'],
 ]
 
 const RATE_LABELS: Record<RateKind, string> = {
@@ -163,11 +163,11 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
       />
       <ChoiceField
         label="Поляризация"
-        value={site.polarization_tilt_deg}
+        value={site.polarization}
         choices={POLARIZATIONS}
         autoLabel="AUTO (круговая, для любого диапазона)"
-        hint="Влияет только на дождь (ITU-R P.838). По диапазону C/Ku не выбирается. У SatMaster подписи H/V для дождя обратные — сверяйте по наклону."
-        onChange={(polarization_tilt_deg) => onChange({ ...site, polarization_tilt_deg })}
+        hint="Влияет только на дождь (ITU-R P.838). По диапазону C/Ku не выбирается. Названия как у SatMaster; у линейной поляризации учитывается скос плоскости на станции (зависит от места станции и долготы спутника)."
+        onChange={(polarization) => onChange({ ...site, polarization, polarization_tilt_deg: '' })}
       />
       {full && (
         <>

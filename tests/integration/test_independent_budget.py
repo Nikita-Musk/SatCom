@@ -168,9 +168,13 @@ class TestDownlink:
             down = case["downlink"]
             # дождь и облака поглощают и излучают; сцинтилляция шум не создаёт; антенный шум проходит через фидер
             # вместе с космическим фоном, а фидер добавляет свой тепловой шум
+            # Земля и перелив антенны (то, что сверх шума неба в ясную погоду) дождём не ослабляются
             absorption_db = down["attenuation"]["rain_db"] + down["attenuation"]["cloud_db"]
             inverse = 10 ** (-absorption_db / 10)
-            sky = (48.0 + 2.725) * inverse + 280.0 * (1 - inverse)
+            clear_gas_db = body["cases"][0]["downlink"]["attenuation"]["gaseous_db"]
+            clear_sky_k = 275.0 * (1 - 10 ** (-clear_gas_db / 10)) + 2.725 * 10 ** (-clear_gas_db / 10)
+            ground = max(0.0, 48.0 - clear_sky_k)
+            sky = (48.0 - ground + 2.725) * inverse + 280.0 * (1 - inverse) + ground
             t_sys = sky / loss + 290.0 * (1 - 1 / loss) + lnb
             # затухания в ответе округлены до 0.01 дБ (дождь и облака — каждое отдельно): ≈ 0.4 К на 0.01 дБ
             assert down["system_noise_k"] == pytest.approx(t_sys, abs=0.5), case["name"]

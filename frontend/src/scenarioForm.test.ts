@@ -423,3 +423,23 @@ describe('a neighbour from the catalogue', () => {
     expect(request.adjacent_satellites?.[0].name).toBe('WEST 2')
   })
 })
+
+describe('named polarization', () => {
+  it('is sent by name so that the server can add the skew, and read back', () => {
+    const form: BudgetForm = { ...filled, uplink: { ...filled.uplink, polarization: 'vertical' }, downlink: { ...filled.downlink, polarization: 'horizontal' } }
+    const request = toBudgetRequest(form)
+    expect(request.uplink.site.polarization).toBe('vertical')
+    expect(request.downlink.site.polarization).toBe('horizontal')
+    expect(request.uplink.site.polarization_tilt_deg).toBeUndefined()
+    const back = fromBudgetRequest(asServerJson(request))
+    expect(back.uplink.polarization).toBe('vertical')
+    expect(back.downlink.polarization).toBe('horizontal')
+  })
+
+  it('stays AUTO when nothing is chosen, and a saved tilt is kept as it was', () => {
+    expect(toBudgetRequest(filled).uplink.site.polarization).toBeUndefined()
+    const request = toBudgetRequest({ ...filled, uplink: { ...filled.uplink, polarization_tilt_deg: '30' } })
+    expect(request.uplink.site.polarization_tilt_deg).toBe(30)
+    expect(fromBudgetRequest(asServerJson(request)).uplink.polarization_tilt_deg).toBe('30')
+  })
+})

@@ -3,7 +3,7 @@ import statistics
 import pytest
 
 from app.calculations.antenna_reference import REFERENCE_ANTENNAS, clear_sky_noise_k, implied_spillover_k
-from app.calculations.station_losses import SPILLOVER_NOISE_K, typical_spillover_noise_k
+from app.calculations.station_losses import SPILLOVER_NOISE_K
 
 
 class TestEfficiency:
@@ -47,7 +47,3 @@ class TestSpillover:
         assert statistics.median(ku) == pytest.approx(SPILLOVER_NOISE_K["Ku"], abs=1.0)
         assert statistics.mean(c) == pytest.approx(SPILLOVER_NOISE_K["C"], abs=1.0)
 
-    def test_lookup_by_frequency(self):
-        assert typical_spillover_noise_k(3.9) == 38.0
-        assert typical_spillover_noise_k(11.5) == 21.0
-        assert typical_spillover_noise_k(30.0) == 30.0  # Ka и прочее — прежнее типовое значение
