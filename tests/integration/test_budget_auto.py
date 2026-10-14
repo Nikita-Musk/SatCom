@@ -120,8 +120,9 @@ class TestAssumptions:
 
     def test_effects_that_are_left_out_are_marked_as_not_accounted(self, client):
         found = assumptions(post(client, minimal()))
+        # соседние спутники без списка и без введённой плотности: типовые Csat/ASIo 100 дБ·Гц, как в отчётах SatMaster владельца
         for key in ("uplink.interference.adjacent_satellite", "downlink.interference.adjacent_satellite"):
-            assert found[key]["source"] == "not_accounted" and found[key]["value"] is None, key
+            assert found[key]["source"] == "typical" and found[key]["value"] == 100.0, key
         # остальное — типовые значения методики
         assert found["uplink.interference.adjacent_channel"]["value"] == 142.0
         assert found["uplink.interference.co_channel"]["value"] == 106.0  # Ku
@@ -264,7 +265,7 @@ class TestInterferenceIsOptional:
                 interference = case[leg]["interference"]
                 assert interference["adjacent_channel_db"] is not None  # 142 дБ·Гц
                 assert interference["co_channel_db"] is not None  # 106 дБ·Гц (Ku)
-                assert interference["adjacent_satellite_db"] is None  # без соседей и без введённого значения
+                assert interference["adjacent_satellite_db"] is not None  # типовые 100 дБ·Гц, пока нет соседей и введённого значения
             assert case["end_to_end"]["c_over_i_db"] is not None
 
     def test_the_typical_values_are_used_with_the_path_of_a_carrier(self, client):
@@ -534,3 +535,41 @@ class TestLtwta:
         data = minimal()
         data["uplink"]["hpa_type"] = "LTWTA"
         assert client.post("/api/v1/budget", json=data).status_code == 422
+
+
+class TestAdjacentSatelliteDefault:
+    """Csat/ASIo 100 dB·Hz on both legs is the typical value (the one of SatMaster), until something better is given."""
+
+    def test_the_typical_density_follows_the_carrier_like_the_others(self, client):
+        body = post(client, single_carrier(minimal()))
+        clear = body["cases"][0]
+        nb = 10 * math.log10(body["space_segment"]["symbol_rate_msps"] * 1e6)
+        assert clear["uplink"]["interference"]["adjacent_satellite_db"] == pytest.approx(100.0 - nb - clear["uplink"]["ibo_per_carrier_db"], abs=0.02)
+        assert clear["downlink"]["interference"]["adjacent_satellite_db"] == pytest.approx(100.0 - nb - clear["downlink"]["obo_per_carrier_db"], abs=0.02)
+
+    def test_it_costs_power(self, client):
+        with_asi = post(client, minimal())["station_power"]["hpa_power_w"]
+        data = minimal()
+        data["uplink"]["interference"] = data["downlink"]["interference"] = {"none": True}
+        without = post(client, data)["station_power"]["hpa_power_w"]
+        assert with_asi > without
+
+    def test_a_typed_density_replaces_it(self, client):
+        data = minimal()
+        data["uplink"]["interference"] = {"adjacent_satellite_dbhz": 108.0}
+        found = assumptions(post(client, data))
+        assert "uplink.interference.adjacent_satellite" not in found  # введено пользователем
+        assert found["downlink.interference.adjacent_satellite"]["value"] == 100.0  # у другого участка осталось типовое
+
+    def test_listed_neighbours_replace_it(self, client):
+        data = minimal()
+        data["adjacent_satellites"] = [{"longitude_deg": 45.0}]
+        found = assumptions(post(client, data))
+        assert "uplink.interference.adjacent_satellite" not in found and "downlink.interference.adjacent_satellite" not in found
+
+    def test_none_switches_it_off(self, client):
+        data = minimal()
+        data["uplink"]["interference"] = data["downlink"]["interference"] = {"none": True}
+        body = post(client, data)
+        assert body["cases"][0]["downlink"]["interference"]["adjacent_satellite_db"] is None
+        assert assumptions(body)["downlink.interference"]["source"] == "not_accounted"

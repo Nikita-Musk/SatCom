@@ -28,6 +28,7 @@ from app.calculations.multi_carrier import (
 )
 from app.calculations.station_typical import (
     TYPICAL_ADJACENT_CHANNEL_DBHZ,
+    TYPICAL_ADJACENT_SATELLITE_DBHZ,
     TYPICAL_HPA_C_OVER_IMO_DBHZ,
     direction_of,
     methodology_mispointing_loss_db,
@@ -436,7 +437,8 @@ class CalculateCarrierBudget:
         """
         Interference densities. What is not given is the typical value of the methodology (adjacent channel 142 dB·Hz;
         cross-polar / co-channel 106 in Ku-band, 96 in C-band — not when the cross-polar reuse is modelled
-        explicitly); adjacent satellites come from the listed neighbours, else they are not accounted for.
+        explicitly); adjacent satellites come from the listed neighbours, else from a typed density, else the typical
+        Csat/ASIo 100 dB·Hz of the user's SatMaster reports (`interference.none` leaves them out).
         """
         given_adjacent_channel = None if p is None else p.adjacent_channel_dbhz
         given_co_channel = None if p is None else p.co_channel_dbhz
@@ -464,7 +466,9 @@ class CalculateCarrierBudget:
         else:
             auto.note(f"{leg}.interference.co_channel", None, "дБ·Гц", "not_accounted")
         if manual is None and not neighbours_dbhz:
-            auto.note(f"{leg}.interference.adjacent_satellite", None, "дБ·Гц", "not_accounted")
+            manual = auto.pick(
+                f"{leg}.interference.adjacent_satellite", None, TYPICAL_ADJACENT_SATELLITE_DBHZ, "дБ·Гц"
+            )
         # Соседние спутники из списка и введённая вручную плотность складываются как независимые помехи
         satellites = combined_density_dbhz(([] if manual is None else [manual]) + [d for d in neighbours_dbhz or [] if math.isfinite(d)])
         return InterferenceDensities(adjacent_channel, satellites, co_channel)

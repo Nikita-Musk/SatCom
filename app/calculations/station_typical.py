@@ -16,6 +16,10 @@ user has not entered his own. Everything chosen from here is listed in the repor
   * Interference densities at saturation, dB·Hz: adjacent channel 142 (uplink); cross-polar / co-channel 106 in
     Ku-band and 96 in C-band; HPA intermodulation 140. The manual states them for the uplink; the downlink takes the
     same values, as in the user's SatMaster reports.
+  * Adjacent-satellite interference Csat/ASIo 100 dB·Hz on both legs when no neighbour is listed and no density is
+    typed: it is the value of every SatMaster report of the user (printed as "100.00", the format of a program
+    default, unlike the figures he types), and it costs a narrow carrier 2 dB or more of power (its C/ASI falls with
+    the carrier's input back-off). Neighbours that are listed are calculated from the antenna patterns instead.
   * LNB noise figure when the equipment is unknown: 0.5 dB in C-band and 1.0 dB in Ku-band (typical 0.3–0.4 and 0.8–0.9
     dB plus a small margin).
   * HPA output back-off (underuse of the station amplifier): 0 dB for one carrier per HPA, 1 dB for several; for
@@ -150,6 +154,7 @@ def typical_coupling_loss_db(station_type: str) -> float:
 
 
 TYPICAL_ADJACENT_CHANNEL_DBHZ = 142.0
+TYPICAL_ADJACENT_SATELLITE_DBHZ = 100.0
 TYPICAL_CO_CHANNEL_DBHZ = {"C": 96.0, "Ku": 106.0}
 TYPICAL_HPA_C_OVER_IMO_DBHZ = 140.0
 
