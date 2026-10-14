@@ -3,10 +3,11 @@ import { Analysis } from './Analysis'
 import { BudgetPage } from './BudgetPage'
 import { defaultBudgetForm, fromBudgetRequest, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse, ScenarioSummary } from './budgetTypes'
+import { SatmasterCompare } from './SatmasterCompare'
 import { Scenarios } from './Scenarios'
 import { Tabs } from './Tabs'
 
-const SECTIONS = ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии'] as const
+const SECTIONS = ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии', 'Сверка SatMaster'] as const
 type Section = (typeof SECTIONS)[number]
 
 export default function App() {
@@ -40,6 +41,16 @@ export default function App() {
         />
       )}
       {section === 'Анализ' && <Analysis buildRequest={buildRequest} />}
+      {section === 'Сверка SatMaster' && (
+        <SatmasterCompare
+          onOpen={(request) => {
+            setForm(fromBudgetRequest(request))
+            setResponse(null)
+            setActiveScenario(null)
+            setSection('Бюджет линии')
+          }}
+        />
+      )}
       {section === 'Сценарии' && (
         <Scenarios
           buildRequest={buildRequest}

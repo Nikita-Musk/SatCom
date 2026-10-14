@@ -6,6 +6,7 @@ from app.api.v1.budget import router as budget_router
 from app.api.v1.catalog import router as catalog_router
 from app.api.v1.modcods import router as modcods_router
 from app.api.v1.modems import router as modems_router
+from app.api.v1.satmaster import router as satmaster_router
 from app.api.v1.scenarios import router as scenarios_router
 
 app = FastAPI(title="SatCom API", version="0.1.0")
@@ -23,6 +24,7 @@ app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(budget_router, prefix="/api/v1")
 app.include_router(catalog_router, prefix="/api/v1")
 app.include_router(modems_router, prefix="/api/v1")
+app.include_router(satmaster_router, prefix="/api/v1")
 app.include_router(scenarios_router, prefix="/api/v1")
 
 

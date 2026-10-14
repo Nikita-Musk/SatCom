@@ -221,3 +221,7 @@ input::placeholder { color: var(--muted); opacity: 0.7; letter-spacing: 0.04em; 
 ul.candidates { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 13px; }
 ul.candidates li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); }
 .debug-block summary { cursor: pointer; font-weight: 600; }
+
+textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: 12px/1.4 ui-monospace, monospace; resize: vertical; }
+.compare-table td.num, .compare-table th.num { white-space: nowrap; }
+.report-section h4 { margin: 16px 0 6px; font-size: 14px; }

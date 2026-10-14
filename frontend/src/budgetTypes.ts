@@ -431,3 +431,33 @@ export interface NeighbourCandidate {
   separation_deg: number
   east: boolean
 }
+
+// --- сверка с отчётом SatMaster Pro ---------------------------------------------------------
+
+/** printed — погода из отчёта (сравниваются только формулы), itu — наша погода ITU-R с долей SatMaster, sized — доля тоже подбирается. */
+export type SatmasterWeather = 'printed' | 'itu' | 'sized'
+
+export interface ComparisonRow {
+  section: string
+  label: string
+  /** Clear / Rain Up / Rain Dn, Up / Down или пусто для одиночного значения */
+  column: string
+  reported: number
+  ours: number | null
+  difference: number | null
+  tolerance: number
+  ok: boolean
+  /** Причина известного расхождения, которое мы не воспроизводим; пусто у обычной строки */
+  known: string
+}
+
+export interface SatmasterCompareResult {
+  weather: SatmasterWeather
+  title: Record<string, string>
+  rows: ComparisonRow[]
+  mismatches: number
+  known_differences: number
+  notes: string[]
+  request: BudgetRequest
+  budget: BudgetResponse
+}

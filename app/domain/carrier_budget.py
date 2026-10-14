@@ -12,6 +12,7 @@ from typing import Protocol
 from app.calculations.antenna import calculate_antenna_gain
 from app.calculations.cn import combine_cn_db
 from app.calculations.constants import (
+    COSMIC_BACKGROUND_K,
     DEFAULT_LNB_NOISE_FIGURE_DB,
     LIGHT_SPEED_KM_S,
     REFERENCE_TEMPERATURE_K,
@@ -141,6 +142,14 @@ class StationSite:
         return calculate_antenna_gain(
             self.antenna.diameter.meters, self.frequency.ghz, self.antenna.efficiency
         )
+
+    @property
+    def efficiency(self) -> float:
+        """Antenna efficiency; with a typed gain it is what that gain implies for the aperture."""
+        if self.antenna_gain_dbi is None:
+            return self.antenna.efficiency
+        ideal_dbi = calculate_antenna_gain(self.antenna.diameter.meters, self.frequency.ghz, 1.0)
+        return 10 ** ((self.antenna_gain_dbi - ideal_dbi) / 10)
 
 
 @dataclass(frozen=True)
@@ -386,6 +395,11 @@ class Attenuation:
     def precipitation_db(self) -> float:
         """Everything but the gases: rain, clouds and scintillation combined."""
         return self.total_db - self.gaseous_db
+
+    @property
+    def noise_producing_db(self) -> float:
+        """What makes the sky noisy in rain: the absorption of rain and clouds (scintillation only fluctuates the signal)."""
+        return self.rain_db + self.cloud_db
 
 
 @dataclass(frozen=True)
@@ -652,8 +666,11 @@ class CarrierBudget:
             downlink.site.location
         )
         self.antenna_noise_is_automatic = downlink.antenna_noise_temperature_k is None
+        # Шум антенны без космического фона (как печатает SatMaster): фон добавляется в `_system_noise_k`
         self.antenna_noise_k = (
-            calculate_clear_sky_antenna_noise(self._clear_down.gaseous_db, self._surface_k, self.downlink.spillover_noise_k)
+            calculate_clear_sky_antenna_noise(
+                self._clear_down.gaseous_db, self._surface_k, self.downlink.spillover_noise_k, cosmic_background_k=0.0
+            )
             if downlink.antenna_noise_temperature_k is None
             else downlink.antenna_noise_temperature_k
         )
@@ -740,15 +757,18 @@ class CarrierBudget:
             self._clear_up.total_db + site.mispoint_loss_db + site.other_losses_db,
         )
 
-    def _system_noise_k(self, precipitation_attenuation_db: float, surface_temperature_k: float) -> float:
+    def _system_noise_k(self, rain_and_cloud_db: float, surface_temperature_k: float) -> float:
+        """
+        System noise temperature at the LNB input (SatMaster's chain, verified on its reports to 0.05 K in clear sky):
+            T = [ (T_antenna + T_cosmic)/L_rain + T_m·(1 − 1/L_rain) ] / L_c + T0·(1 − 1/L_c) + T_LNB
+        with the coupling (feed) loss L_c: the antenna noise passes through it like the signal, the feed adds its own
+        thermal noise. In rain the absorption L_rain of rain and clouds attenuates the antenna noise and radiates T_m.
+        """
         site = self.downlink.site
         loss = 10 ** (site.coupling_loss_db / 10)
-        inverse_sky = 10 ** (-precipitation_attenuation_db / 10)
-        antenna_k = (
-            self.antenna_noise_k * inverse_sky
-            + surface_temperature_k * (1 - inverse_sky)
-        )
-        return antenna_k + self.downlink.reference_temperature_k * (1 - 1 / loss) + self.downlink.lnb_temperature
+        inverse_sky = 10 ** (-rain_and_cloud_db / 10)
+        antenna_k = (self.antenna_noise_k + COSMIC_BACKGROUND_K) * inverse_sky + surface_temperature_k * (1 - inverse_sky)
+        return antenna_k / loss + self.downlink.reference_temperature_k * (1 - 1 / loss) + self.downlink.lnb_temperature
 
     # --- evaluation ------------------------------------------------------------------
 
@@ -771,6 +791,8 @@ class CarrierBudget:
         }
         t_clear = self._system_noise_k(0.0, surface_k)
         point = self._transponder_point(eirp_up_dbw)
+        xpd_up = self._rain_xpd_db(self.uplink.site, self.uplink_geometry, faded_up, p_up)
+        xpd_down = self._rain_xpd_db(self.downlink.site, self.downlink_geometry, faded_down, p_down)
         cases = tuple(
             self._case(
                 name,
@@ -797,8 +819,8 @@ class CarrierBudget:
             antenna_noise_is_automatic=self.antenna_noise_is_automatic,
             lnb_is_automatic=self.downlink.lnb_is_automatic,
             saturation=self._saturation(clear),
-            uplink_general=self._general(self.uplink.site, self.uplink_geometry, p_up, faded_up),
-            downlink_general=self._general(self.downlink.site, self.downlink_geometry, p_down, faded_down),
+            uplink_general=self._general(self.uplink.site, self.uplink_geometry, p_up, xpd_up),
+            downlink_general=self._general(self.downlink.site, self.downlink_geometry, p_down, xpd_down),
             cases=cases,
             station_power=self._station_power(eirp_up_dbw),
             space_segment=self._space_segment(clear, point[0]),
@@ -853,7 +875,8 @@ class CarrierBudget:
             interference_c_over_i_db(self.uplink.interference.adjacent_satellite_dbhz, nb, ibo_pc),
             # Совместно-канальная помеха идёт тем же путём, что и несущая, и замирает вместе с ней
             interference_c_over_i_db(self.uplink.interference.co_channel_dbhz, nb, ibo_pc_clear),
-            self.uplink.hpa_c_over_imo_dbhz - nb,
+            # C/IMo усилителя — к несущей при его насыщении; на рабочей точке несущая ниже на выходной бэк-офф HPA
+            self.uplink.hpa_c_over_imo_dbhz - nb - self.hpa_backoff.obo_db,
             cross_polar_db[0],
         )
         c_n_up = c_no_up - nb
@@ -865,9 +888,11 @@ class CarrierBudget:
         eirp_pc = tp.eirp_saturation_dbw - obo_pc
 
         # --- downlink ---
-        t_sys = self._system_noise_k(att_down.precipitation_db, surface_k)
+        t_sys = self._system_noise_k(att_down.noise_producing_db, surface_k)
         g_over_t = down_site.gain_dbi - down_site.coupling_loss_db - 10 * math.log10(t_sys)
         noise_increase = 10 * math.log10(t_sys / t_clear)
+        # Деградация нисходящей линии (DND): дополнительное затухание относительно ясного неба + рост шума
+        degradation = att_down.total_db - self._clear_down.total_db + noise_increase
         c_no_down = thermal_c_over_no_dbhz(
             eirp_pc,
             down_site.mispoint_loss_db + self._fspl(down_site, self.downlink_geometry) + att_down.total_db + down_site.other_losses_db,
@@ -910,7 +935,7 @@ class CarrierBudget:
                 - self._clear_down.total_db
                 + down_site.gain_dbi
                 - nb
-                - (att_down.precipitation_db + noise_increase)
+                - degradation
             ),
         )
 
@@ -941,7 +966,7 @@ class CarrierBudget:
                 attenuation=att_down,
                 other_losses_db=down_site.other_losses_db,
                 noise_increase_db=noise_increase,
-                degradation_db=att_down.precipitation_db + noise_increase,
+                degradation_db=degradation,
                 system_noise_k=t_sys,
                 g_over_t_db_k=g_over_t,
                 c_over_no_dbhz=c_no_down,
@@ -994,16 +1019,21 @@ class CarrierBudget:
             uplink_eirp_for_saturation_dbw=e_sat_up,
         )
 
-    def _general(
-        self, site: StationSite, geometry: LinkGeometry, unavailability_pct: float, faded: Attenuation
-    ) -> LegGeneral:
-        availability = 100.0 - unavailability_pct
-        xpd = self.propagation.rain_cross_polar_discrimination_db(
+    def _rain_xpd_db(self, site: StationSite, geometry: LinkGeometry, faded: Attenuation, unavailability_pct: float) -> float:
+        """Cross-polar discrimination in rain (ITU-R P.618) on one leg; +inf without rain."""
+        if faded.rain_db <= 0:
+            return math.inf
+        return self.propagation.rain_cross_polar_discrimination_db(
             site.frequency,
             geometry,
-            PropagationConditions(availability, polarization_tilt_deg=site.polarization_tilt_deg),
+            PropagationConditions(100.0 - unavailability_pct, polarization_tilt_deg=site.polarization_tilt_deg),
             faded.rain_db,
         )
+
+    def _general(
+        self, site: StationSite, geometry: LinkGeometry, unavailability_pct: float, xpd: float
+    ) -> LegGeneral:
+        availability = 100.0 - unavailability_pct
         worst_month_unavailability = worst_month_unavailability_pct(unavailability_pct)
         assert geometry.azimuth is not None
         return LegGeneral(
@@ -1011,7 +1041,7 @@ class CarrierBudget:
             azimuth_deg=geometry.azimuth.degrees,
             distance_km=geometry.slant_range.km,
             delay_s=geometry.slant_range.km / LIGHT_SPEED_KM_S,
-            antenna_efficiency_pct=site.antenna.efficiency * 100,
+            antenna_efficiency_pct=site.efficiency * 100,
             antenna_gain_dbi=site.gain_dbi,
             availability_pct=availability,
             downtime_hours=link_downtime_hours(availability, HOURS_PER_YEAR),

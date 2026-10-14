@@ -7,6 +7,8 @@ import type {
   NeighbourCandidate,
   SatelliteInfo,
   SatelliteProfileData,
+  SatmasterCompareResult,
+  SatmasterWeather,
   ScenarioOut,
   ScenarioSummary,
   SweepParameterInfo,
@@ -102,3 +104,8 @@ export const saveSatelliteProfile = (satelliteId: number, profile: SatelliteProf
 
 export const deleteSatelliteProfile = (satelliteId: number) =>
   call<void>(`/api/v1/satellites/${satelliteId}/profile`, { method: 'DELETE' })
+
+// --- сверка с отчётом SatMaster Pro -----------------------------------------------------------
+
+export const compareSatmaster = (html: string, weather: SatmasterWeather) =>
+  call<SatmasterCompareResult>('/api/v1/satmaster/compare', { method: 'POST', body: { html, weather } })

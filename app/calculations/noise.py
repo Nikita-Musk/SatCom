@@ -128,10 +128,12 @@ def calculate_clear_sky_antenna_noise(
         gaseous_attenuation_db: Gaseous attenuation of the path, dB. Must be >= 0.
         mean_radiating_temp_k: Mean radiating temperature of the atmosphere, K.
         spillover_k: Noise from the ground and feed spillover, K.
-        cosmic_background_k: Cosmic background temperature, K.
+        cosmic_background_k: Cosmic background temperature, K (0 when the noise chain adds it later).
     """
-    validate_non_negative(gaseous_attenuation_db=gaseous_attenuation_db, spillover_k=spillover_k)
-    validate_positive_finite(mean_radiating_temp_k=mean_radiating_temp_k, cosmic_background_k=cosmic_background_k)
+    validate_non_negative(
+        gaseous_attenuation_db=gaseous_attenuation_db, spillover_k=spillover_k, cosmic_background_k=cosmic_background_k
+    )
+    validate_positive_finite(mean_radiating_temp_k=mean_radiating_temp_k)
     inverse_loss = 10 ** (-gaseous_attenuation_db / 10)
     sky = mean_radiating_temp_k * (1 - inverse_loss) + cosmic_background_k * inverse_loss
     return sky + spillover_k

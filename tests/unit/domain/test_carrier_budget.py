@@ -2,6 +2,7 @@ import math
 
 import pytest
 
+from app.calculations.constants import COSMIC_BACKGROUND_K as COSMIC
 from app.domain.antenna import Antenna
 from app.domain.carrier_budget import (
     AvailabilityTarget,
@@ -225,7 +226,8 @@ class TestUplink:
         assert clear.interference.adjacent_channel_db == pytest.approx(142.0 - nb - clear.ibo_per_carrier_db)
         assert clear.interference.adjacent_satellite_db == pytest.approx(120.0 - nb - clear.ibo_per_carrier_db)
         assert clear.interference.co_channel_db == pytest.approx(125.0 - nb - clear.ibo_per_carrier_db)
-        assert clear.interference.intermodulation_db == pytest.approx(140.0 - nb)
+        # C/IMo — к несущей при насыщении усилителя; рабочая точка ниже на его выходной бэк-офф
+        assert clear.interference.intermodulation_db == pytest.approx(140.0 - nb - result.hpa_backoff.obo_db)
 
     def test_combined_c_over_n_plus_i(self, result):
         up = result.case("Clear").uplink
@@ -255,7 +257,7 @@ class TestDownlink:
     def test_clear_sky_system_noise_and_g_over_t(self, result):
         down = result.case("Clear").downlink
         coupling = 10 ** (0.3 / 10)
-        t = 40.0 + 290 * (1 - 1 / coupling) + 290 * (10 ** 0.1 - 1)
+        t = (40.0 + COSMIC) / coupling + 290 * (1 - 1 / coupling) + 290 * (10 ** 0.1 - 1)
         gain = 20 * math.log10(1.8) + 20 * math.log10(12) + 10 * math.log10(0.65) + 20 * math.log10(math.pi * 1e9 / C)
         assert down.system_noise_k == pytest.approx(t)
         assert down.g_over_t_db_k == pytest.approx(gain - 0.3 - 10 * math.log10(t))
@@ -263,14 +265,15 @@ class TestDownlink:
 
     def test_rain_raises_the_system_noise(self, result):
         clear, rain = result.case("Clear").downlink, result.case("Rain Dn").downlink
-        precipitation = rain.attenuation.total_db - rain.attenuation.gaseous_db
-        inverse = 10 ** (-precipitation / 10)
-        antenna_k = 40.0 * inverse + 290.0 * (1 - inverse)
+        absorption = rain.attenuation.rain_db + rain.attenuation.cloud_db  # сцинтилляция шум не создаёт
+        inverse = 10 ** (-absorption / 10)
+        antenna_k = (40.0 + COSMIC) * inverse + 290.0 * (1 - inverse)
         coupling = 10 ** (0.3 / 10)
-        expected_t = antenna_k + 290 * (1 - 1 / coupling) + 290 * (10 ** 0.1 - 1)
+        expected_t = antenna_k / coupling + 290 * (1 - 1 / coupling) + 290 * (10 ** 0.1 - 1)
         assert rain.system_noise_k == pytest.approx(expected_t)
         assert rain.noise_increase_db == pytest.approx(10 * math.log10(expected_t / clear.system_noise_k))
-        assert rain.degradation_db == pytest.approx(precipitation + rain.noise_increase_db)
+        extra_fade = rain.attenuation.total_db - clear.attenuation.total_db
+        assert rain.degradation_db == pytest.approx(extra_fade + rain.noise_increase_db)
         assert rain.g_over_t_db_k == pytest.approx(clear.g_over_t_db_k - rain.noise_increase_db)
 
     def test_downlink_c_over_no(self, result):

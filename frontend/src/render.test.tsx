@@ -6,12 +6,14 @@ import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInp
 import { BudgetPage } from './BudgetPage'
 import { BudgetReportView } from './BudgetReportView'
 import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
-import type { BudgetResponse } from './budgetTypes'
+import type { BudgetResponse, SatmasterCompareResult } from './budgetTypes'
 import { formatSlot, PlacePicker, SatellitePicker } from './CatalogPickers'
 import { Chart } from './Chart'
 import budgetResponse from './fixtures/budget-response.json'
+import { CompareReport, SatmasterCompare } from './SatmasterCompare'
 import { Scenarios } from './Scenarios'
 import budgetSolution from './fixtures/budget-solution.json'
+import satmasterCompare from './fixtures/satmaster-compare.json'
 
 const noop = () => {}
 const response = budgetResponse as BudgetResponse
@@ -266,9 +268,9 @@ describe('analysis and scenarios sections', () => {
     expect(html).toContain('Обновить «Шлюз»')
   })
 
-  it('the application has all four sections', () => {
+  it('the application has all five sections', () => {
     const html = renderToString(<App />)
-    for (const name of ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии']) expect(html).toContain(name)
+    for (const name of ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии', 'Сверка SatMaster']) expect(html).toContain(name)
   })
 })
 
@@ -655,5 +657,39 @@ describe('neighbours: the typical ones and the search in the catalogue', () => {
     expect(html).toContain('−2° (типовой сосед)')
     expect(html).toContain('+2° (типовой сосед)')
     expect(html).toContain('Csat/ASIo')
+  })
+})
+
+describe('comparison with a SatMaster report', () => {
+  const result = satmasterCompare as unknown as SatmasterCompareResult
+
+  it('asks for a file or text, offers the three modes and explains the chosen one', () => {
+    const html = text(renderToString(<SatmasterCompare onOpen={noop} />))
+    for (const part of ['Файл отчёта', 'текст страницы', 'Погода из отчёта', 'Погода ITU-R', 'Всё считает программа', 'Сверить'])
+      expect(html, part).toContain(part)
+    expect(html).toContain('допуск — округление печати'.slice(0, 0) + 'Погоду считает наша модель ITU-R')
+  })
+
+  it('cannot start without a report', () => {
+    const html = renderToString(<SatmasterCompare onOpen={noop} />)
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Сверить/)
+  })
+
+  it('shows the verdict, the tables of the report and the status of every row', () => {
+    const html = text(renderToString(<CompareReport result={result} onlyBad={false} onOnlyBad={noop} />))
+    expect(html).toContain('Расхождения: 1 из')
+    for (const section of ['Uplink Calculation', 'Downlink Calculation', 'Totals per Carrier (End-to-End)', 'Space Segment Utilization'])
+      expect(html, section).toContain(section)
+    expect(html).toContain('cell-bad')
+    expect(html).toContain('известное расхождение')
+    expect(html).toContain('Известное расхождение: SatMaster считает XPD')
+  })
+
+  it('can be narrowed to the differences', () => {
+    const all = text(renderToString(<CompareReport result={result} onlyBad={false} onOnlyBad={noop} />))
+    const narrow = text(renderToString(<CompareReport result={result} onlyBad onOnlyBad={noop} />))
+    expect((narrow.match(/<tr/g) ?? []).length).toBeLessThan(10)
+    expect((all.match(/<tr/g) ?? []).length).toBeGreaterThan(150)
+    expect(narrow).not.toContain('Gain 1m^2')
   })
 })

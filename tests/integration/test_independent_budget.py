@@ -166,11 +166,14 @@ class TestDownlink:
         loss = 10 ** (0.3 / 10)
         for case in body["cases"]:
             down = case["downlink"]
-            precipitation_db = down["attenuation"]["total_db"] - down["attenuation"]["gaseous_db"]
-            inverse = 10 ** (-precipitation_db / 10)
-            sky = 48.0 * inverse + 280.0 * (1 - inverse)
-            t_sys = sky + 290.0 * (1 - 1 / loss) + lnb
-            assert down["system_noise_k"] == pytest.approx(t_sys, abs=0.15), case["name"]
+            # дождь и облака поглощают и излучают; сцинтилляция шум не создаёт; антенный шум проходит через фидер
+            # вместе с космическим фоном, а фидер добавляет свой тепловой шум
+            absorption_db = down["attenuation"]["rain_db"] + down["attenuation"]["cloud_db"]
+            inverse = 10 ** (-absorption_db / 10)
+            sky = (48.0 + 2.725) * inverse + 280.0 * (1 - inverse)
+            t_sys = sky / loss + 290.0 * (1 - 1 / loss) + lnb
+            # затухания в ответе округлены до 0.01 дБ (дождь и облака — каждое отдельно): ≈ 0.4 К на 0.01 дБ
+            assert down["system_noise_k"] == pytest.approx(t_sys, abs=0.5), case["name"]
             assert down["g_over_t_db_k"] == pytest.approx(gain - 0.3 - db(t_sys), abs=0.01), case["name"]
 
     def test_noise_increase_and_degradation(self, pair):
@@ -180,8 +183,8 @@ class TestDownlink:
             down = case["downlink"]
             increase = db(down["system_noise_k"] / clear_noise)
             assert down["noise_increase_db"] == pytest.approx(increase, abs=0.012)
-            precipitation = down["attenuation"]["total_db"] - down["attenuation"]["gaseous_db"]
-            assert down["degradation_db"] == pytest.approx(precipitation + increase, abs=0.012)
+            extra_fade = down["attenuation"]["total_db"] - body["cases"][0]["downlink"]["attenuation"]["total_db"]
+            assert down["degradation_db"] == pytest.approx(extra_fade + increase, abs=0.012)
 
     def test_downlink_carrier_to_noise(self, pair):
         request, body = pair
@@ -204,7 +207,9 @@ class TestInterferenceAndTotals:
         # совмещённая помеха идёт тем же путём, что и несущая: её back-off — в ясную погоду, она не замирает вместе с несущей
         for case in body["cases"]:
             assert case["uplink"]["interference"]["co_channel_db"] == pytest.approx(112.0 - nb - clear["uplink"]["ibo_per_carrier_db"], abs=0.012)
-        assert up["interference"]["intermodulation_db"] == pytest.approx(138.0 - nb, abs=0.012)
+        # C/IMo относится к насыщению усилителя, а несущая ниже его на выходной бэк-офф HPA
+        hpa_obo = body["station_power"]["hpa_output_backoff_db"]
+        assert up["interference"]["intermodulation_db"] == pytest.approx(138.0 - nb - hpa_obo, abs=0.012)
         assert down["interference"]["intermodulation_db"] == 20.0
 
     def test_totals_are_the_sums_of_noise_powers(self, pair):
