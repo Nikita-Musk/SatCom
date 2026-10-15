@@ -98,7 +98,7 @@ def render_report(request: dict, body: dict, *, polarization=("Vertical", "Horiz
         ("Frequency", up_site["frequency_ghz"], down_site["frequency_ghz"], "", "GHz"),
         ("Polarization", polarization[0], polarization[1], ""),
         ("Rain model", "ITU-R", "ITU-R", ""),
-        ("Rain zone or mm/h", "34.2", "34.2"),
+        ("Rain zone or mm/h", "35.8", "35.8"),  # R0.01 по карте P.837-6 для 50N 30E
         ("Overall availability (average year)", f(request["availability"]["overall_pct"], 4), "AUTO", "", "%"),
         ("Antenna aperture", up_site["antenna_diameter_m"], down_site["antenna_diameter_m"], "", "metres"),
         ("Antenna efficiency or gain (+ or - prefix)", f(up_site["antenna_efficiency"] * 100), "+" + f(down_site["antenna_gain_dbi"]), "", "% or dBi"),
@@ -390,6 +390,15 @@ class TestRoundTrip:
         assert itu.response is not None and itu.response.mode == "sized"
         assert math.isfinite(sized.response.station_power.hpa_power_w)
 
+    def test_a_rain_rate_typed_in_satmaster_is_used_and_said(self, synthetic):
+        request, body = synthetic
+        mapped = compare(parse_report(render_report(request, body)), "itu")
+        assert not any("вручную" in note for note in mapped.notes)
+        typed_text = render_report(request, body).replace("<td>35.8<td>35.8", "<td>80<td>80")
+        typed = compare(parse_report(typed_text), "itu")
+        assert any("вручную" in note and "80" in note for note in typed.notes)
+        assert typed.response.cases[1].uplink.attenuation.rain_db > mapped.response.cases[1].uplink.attenuation.rain_db * 1.3
+
     def test_the_xpd_of_satmaster_is_a_known_difference_not_a_failure(self, synthetic_report):
         comparison = compare(synthetic_report, "itu")
         assert {r.label for r in comparison.known_differences} <= {"XPD during rain"}
@@ -457,6 +466,11 @@ def beyond_the_model(report) -> bool:
     return report.number("Link Input Parameters", "Overall availability (average year)") > 99.99 and not is_loading_plan(report)
 
 
+def link_is_hopeless(report) -> bool:
+    """SatMaster printed margins of tens of decibels below zero: the link cannot be closed by any power (interference-limited)."""
+    return any(report.number("Totals per Carrier (End-to-End)", "Excess margin", i) < -20 for i in range(3))
+
+
 def link_does_not_close(report) -> bool:
     """SatMaster stopped at the power of the transponder and printed a negative margin: its availability split is arbitrary."""
     return any(report.number("Totals per Carrier (End-to-End)", "Excess margin", i) < -0.005 for i in range(3))
@@ -487,6 +501,10 @@ class TestRealReports:
             with pytest.raises(ReportError, match="above 99.99"):
                 compare(report, "itu")
             return
+        if link_is_hopeless(report):
+            with pytest.raises(ValueError, match="cannot be reached"):
+                compare(report, "itu")
+            return
         comparison = compare(report, "itu")
         if is_loading_plan(report):
             # число несущих задано: мощность — из плана загрузки (1/N), доступность SatMaster доходит до 99.9996 %, у нас до 99.99 %
@@ -503,6 +521,10 @@ class TestRealReports:
         report = self.load(path)
         if beyond_the_model(report):
             with pytest.raises(ReportError, match="above 99.99"):
+                compare(report, "sized")
+            return
+        if link_is_hopeless(report):
+            with pytest.raises(ValueError, match="cannot be reached"):
                 compare(report, "sized")
             return
         comparison = compare(report, "sized")

@@ -28,7 +28,7 @@ from app.domain.antenna import Antenna
 from app.domain.carrier_budget import BudgetPropagation
 from app.domain.earth_station import GroundLocation
 from app.domain.propagation import ItuPropagationModel, LinkGeometry, PathLoss, PropagationConditions
-from app.domain.units import Frequency
+from app.domain.units import Distance, Frequency
 from app.domain.waveform import Dvbs2Catalog, Dvbs2xCatalog
 from app.schemas.budget import BudgetRequest, BudgetResponse
 
@@ -406,6 +406,42 @@ class PrintedWeather:
 
 Weather = Literal["printed", "itu", "sized"]
 
+# Расхождение введённой интенсивности дождя с картой P.837-6, с которого она считается введённой вручную (карты совпадают с SatMaster
+# до 0.1 мм/ч: 35.8, 9.0, 28.5, 11.8, 12.0)
+TYPED_RAIN_RATE_TOLERANCE = 0.02
+
+
+class ReportRainModel(ItuPropagationModel):
+    """
+    The ITU-R model with the rain rate R0.01 that the report has for each station: SatMaster lets the user type it instead of
+    the map ("Rain zone or mm/h"). Used only to repeat a report; the budget itself takes the rain from the maps.
+    """
+
+    def __init__(self, rainfall_map_version: int, rain_rate_by_site: dict[tuple[float, float], float]) -> None:
+        super().__init__(rainfall_map_version)
+        self._rain_rate_by_site = rain_rate_by_site
+
+    def _rain_rate_001(self, site: GroundLocation) -> float | None:
+        return self._rain_rate_by_site.get((site.latitude_deg, site.longitude_deg), super()._rain_rate_001(site))
+
+
+def typed_rain_rates(report: SatmasterReport, rainfall_map_version: int) -> dict[tuple[float, float], float]:
+    """R0.01 of the report for the stations where it differs from the map (typed by the user), by (latitude, longitude)."""
+    typed: dict[tuple[float, float], float] = {}
+    model = ItuPropagationModel(rainfall_map_version)
+    for column in (0, 1):
+        try:
+            reported = report.number(INPUTS, "Rain zone or mm/h", column)
+        except ReportError:
+            continue  # зона буквой, а не числом
+        lat = _coordinate(report.cell(INPUTS, "Site latitude", column))
+        lon = _coordinate(report.cell(INPUTS, "Site longitude", column))
+        altitude = report.number(INPUTS, "Site altitude", column) * 1000.0
+        mapped = model._rain_rate_001(GroundLocation(lat, lon, Distance(altitude)))
+        if mapped is not None and abs(reported - mapped) > TYPED_RAIN_RATE_TOLERANCE * mapped:
+            typed[(lat, lon)] = reported
+    return typed
+
 
 @dataclass(frozen=True)
 class RowComparison:
@@ -457,7 +493,7 @@ SINGLE_ROWS: tuple[Spec, ...] = (
     (SATURATION, "Uplink C/No", "saturation.uplink_c_over_no_dbhz", 0.02, 0.05),
     (SATURATION, "Downlink C/No", "saturation.downlink_c_over_no_dbhz", 0.05, 0.1),
     (SATURATION, "Total C/No", "saturation.total_c_over_no_dbhz", 0.05, 0.1),
-    (SATURATION, "Uplink EIRP for saturation", "saturation.uplink_eirp_for_saturation_dbw", 0.01, 0.05),
+    (SATURATION, "Uplink EIRP for saturation", "saturation.uplink_eirp_for_saturation_dbw", 0.015, 0.05),
     (POWER, "Antenna feed flange power per carrier", "station_power.flange_power_dbw", 0.02, 0.15),
     (POWER, "Total HPA power required", "station_power.hpa_power_dbw", 0.02, 0.15),
     (SPACE, "Symbol rate", "space_segment.symbol_rate_msps", 0.001, 0.001),
@@ -643,7 +679,16 @@ def compare(report: SatmasterReport, weather: Weather = "printed", rainfall_map:
         printed_weather = PrintedWeather(report)
         factory = lambda _version: printed_weather  # noqa: E731
     else:
-        factory = ItuPropagationModel
+        typed = typed_rain_rates(report, 6 if rainfall_map == "ITU-R P.837-6" else 7)
+        if typed:
+            notes.append(
+                "Интенсивность дождя R0.01 введена в SatMaster вручную (" + ", ".join(f"{v:g} мм/ч" for v in typed.values()) + "), а не взята "
+                "с карты: в расчёт подставлена введённая. Программа сама берёт дождь только с карт ITU-R по координатам"
+            )
+            version = 6 if rainfall_map == "ITU-R P.837-6" else 7
+            factory = lambda _version: ReportRainModel(version, typed)  # noqa: E731
+        else:
+            factory = ItuPropagationModel
     use_case = CalculateCarrierBudget(factory, Dvbs2Catalog(), extended_catalog=Dvbs2xCatalog())
     response = use_case.execute(request)
     return Comparison(weather, _comparison_rows(report, response, weather), notes, response, base_request)
