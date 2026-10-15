@@ -246,8 +246,8 @@ class TestAutomaticBackoff:
     def test_a_given_output_back_off_gets_its_input_back_off_from_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"]["obo_total_db"] = 2.9
         d = post(client, automatic)["derived"]
-        # кривая TWTA с одной несущей (SatMaster Pro): OBO 1 ↔ IBO 4.96 и OBO 5 ↔ IBO 11.18
-        assert d["transponder_backoff_source"] == "curve" and d["transponder_ibo_db"] == pytest.approx(4.96 + 1.9 / 4 * (11.18 - 4.96), abs=0.01)
+        # кривая TWTA с одной несущей (SatMaster Pro): OBO 1 ↔ IBO 4.96, OBO 3 ↔ 8.56
+        assert d["transponder_backoff_source"] == "curve" and d["transponder_ibo_db"] == pytest.approx(4.96 + 0.95 * (8.56 - 4.96), abs=0.01)
 
     def test_an_unknown_transponder_type_is_rejected(self, client, automatic):
         automatic["satellite"]["transponder"]["type"] = "KLYSTRON"

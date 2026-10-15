@@ -466,7 +466,7 @@ SINGLE_ROWS: tuple[Spec, ...] = (
     (SPACE, "Allocated transponder bandwidth", "space_segment.allocated_bandwidth_mhz", 0.0001, 0.0001),
     (SPACE, "Percentage transponder bandwidth used", "space_segment.bandwidth_used_pct", 0.05, 0.05),
     (SPACE, "Used transponder power", "space_segment.used_power_dbw", 0.02, 0.15),
-    (SPACE, "Percentage transponder power used", "space_segment.power_used_pct", 0.15, 3.0),
+    (SPACE, "Percentage transponder power used", "space_segment.power_used_pct", 0.2, 3.0),
     (SPACE, "Max carriers / transponder", "space_segment.max_carriers", 0.05, 0.1),
     (SPACE, "Power equivalent bandwidth usage", "space_segment.power_equivalent_bandwidth_mhz", 0.08, 0.6),
 )

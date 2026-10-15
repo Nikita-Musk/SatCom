@@ -537,9 +537,9 @@ class TestLtwta:
             data = minimal()
             data["satellite"]["transponder"] |= {"type": kind, "obo_total_db": 3.0, "carriers": 1}
             results[kind] = post(client, data)["derived"]["transponder_ibo_db"]
-        # одна несущая (SatMaster Pro): LTWTA 6.19 (OBO 3 ↔ IBO), TWTA 8.07 (между точками OBO 1 ↔ 4.96 и 5 ↔ 11.18), SSPA 4.61
+        # одна несущая (SatMaster Pro, отчёты 42, 66, 65): IBO при OBO 3 дБ — LTWTA 6.19, TWTA 8.56, SSPA 4.81
         assert results["LTWTA"] == pytest.approx(6.19, abs=0.01)
-        assert results["TWTA"] == pytest.approx(8.07, abs=0.01) and results["SSPA"] == pytest.approx(4.61, abs=0.01)
+        assert results["TWTA"] == pytest.approx(8.56, abs=0.01) and results["SSPA"] == pytest.approx(4.81, abs=0.01)
         assert results["SSPA"] < results["LTWTA"] < results["TWTA"]
 
     def test_ltwta_is_not_an_amplifier_of_the_station(self, client):

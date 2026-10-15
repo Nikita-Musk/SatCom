@@ -53,7 +53,7 @@ class TestResolveBackoff:
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), obo_db=3.0)
         assert b.source == "curve" and b.ibo_db == pytest.approx(6.29)
         one = resolve_backoff("TWTA", modcod("QPSK", "3/4"), obo_db=3.0, carriers=1)
-        assert one.source == "curve" and one.ibo_db == pytest.approx(4.96 + 2 / 4 * (11.18 - 4.96))  # между OBO 1 и 5
+        assert one.source == "curve" and one.ibo_db == pytest.approx(8.56)  # отчёт 66: TWTA, одна несущая, OBO 3
 
     def test_only_ibo_given_uses_the_characteristic(self):
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), ibo_db=6.29)
