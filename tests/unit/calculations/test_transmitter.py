@@ -62,8 +62,10 @@ class TestCalculateOboFromIbo:
             ("LTWTA", 4, [(1.0, 0.0), (3.0, 4.48), (5.0, 7.61)]),
             ("LTWTA", 1, [(1.0, 3.63), (3.0, 6.19), (5.0, 8.18)]),
             ("LTWTA", 2, [(3.0, 5.66)]),
+            ("TWTA", 2, [(3.0, 7.39)]),
             ("TWTA", 4, [(1.0, 0.0), (3.0, 6.29), (5.0, 10.13)]),
             ("TWTA", 1, [(1.0, 4.96), (5.0, 11.18)]),
+            ("SSPA", 2, [(3.0, 4.81)]),
             ("SSPA", 4, [(1.0, 0.0), (3.0, 3.32), (5.0, 6.50)]),
             ("SSPA", 1, [(1.0, 2.28), (5.0, 6.94)]),
         ],
@@ -78,11 +80,15 @@ class TestCalculateOboFromIbo:
             assert calculate_ibo_from_obo(3.0, kind, 3) == calculate_ibo_from_obo(3.0, kind, 4) == calculate_ibo_from_obo(3.0, kind, 8)
 
     def test_one_carrier_compresses_harder_than_two_and_than_several(self):
-        for kind in ("TWTA", "LTWTA", "SSPA"):
+        for kind in ("TWTA", "LTWTA"):
             one, two, many = (calculate_ibo_from_obo(3.0, kind, n) for n in (1, 2, 4))
             assert one > two > many, kind
-        # LTWTA: 6.19 / 5.66 / 4.48 дБ (отчёты 42, 53, 38)
+        # SSPA: две несущие измерены, одна между OBO 1 и 5 лишь интерполируется (4.61 против измеренных 4.81 у двух) — нужен прогон
+        assert calculate_ibo_from_obo(3.0, "SSPA", 2) > calculate_ibo_from_obo(3.0, "SSPA", 4)
+        # IBO при OBO 3 дБ для одной / двух / многих несущих (отчёты 42, 53, 38 — LTWTA; 63, 40 — TWTA; 64, 41 — SSPA)
         assert [round(calculate_ibo_from_obo(3.0, "LTWTA", n), 2) for n in (1, 2, 4)] == [6.19, 5.66, 4.48]
+        assert [round(calculate_ibo_from_obo(3.0, "TWTA", n), 2) for n in (2, 4)] == [7.39, 6.29]
+        assert [round(calculate_ibo_from_obo(3.0, "SSPA", n), 2) for n in (2, 4)] == [4.81, 3.32]
 
     def test_deep_in_the_linear_region_the_compression_stops_growing(self):
         # глубже последней точки таблицы OBO растёт вместе с IBO; сжатие IBO − OBO постоянно

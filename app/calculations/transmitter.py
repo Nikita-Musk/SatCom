@@ -13,7 +13,7 @@ from app.calculations.constants import (
     AMPLIFIER_OBO_TO_IBO_MANY_CARRIERS,
     AMPLIFIER_OBO_TO_IBO_ONE_CARRIER,
     RECOMMENDED_IBO_DB,
-    TWO_CARRIERS_WEIGHT,
+    TWO_CARRIERS_IBO_AT_OBO_3,
 )
 
 
@@ -102,9 +102,11 @@ def _curve(amplifier_type: str, carrier_class: str) -> tuple[tuple[float, ...], 
         knots = {k: v for k, v in one.items()}
     elif carrier_class == "many":
         knots = {k: v for k, v in many.items()}
-    else:  # две несущие: между одной и многими, по узлам обеих кривых (сумма кусочно-линейных — кусочно-линейна)
+    else:  # две несущие: разность одной и многих с весом, при котором кривая проходит через измеренную точку при OBO 3
+        many_at_3, one_at_3 = _ibo_at_obo(3.0, many), _ibo_at_obo(3.0, one)
+        weight = (TWO_CARRIERS_IBO_AT_OBO_3[amplifier_type] - many_at_3) / (one_at_3 - many_at_3)
         knots = {
-            obo: _ibo_at_obo(obo, many) + TWO_CARRIERS_WEIGHT * (_ibo_at_obo(obo, one) - _ibo_at_obo(obo, many))
+            obo: _ibo_at_obo(obo, many) + weight * (_ibo_at_obo(obo, one) - _ibo_at_obo(obo, many))
             for obo in sorted(set(one) | set(many))
         }
     obos = sorted(knots)
