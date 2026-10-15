@@ -197,6 +197,17 @@ describe('availability: a number is a hard requirement, empty is AUTO', () => {
     expect(missingRequired({ ...defaultBudgetForm, overall_availability_pct: '' })).toEqual([])
   })
 
+  it('empty availability with a typed number of carriers is a loading plan: no power is needed', () => {
+    const empty: BudgetForm = { ...defaultBudgetForm, overall_availability_pct: '' }
+    expect(solveProblem(empty)).toMatch(/число несущих/)
+    expect(solveProblem({ ...empty, carriers: '4' })).toBe('')
+    const request = toBudgetRequest({ ...empty, carriers: '4' })
+    expect(request.satellite.transponder.carriers).toBe(4)
+    expect(request.availability.overall_pct).toBeUndefined()
+    expect(request.uplink.eirp_dbw).toBeUndefined()
+    expect(request.uplink.hpa_power_w).toBeUndefined()
+  })
+
   it('empty means AUTO: no value is sent and the server finds the maximal availability', () => {
     const request = toBudgetRequest({ ...withPower, overall_availability_pct: '' })
     expect(request.availability.overall_pct).toBeUndefined()

@@ -380,6 +380,8 @@ const ASSUMPTION_LABELS: Record<string, string> = {
   type: 'Усилитель транспондера',
   carriers: 'Несущих в транспондере (по занятой полосе)',
   operating_point: 'Рабочая точка транспондера',
+  load_plan: 'План загрузки транспондера',
+  eirp_dbw: 'EIRP несущей (по плану загрузки)',
   ibo_total_db: 'Input back-off total',
   obo_total_db: 'Output back-off total',
   station_xpd_db: 'XPD антенны станции (повторное использование частот)',

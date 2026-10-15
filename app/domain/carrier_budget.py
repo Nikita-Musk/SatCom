@@ -19,7 +19,7 @@ from app.calculations.constants import (
     REFERENCE_TEMPERATURE_K,
 )
 from app.calculations.fspl import calculate_fspl
-from app.calculations.multi_carrier import c_over_im_at_obo_db
+from app.calculations.multi_carrier import c_over_im_at_ibo_db
 from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_from_ibo
 from app.calculations.noise import (
     calculate_clear_sky_antenna_noise,
@@ -237,10 +237,8 @@ class TransponderSpec:
     # В режиме balanced: не глубже этого OBO (типовая точка транспондера): если линии нужно меньше мощности, остаток
     # остаётся у транспондера (PEB меньше полосы), а не уводит его в глубокий back-off
     balanced_obo_ceiling_db: float | None = None
-    # Одна несущая в транспондере: связь IBO ↔ OBO по замеренной характеристике одной несущей (сжатие сильнее, чем при нескольких)
-    single_carrier: bool = False
-    # Сколько несущих в транспондере: от этого зависит C/IM (4.9 дБ на декаду числа несущих), если он не задан
-    carrier_count: int = 2
+    # Сколько несущих в транспондере: от этого зависит связь IBO ↔ OBO (классы: одна, две, три и больше)
+    carrier_count: int = 4
 
     def __post_init__(self) -> None:
         validate_finite(
@@ -657,7 +655,7 @@ class CarrierBudget:
             carrier.modcod,
             transponder.ibo_total_db,
             transponder.obo_total_db,
-            transponder.single_carrier,
+            transponder.carrier_count,
         )
         if transponder.backoff_is_typical and self.transponder_backoff.source == "input":
             self.transponder_backoff = replace(self.transponder_backoff, source="typical")
@@ -721,7 +719,7 @@ class CarrierBudget:
         ibo_balanced = ibo_carrier + 10 * math.log10(share)
         floor = self.transponder_backoff.ibo_db if tp.balanced_floor_at_modcod else 0.0
         deepest = (
-            max(floor, calculate_ibo_from_obo(tp.balanced_obo_ceiling_db, tp.kind, tp.single_carrier))
+            max(floor, calculate_ibo_from_obo(tp.balanced_obo_ceiling_db, tp.kind, tp.carrier_count))
             if tp.balanced_obo_ceiling_db is not None
             else math.inf
         )
@@ -732,10 +730,10 @@ class CarrierBudget:
             ibo_total, source = floor, "power_limited"
         else:
             ibo_total, source = ibo_balanced, "balanced"
-        backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind, tp.single_carrier), source)
+        backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind, tp.carrier_count), source)
         if tp.c_over_im_db is not None or not tp.c_over_im_follows_back_off:
             return backoff, tp.c_over_im_db
-        return backoff, c_over_im_at_obo_db(backoff.obo_db, tp.kind, tp.carrier_count)
+        return backoff, c_over_im_at_ibo_db(backoff.ibo_db, tp.kind)
 
     def _cross_polar_c_over_i_db(
         self, site: StationSite, geometry: LinkGeometry, faded: Attenuation, unavailability_pct: float
@@ -756,6 +754,18 @@ class CarrierBudget:
         return calculate_fspl(site.frequency.ghz, geometry.slant_range.km)
 
     # --- static quantities -----------------------------------------------------------
+
+    def planned_load_eirp_dbw(self) -> float:
+        """
+        Clear-sky EIRP of a carrier in a loading plan: N equal carriers (the number of the transponder) each take 1/N of the
+        power of the transponder, so the carrier's input back-off is the transponder's plus 10·lg N. The operating point of
+        the transponder is the given or the fixed one, not the one that follows the link.
+        """
+        return (
+            self.uplink_eirp_for_saturation_dbw
+            - self.transponder_backoff.ibo_db
+            - 10 * math.log10(self.transponder.carrier_count)
+        )
 
     @property
     def uplink_eirp_for_saturation_dbw(self) -> float:

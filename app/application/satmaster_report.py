@@ -228,6 +228,11 @@ def rain_temperature_k(report: SatmasterReport) -> float | None:
     return float((antenna_part - (antenna_k - ground_k + COSMIC_BACKGROUND_K) * (1 - fade) - ground_k) / fade)
 
 
+def is_loading_plan(report: SatmasterReport) -> bool:
+    """The carriers are typed and the HPA power is MIN: SatMaster plans the load (1/N of the power) and finds the availability."""
+    return not report.is_auto(SATELLITE, "Carriers per transponder") and report.cell(INPUTS, "Required HPA power").strip().upper() == "MIN"
+
+
 def request_from_report(
     report: SatmasterReport,
     *,
@@ -235,13 +240,16 @@ def request_from_report(
     own_antenna_noise: bool = False,
     report_rain_temperature: bool = True,
     own_backoff: bool = False,
+    own_availability: bool = False,
 ) -> tuple[BudgetRequest, list[str]]:
     """
     The request that repeats the report, and the notes about what the budget cannot repeat (ALC, pilots, …).
     The uplink power is sized when the report asks for MIN, otherwise it is the power the report gives. The antenna
     noise is the report's number, or (own_antenna_noise) left AUTO to be calculated by the program; the rain temperature
     is the one the report implies, or (report_rain_temperature=False) the program's own. An IBO that the report left AUTO
-    is taken from the report as printed, or (own_backoff) found by the program from the amplifier characteristic.
+    is taken from the report as printed, or (own_backoff) found by the program from the amplifier characteristic. With
+    own_availability the availability is left AUTO: for a typed number of carriers SatMaster takes the power from the
+    loading plan and prints the highest availability that power allows (see `is_loading_plan`).
     """
     notes: list[str] = []
     standard, modulation, fec = _modcod(report)
@@ -320,9 +328,13 @@ def request_from_report(
     }
     longitude = _coordinate(report.cell(SATELLITE, "Satellite longitude"))
     overall = report.number(INPUTS, "Overall availability (average year)")
-    if overall > MAX_OVERALL_AVAILABILITY_PCT:  # печатная погода от доступности не зависит, но запрос должен пройти проверку
-        notes.append(f"Общая доступность отчёта {overall:g} % выше {MAX_OVERALL_AVAILABILITY_PCT} %: в запросе она ограничена")
-    availability: dict[str, float] = {"overall_pct": min(overall, MAX_OVERALL_AVAILABILITY_PCT)}
+    availability: dict[str, float] = {}
+    if own_availability:
+        notes.append("Число несущих задано, мощность HPA — MIN: SatMaster берёт мощность из плана загрузки (1/N), доступность ищется")
+    else:
+        if overall > MAX_OVERALL_AVAILABILITY_PCT:  # печатная погода от доступности не зависит, но запрос должен пройти проверку
+            notes.append(f"Общая доступность отчёта {overall:g} % выше {MAX_OVERALL_AVAILABILITY_PCT} %: в запросе она ограничена")
+        availability = {"overall_pct": min(overall, MAX_OVERALL_AVAILABILITY_PCT)}
     request = BudgetRequest.model_validate(
         {
             "uplink": uplink,
@@ -597,15 +609,19 @@ def compare(report: SatmasterReport, weather: Weather = "printed", rainfall_map:
         own_antenna_noise=weather != "printed",
         report_rain_temperature=weather != "sized",
         own_backoff=weather != "printed",
+        own_availability=weather != "printed" and is_loading_plan(report),
     )
-    if weather != "printed" and report.number(INPUTS, "Overall availability (average year)") > MAX_OVERALL_AVAILABILITY_PCT:
+    plan = weather != "printed" and is_loading_plan(report)
+    if not plan and weather != "printed" and report.number(INPUTS, "Overall availability (average year)") > MAX_OVERALL_AVAILABILITY_PCT:
         raise ReportError(
             f"The overall availability of the report is above {MAX_OVERALL_AVAILABILITY_PCT} %, outside the ITU-R P.618 range: "
             "compare it with the printed weather"
         )
     base_request = request.model_copy(deep=True)
     split = (report.number(GENERAL, "Availability (average year)", 0), report.number(GENERAL, "Availability (average year)", 1))
-    if weather == "itu" and max(split) > MAX_MODEL_AVAILABILITY_PCT:
+    if plan:
+        pass  # доступность и её разбиение ищет программа (план загрузки)
+    elif weather == "itu" and max(split) > MAX_MODEL_AVAILABILITY_PCT:
         notes.append(
             f"Доля доступности SatMaster ({split[0]} / {split[1]} %) выходит за область ITU-R P.618 (до "
             f"{MAX_MODEL_AVAILABILITY_PCT} %): делим доступность сами"

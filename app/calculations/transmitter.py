@@ -1,5 +1,6 @@
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -9,12 +10,10 @@ from app.validation.validators import (
 )
 from app.calculations.dvbs2x import DVBS2X_NEW_MODCODS, recommended_ibo_s2x_db
 from app.calculations.constants import (
+    AMPLIFIER_OBO_TO_IBO_MANY_CARRIERS,
+    AMPLIFIER_OBO_TO_IBO_ONE_CARRIER,
     RECOMMENDED_IBO_DB,
-    LTWTA_IBO_OBO,
-    LTWTA_SINGLE_CARRIER_IBO_OBO,
-    TWTA_IBO_OBO,
-    TWTA_SINGLE_CARRIER_IBO_OBO,
-    SSPA_IBO_OBO
+    TWO_CARRIERS_WEIGHT,
 )
 
 
@@ -79,89 +78,87 @@ def get_recommended_ibo(modulation: str, fec_rate: str) -> float:
         f"Available: {list(RECOMMENDED_IBO_DB.keys()) + list(DVBS2X_NEW_MODCODS.keys())}"
     )
 
-def _interpolate_ibo_obo(ibo_db: float, table: dict[float, float]) -> float:
-    """
-    Linearly interpolate OBO from IBO using amplifier characteristic table.
+def _carrier_class(carriers: int) -> str:
+    """The characteristic depends on the carriers in the amplifier in three classes: one, two, three and more."""
+    if carriers < 1:
+        raise ValueError("carriers must be at least 1")
+    return "one" if carriers == 1 else "two" if carriers == 2 else "many"
 
-    Args:
-        ibo_db: Input Back-Off in dB.
-        table: IBO→OBO lookup table for specific amplifier type.
 
-    Returns:
-        Output Back-Off in dB.
-    """
-    keys = sorted(table)
-    if ibo_db > keys[-1]:
-        # Глубже таблицы усилитель работает в линейной области: OBO растёт на столько же, на сколько IBO (потеря на сжатии постоянна)
-        return table[keys[-1]] + (ibo_db - keys[-1])
-    return float(np.interp(ibo_db, keys, [table[k] for k in keys]))
+def _ibo_at_obo(obo_db: float, knots: dict[float, float]) -> float:
+    """IBO from OBO on a table of knots: linear, not below the first value, the linear region (slope 1) beyond the last."""
+    keys = sorted(knots)
+    if obo_db > keys[-1]:
+        return knots[keys[-1]] + (obo_db - keys[-1])
+    return float(np.interp(obo_db, keys, [knots[k] for k in keys]))
 
-def _characteristic(amplifier_type: str, single_carrier: bool) -> dict[float, float]:
-    """
-    IBO → OBO table of the amplifier. One carrier compresses harder than several: for a TWTA the one-carrier
-    characteristic is the measured one (EBU 2007), for an LTWTA the same shape through the SatMaster point; with several
-    carriers each type has its own table; SSPA has one.
-    """
+
+@lru_cache(maxsize=None)
+def _curve(amplifier_type: str, carrier_class: str) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """(OBO knots, IBO values) of the amplifier for the class of the number of carriers; both increase."""
+    one = AMPLIFIER_OBO_TO_IBO_ONE_CARRIER[amplifier_type]
+    many = AMPLIFIER_OBO_TO_IBO_MANY_CARRIERS[amplifier_type]
+    if carrier_class == "one":
+        knots = {k: v for k, v in one.items()}
+    elif carrier_class == "many":
+        knots = {k: v for k, v in many.items()}
+    else:  # две несущие: между одной и многими, по узлам обеих кривых (сумма кусочно-линейных — кусочно-линейна)
+        knots = {
+            obo: _ibo_at_obo(obo, many) + TWO_CARRIERS_WEIGHT * (_ibo_at_obo(obo, one) - _ibo_at_obo(obo, many))
+            for obo in sorted(set(one) | set(many))
+        }
+    obos = sorted(knots)
+    return tuple(obos), tuple(knots[o] for o in obos)
+
+
+def _characteristic(amplifier_type: str, carriers: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
     amplifier_type = amplifier_type.upper()
-    tables = {"TWTA": TWTA_IBO_OBO, "LTWTA": LTWTA_IBO_OBO, "SSPA": SSPA_IBO_OBO}
-    if amplifier_type not in tables:
-        raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(tables)}")
-    if single_carrier and amplifier_type == "TWTA":
-        return TWTA_SINGLE_CARRIER_IBO_OBO
-    if single_carrier and amplifier_type == "LTWTA":
-        return LTWTA_SINGLE_CARRIER_IBO_OBO
-    return tables[amplifier_type]
+    if amplifier_type not in AMPLIFIER_OBO_TO_IBO_ONE_CARRIER:
+        raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(AMPLIFIER_OBO_TO_IBO_ONE_CARRIER)}")
+    return _curve(amplifier_type, _carrier_class(carriers))
 
 
-def calculate_obo_from_ibo(
-    ibo_db: float,
-    amplifier_type: str = "TWTA",
-    single_carrier: bool = False,
-) -> float:
+def calculate_obo_from_ibo(ibo_db: float, amplifier_type: str = "TWTA", carriers: int = 4) -> float:
     """
     Calculate Output Back-Off (OBO) from Input Back-Off (IBO).
 
-    TWTA has nonlinear IBO→OBO characteristic due to AM/AM compression.
-    SSPA is more linear — less compression for the same IBO.
-
-    The difference (IBO - OBO) = compression loss, larger for a TWTA than for an SSPA and larger for one carrier than
-    for several (see `_characteristic`); at IBO = 7 dB it is 3.8 dB for one carrier through a TWTA (EBU 2007).
+    The characteristic is SatMaster Pro's (see constants.py): it depends on the amplifier type (TWTA, LTWTA with a
+    linearizer, SSPA) and on the number of carriers in it — one carrier compresses harder than several, with three or more
+    the curve no longer changes. With several carriers the amplifier at saturated input gives 1 dB less than its saturated
+    power (LTWTA: IBO 0 ↔ OBO 1).
 
     Args:
         ibo_db: Input Back-Off in dB. Must be >= 0.
-                0 dB = saturation (maximum power, maximum distortion).
-        amplifier_type: Amplifier type. "TWTA", "LTWTA" or "SSPA".
-        single_carrier: One carrier in the amplifier: the measured one-carrier characteristic (TWTA, LTWTA).
+        amplifier_type: "TWTA", "LTWTA" or "SSPA".
+        carriers: Carriers in the amplifier (1, 2, 3 and more).
 
     Returns:
         Output Back-Off in dB.
     """
     validate_non_negative(ibo_db=ibo_db)
-    return _interpolate_ibo_obo(ibo_db, _characteristic(amplifier_type, single_carrier))
+    obos, ibos = _characteristic(amplifier_type, carriers)
+    if ibo_db > ibos[-1]:
+        return obos[-1] + (ibo_db - ibos[-1])  # линейная область: OBO растёт вместе с IBO
+    return float(np.interp(ibo_db, ibos, obos))
 
 
-def calculate_ibo_from_obo(
-    obo_db: float,
-    amplifier_type: str = "TWTA",
-    single_carrier: bool = False,
-) -> float:
+def calculate_ibo_from_obo(obo_db: float, amplifier_type: str = "TWTA", carriers: int = 4) -> float:
     """
-    Input back-off that goes with a given output back-off (inverse of the IBO→OBO characteristic).
+    Input back-off that goes with a given output back-off (inverse of `calculate_obo_from_ibo`; an OBO below the first
+    point of the curve gives the first IBO, 0 for one carrier and for the LTWTA with several).
 
     Args:
-        obo_db: Output back-off in dB. Must lie within the characteristic (0 … its last point).
+        obo_db: Output back-off in dB. Must be >= 0.
         amplifier_type: "TWTA", "LTWTA" or "SSPA".
-        single_carrier: One carrier in the amplifier (see `calculate_obo_from_ibo`).
+        carriers: Carriers in the amplifier (1, 2, 3 and more).
 
     Returns:
         Input back-off in dB.
     """
     validate_non_negative(obo_db=obo_db)
-    table = _characteristic(amplifier_type, single_carrier)
-    ibos = sorted(table)
-    obos = [table[i] for i in ibos]
+    obos, ibos = _characteristic(amplifier_type, carriers)
     if obo_db > obos[-1]:
-        return ibos[-1] + (obo_db - obos[-1])  # линейная область, как в calculate_obo_from_ibo
+        return ibos[-1] + (obo_db - obos[-1])
     return float(np.interp(obo_db, obos, ibos))
 
 

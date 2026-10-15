@@ -18,11 +18,11 @@ from app.application.auto_inputs import (
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
 from app.calculations.geometry import polarization_skew_deg
-from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_from_ibo
+from app.calculations.transmitter import calculate_ibo_from_obo
 from app.calculations.multi_carrier import (
     PLANNED_OBO_CEILING_DB,
     SHARED_TRANSPONDER_OBO_DB,
-    c_over_im_at_obo_db,
+    c_over_im_at_ibo_db,
     fills_transponder,
 )
 from app.calculations.station_typical import (
@@ -51,6 +51,7 @@ from app.domain.adjacent_satellite import (
     combined_density_dbhz,
 )
 from app.domain.antenna import Antenna
+from app.domain.backoff import resolve_backoff
 from app.domain.carrier_budget import (
     FrequencyReuse,
     Attenuation,
@@ -144,8 +145,7 @@ class TransponderPoint(NamedTuple):
     is_typical: bool = False  # IBO/OBO — типовая точка по умолчанию
     floor_at_modcod: bool = False  # balanced: не ближе к насыщению, чем точка для ModCod
     obo_ceiling_db: float | None = None  # balanced: не глубже этого OBO
-    single_carrier: bool = False  # одна несущая: характеристика IBO ↔ OBO одной несущей
-    carrier_count: int = 2  # число несущих в транспондере: от него зависит C/IM
+    carrier_count: int = 4  # число несущих в транспондере: от него зависит связь IBO ↔ OBO
 
 
 class CalculateCarrierBudget:
@@ -170,9 +170,48 @@ class CalculateCarrierBudget:
 
     def execute(self, request: BudgetRequest) -> BudgetResponse:
         """The budget; with `solve_for` the quantity asked for is found as well."""
+        request, plan = self._with_planned_load(request)
         if request.solve_for is not None:
-            return BudgetSolver(self).solve(request)
-        return self.response_of(self.run(request))
+            response = BudgetSolver(self).solve(request)
+        else:
+            response = self.response_of(self.run(request))
+        if plan is not None:
+            response.assumptions = [*plan, *response.assumptions]
+        return response
+
+    def _with_planned_load(self, request: BudgetRequest) -> tuple[BudgetRequest, list[AssumptionDto] | None]:
+        """
+        A typed number of carriers without the uplink power and without the availability is a LOADING PLAN, as in
+        SatMaster: each of the N equal carriers takes 1/N of the transponder power, the uplink EIRP follows from the operating
+        point (not from the margin), and the availability is the highest one that power allows. The request comes back with
+        that EIRP (and with the fixed point of the methodology when no back-off is given).
+        """
+        tp, up = request.satellite.transponder, request.uplink
+        if tp.carriers is None or up.eirp_dbw is not None or up.hpa_power_w is not None or request.availability.overall_pct is not None:
+            return request, None
+        planned = request.model_copy(deep=True)
+        if tp.ibo_total_db is None and tp.obo_total_db is None and tp.balanced is None:
+            planned.satellite.transponder.balanced = False  # план загрузки — фиксированная точка, а не точка, идущая за EIRP
+        draft = planned.model_copy(deep=True)
+        draft.uplink.eirp_dbw = 0.0
+        draft.availability.overall_pct = 99.0
+        budget, _, _ = self._build(draft)
+        eirp = budget.planned_load_eirp_dbw()
+        planned.uplink.eirp_dbw = eirp
+        count = tp.carriers
+        notes = [
+            AssumptionDto(key="uplink.eirp_dbw", value=round(eirp, 2), unit="дБВт", source="computed"),
+            AssumptionDto(
+                key="transponder.load_plan",
+                value=(
+                    f"{count} равных несущих, каждая берёт {100 / count:.1f} % мощности транспондера: мощность uplink следует "
+                    "из рабочей точки, а не из запаса; доступность — наибольшая при этой мощности"
+                ),
+                unit="",
+                source="computed",
+            ),
+        ]
+        return planned, notes
 
     def run(self, request: BudgetRequest) -> BudgetRun:
         """One calculation, ignoring `solve_for` (the solver calls this repeatedly)."""
@@ -363,40 +402,46 @@ class CalculateCarrierBudget:
         # Несущих: заданное число; иначе столько, сколько таких же уместилось бы в полосе транспондера (не меньше двух)
         count = 1 if lone else (tp.carriers if tp.carriers is not None else max(2, round(1 / share_of_band)))
         kind = tp.type or TYPICAL_TRANSPONDER_TYPE
+        # C/IM по закону SatMaster — у несущей, которая делит транспондер. У единственной несущей интермодуляции других нет, а её
+        # собственную нелинейность уже учитывает предел ModCod по IBO (замеры EBU); SatMaster печатает конечное C/IM и для одной
+        # несущей (19.2 дБ при OBO 3 дБ у LTWTA), здесь его можно задать вручную
+        with_im = not lone
         given = tp.ibo_total_db is not None or tp.obo_total_db is not None
         if given:
             ibo, obo = tp.ibo_total_db, tp.obo_total_db
-            if lone:
-                return TransponderPoint(ibo, obo, tp.c_over_im_db, single_carrier=True, carrier_count=1)
-            if obo is None:
-                assert ibo is not None
-                obo = calculate_obo_from_ibo(ibo, tp.type or TYPICAL_TRANSPONDER_TYPE)
             c_over_im = tp.c_over_im_db
-            if c_over_im is None:
-                reference_obo = obo if obo is not None else calculate_obo_from_ibo(ibo or 0.0, tp.type or TYPICAL_TRANSPONDER_TYPE)
+            if c_over_im is None and with_im:
+                reference_ibo = ibo if ibo is not None else calculate_ibo_from_obo(obo or 0.0, kind, count)
                 c_over_im = auto.pick(
-                    "transponder.c_over_im_db", None, c_over_im_at_obo_db(reference_obo, kind, count), "дБ", "computed"
+                    "transponder.c_over_im_db", None, c_over_im_at_ibo_db(reference_ibo, kind), "дБ", "computed"
                 )
             return TransponderPoint(ibo, obo, c_over_im, carrier_count=count)
 
         if tp.balanced is False:  # фиксированная точка методики вместо подбора по линии
             if lone:
-                return TransponderPoint(None, None, tp.c_over_im_db, single_carrier=True, carrier_count=1)
+                # Одна несущая: точка её ModCod (IBO/OBO ищет сам бюджет); C/IM — по IBO этой точки, если он не задан
+                c_over_im = tp.c_over_im_db
+                if c_over_im is None and with_im:
+                    point_ibo = resolve_backoff(kind, carrier.modcod, None, None, 1).ibo_db
+                    c_over_im = auto.pick(
+                        "transponder.c_over_im_db", None, c_over_im_at_ibo_db(point_ibo, kind), "дБ", "computed"
+                    )
+                return TransponderPoint(None, None, c_over_im, carrier_count=1)
             # Как у SatMaster: OBO 3 дБ вводится, IBO берётся по характеристике усилителя (AUTO)
             obo = auto.pick("transponder.obo_total_db", None, SHARED_TRANSPONDER_OBO_DB, "дБ")
             ibo = auto.pick(
                 "transponder.ibo_total_db",
                 None,
-                calculate_ibo_from_obo(SHARED_TRANSPONDER_OBO_DB, tp.type or TYPICAL_TRANSPONDER_TYPE),
+                calculate_ibo_from_obo(SHARED_TRANSPONDER_OBO_DB, kind, count),
                 "дБ",
                 "computed",
             )
             c_over_im = tp.c_over_im_db
             if c_over_im is None:
-                c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_obo_db(obo, kind, count), "дБ", "computed")
+                c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_ibo_db(ibo, kind), "дБ", "computed")
             return TransponderPoint(ibo, obo, c_over_im, is_typical=True, carrier_count=count)
 
-        share = 1.0 if lone else min(1.0, carrier.allocated_bandwidth_hz / (tp.bandwidth_mhz * 1e6))
+        share = 1.0 if lone else share_of_band
         auto.note(
             "transponder.operating_point",
             (
@@ -408,11 +453,11 @@ class CalculateCarrierBudget:
             "",
             "computed",
         )
-        follows = not lone and tp.c_over_im_db is None
+        follows = tp.c_over_im_db is None and with_im
         if follows:
             auto.note(
                 "transponder.c_over_im_db",
-                f"по OBO, типу усилителя и числу несущих ({count}): как у SatMaster Pro (LTWTA, 4 несущих: 10.6 / 16.3 / 22.6 дБ при OBO 1 / 3 / 5 дБ)",
+                "по IBO и типу усилителя, как у SatMaster Pro (LTWTA: 10.6 / 16.3 / 19.2 / 22.6 дБ при IBO 0 / 4.5 / 6.2 / 7.6 дБ)",
                 "",
                 "typical",
             )
@@ -424,7 +469,6 @@ class CalculateCarrierBudget:
             follows,
             floor_at_modcod=True,
             obo_ceiling_db=PLANNED_OBO_CEILING_DB,
-            single_carrier=lone,
             carrier_count=count,
         )
 
@@ -706,7 +750,6 @@ class CalculateCarrierBudget:
                 backoff_is_typical=point.is_typical,
                 balanced_floor_at_modcod=point.floor_at_modcod,
                 balanced_obo_ceiling_db=point.obo_ceiling_db,
-                single_carrier=point.single_carrier,
                 carrier_count=point.carrier_count,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),

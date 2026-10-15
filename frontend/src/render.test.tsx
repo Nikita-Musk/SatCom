@@ -391,7 +391,8 @@ describe('carriers in the transponder input', () => {
   it('is offered in the full form with the typical point explained, and not in the quick one', () => {
     const full = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(full).toContain('Несущих в транспондере')
-    expect(full).toContain('C/IM следует за OBO')
+    expect(full).toContain('C/IM считается по IBO и типу усилителя, как у SatMaster')
+    expect(full).toContain('ПЛАН ЗАГРУЗКИ')
     expect(full).toContain('Подбирать рабочую точку транспондера по линии')
     expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))).not.toContain('Несущих в транспондере')
   })

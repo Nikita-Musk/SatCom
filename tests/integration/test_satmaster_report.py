@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.application.satmaster_report import (
     ReportError,
     compare,
+    is_loading_plan,
     parse_report,
     request_from_report,
 )
@@ -453,7 +454,7 @@ REAL = real_reports()
 
 def beyond_the_model(report) -> bool:
     """The overall availability of the report is above what ITU-R P.618 (each leg to 99.999 %) allows: only the printed weather."""
-    return report.number("Link Input Parameters", "Overall availability (average year)") > 99.99
+    return report.number("Link Input Parameters", "Overall availability (average year)") > 99.99 and not is_loading_plan(report)
 
 
 def link_does_not_close(report) -> bool:
@@ -487,7 +488,11 @@ class TestRealReports:
                 compare(report, "itu")
             return
         comparison = compare(report, "itu")
-        if any("делим доступность сами" in note for note in comparison.notes) or link_does_not_close(report):
+        if is_loading_plan(report):
+            # число несущих задано: мощность — из плана загрузки (1/N), доступность SatMaster доходит до 99.9996 %, у нас до 99.99 %
+            assert abs(self.hpa_difference_db(report, comparison)) < 0.1
+            assert any(a.key == "transponder.load_plan" for a in comparison.response.assumptions)
+        elif any("делим доступность сами" in note for note in comparison.notes) or link_does_not_close(report):
             # доля SatMaster вне области ITU-R P.618 (> 99.999 %) или связь не замыкается: погодные строки несравнимы
             assert abs(self.hpa_difference_db(report, comparison)) < 0.3
         else:
@@ -502,4 +507,6 @@ class TestRealReports:
             return
         comparison = compare(report, "sized")
         assert self.hpa_difference_db(report, comparison) == pytest.approx(0.0, abs=0.12)
+        if is_loading_plan(report):
+            assert comparison.response.space_segment.power_used_pct == pytest.approx(report.number("Space Segment Utilization", "Percentage transponder power used"), abs=0.01)
 

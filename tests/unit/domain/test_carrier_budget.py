@@ -196,7 +196,7 @@ class TestSaturationAndTransponder:
         )
         r = b.evaluate(EIRP_UP, 0.2)
         assert r.transponder_backoff.source == "curve"
-        assert r.transponder_backoff.ibo_db == pytest.approx(5.9755)  # кривая TWTA (несколько несущих): OBO 1.0 ↔ IBO 0, OBO 3.0 ↔ IBO 6.29
+        assert r.transponder_backoff.ibo_db == pytest.approx(6.1345)  # кривая TWTA (несколько несущих): OBO 1 ↔ IBO 3.18, OBO 3 ↔ IBO 6.29
 
 
 class TestUplink:
@@ -606,7 +606,7 @@ class TestAutomaticBackoff:
     def test_a_given_obo_overrides_the_modcod_recommendation(self):
         r = automatic_budget("16APSK", "3/4", obo_total_db=2.9).evaluate(EIRP_UP, 0.2)
         assert r.transponder_backoff.source == "curve"
-        assert r.transponder_backoff.ibo_db == pytest.approx(5.9755)
+        assert r.transponder_backoff.ibo_db == pytest.approx(6.1345)
 
     def test_sizing_works_with_everything_automatic(self):
         r = automatic_budget("QPSK", "3/4").sized()

@@ -42,51 +42,57 @@ class TestGetRecommendedIbo:
 
 
 class TestCalculateOboFromIbo:
+    """The characteristic is SatMaster Pro's (series of reports 2026-10-14/15): type, and one / two / three or more carriers."""
+
     def test_zero_ibo_gives_zero_obo(self):
-        # При насыщении IBO=0 → OBO=0 для одной несущей и SSPA
-        assert calculate_obo_from_ibo(0.0, "TWTA", single_carrier=True) == 0.0
+        # При насыщении входа IBO = 0 → OBO = 0: одна несущая, а у TWTA и SSPA и с несколькими
+        assert calculate_obo_from_ibo(0.0, "TWTA", carriers=1) == 0.0
+        assert calculate_obo_from_ibo(0.0, "TWTA") == 0.0
         assert calculate_obo_from_ibo(0.0, "SSPA") == 0.0
 
-    def test_with_several_carriers_the_saturated_amplifier_is_one_decibel_below_the_saturation(self):
-        # отчёты SatMaster: OBO 1 дБ при AUTO-IBO даёт IBO 0.00 — несколько несущих на входе насыщения дают на 1 дБ меньше мощности
-        assert calculate_obo_from_ibo(0.0, "TWTA") == 1.0
+    def test_the_ltwta_with_several_carriers_gives_one_decibel_less_at_the_saturation(self):
+        # отчёт 37: OBO 1 дБ при AUTO-IBO даёт IBO 0.00 — несколько несущих на входе насыщения дают на 1 дБ меньше мощности
         assert calculate_obo_from_ibo(0.0, "LTWTA") == 1.0
         assert calculate_ibo_from_obo(1.0, "LTWTA") == 0.0
         assert calculate_ibo_from_obo(0.5, "LTWTA") == 0.0
 
-    def test_twta_ibo_of_the_satmaster_point(self):
-        # TWTA, несколько несущих: точка SatMaster Pro (AUTO-IBO при OBO 3 дБ даёт 6.29 дБ)
-        assert calculate_obo_from_ibo(6.29, "TWTA") == pytest.approx(3.0, abs=0.01)
+    @pytest.mark.parametrize(
+        "kind, carriers, points",
+        [
+            ("LTWTA", 4, [(1.0, 0.0), (3.0, 4.48), (5.0, 7.61)]),
+            ("LTWTA", 1, [(1.0, 3.63), (3.0, 6.19), (5.0, 8.18)]),
+            ("LTWTA", 2, [(3.0, 5.66)]),
+            ("TWTA", 4, [(3.0, 6.29)]),
+            ("TWTA", 1, [(1.0, 4.96), (5.0, 11.18)]),
+            ("SSPA", 4, [(3.0, 3.32)]),
+            ("SSPA", 1, [(1.0, 2.28), (5.0, 6.94)]),
+        ],
+    )
+    def test_the_points_of_the_satmaster_reports(self, kind, carriers, points):
+        for obo, ibo in points:
+            assert calculate_ibo_from_obo(obo, kind, carriers) == pytest.approx(ibo, abs=0.005)
+            assert calculate_obo_from_ibo(ibo, kind, carriers) == pytest.approx(obo, abs=0.01) or ibo == 0.0
 
-    def test_twta_points_of_the_published_measurements(self):
-        # одна несущая: EBU Technical Review 2007 (лабораторный TWTA)
-        for ibo, obo in [(1.0, 0.4), (4.0, 1.6), (7.0, 3.2)]:
-            assert calculate_obo_from_ibo(ibo, "TWTA", single_carrier=True) == pytest.approx(obo)
-        # несколько несущих: SatMaster Pro и satsig.net (многонесущий транспондер, IBO 10 ↔ OBO 4.5)
-        for ibo, obo in [(6.29, 3.0), (10.0, 4.5)]:
-            assert calculate_obo_from_ibo(ibo, "TWTA") == pytest.approx(obo)
+    def test_three_or_more_carriers_give_the_same_curve(self):
+        for kind in ("TWTA", "LTWTA", "SSPA"):
+            assert calculate_ibo_from_obo(3.0, kind, 3) == calculate_ibo_from_obo(3.0, kind, 4) == calculate_ibo_from_obo(3.0, kind, 8)
 
-    def test_one_carrier_compresses_harder_than_several(self):
-        for ibo in (2.0, 4.0, 6.0, 8.0):
-            assert calculate_obo_from_ibo(ibo, "TWTA", True) < calculate_obo_from_ibo(ibo, "TWTA") + 0.5
-        # при IBO 7 разность 3.8 дБ у одной несущей, 2.5–3 дБ у нескольких
-        assert 7.0 - calculate_obo_from_ibo(7.0, "TWTA", True) == pytest.approx(3.8)
-        # LTWTA: с несколькими несущими — три точки SatMaster Pro (OBO 1 / 3 / 5 → IBO 0 / 4.48 / 7.61), с одной несущей
-        # форма кривой EBU, пропущенная через точку SatMaster (OBO 3 ↔ IBO 6.19)
-        assert calculate_ibo_from_obo(1.0, "LTWTA") == pytest.approx(0.0)
-        assert calculate_ibo_from_obo(3.0, "LTWTA") == pytest.approx(4.48, abs=0.005)
-        assert calculate_ibo_from_obo(5.0, "LTWTA") == pytest.approx(7.61, abs=0.005)
-        assert calculate_ibo_from_obo(3.0, "LTWTA", True) == pytest.approx(6.19, abs=0.005)
-        assert calculate_obo_from_ibo(7.0, "LTWTA", True) == pytest.approx(3.468, abs=0.001)
+    def test_one_carrier_compresses_harder_than_two_and_than_several(self):
+        for kind in ("TWTA", "LTWTA", "SSPA"):
+            one, two, many = (calculate_ibo_from_obo(3.0, kind, n) for n in (1, 2, 4))
+            assert one > two > many, kind
+        # LTWTA: 6.19 / 5.66 / 4.48 дБ (отчёты 42, 53, 38)
+        assert [round(calculate_ibo_from_obo(3.0, "LTWTA", n), 2) for n in (1, 2, 4)] == [6.19, 5.66, 4.48]
 
     def test_deep_in_the_linear_region_the_compression_stops_growing(self):
-        assert 20.0 - calculate_obo_from_ibo(20.0, "TWTA", True) == pytest.approx(5.5, abs=0.01)
-        assert 20.0 - calculate_obo_from_ibo(20.0, "TWTA") == pytest.approx(5.5, abs=0.01)
+        # глубже последней точки таблицы OBO растёт вместе с IBO; сжатие IBO − OBO постоянно
+        for carriers, compression in ((1, 11.18 - 5.0), (4, 9.40 - 5.0)):
+            assert 20.0 - calculate_obo_from_ibo(20.0, "TWTA", carriers) == pytest.approx(compression, abs=0.01)
+            assert 30.0 - calculate_obo_from_ibo(30.0, "TWTA", carriers) == pytest.approx(compression, abs=0.01)
 
-    def test_sspa_ibo_of_the_satmaster_point(self):
-        # SSPA: точка SatMaster Pro (AUTO-IBO при OBO 3 дБ даёт 3.32 дБ); сжатие порядка 0.3–0.4 дБ — более линейный усилитель
-        assert calculate_obo_from_ibo(3.32, "SSPA") == pytest.approx(3.0, abs=0.01)
-        assert calculate_obo_from_ibo(6.0, "SSPA") == pytest.approx(5.6, abs=0.01)
+    def test_sspa_compresses_less_than_the_tubes(self):
+        # SSPA — точка SatMaster: при OBO 3 дБ IBO 3.32 (сжатие 0.3 дБ), у TWTA 6.29, у LTWTA 4.48
+        assert calculate_ibo_from_obo(3.0, "SSPA") < calculate_ibo_from_obo(3.0, "LTWTA") < calculate_ibo_from_obo(3.0, "TWTA")
 
     def test_sspa_more_linear_than_twta(self):
         # При одинаковом IBO SSPA даёт меньший OBO — меньше потери мощности
@@ -127,25 +133,25 @@ class TestCalculateBucPower:
         result = calculate_buc_power(40.0, "16APSK", "3/4", "TWTA")
         # rated: 40W = 16.02 dBW
         # IBO = 6.0 dB (из таблицы)
-        # OBO = 2.91 dB (TWTA с несколькими несущими: 1.0 при насыщении, 3.0 при IBO 6.29, SatMaster Pro)
-        # actual_dbw = 16.02 - 2.91 = 13.11 dBW
+        # OBO = 2.81 dB (TWTA с несколькими несущими: точки OBO 1 ↔ IBO 3.18 и 3 ↔ 6.29, SatMaster Pro)
+        # actual_dbw = 16.02 - 2.81 = 13.21 dBW
         assert result.rated_power_dbw == pytest.approx(16.02, abs=0.01)
         assert result.ibo_db == 6.0
-        assert result.obo_db == pytest.approx(2.91, abs=0.01)
-        assert result.actual_power_dbw == pytest.approx(13.11, abs=0.05)
+        assert result.obo_db == pytest.approx(2.81, abs=0.01)
+        assert result.actual_power_dbw == pytest.approx(13.21, abs=0.05)
 
     def test_qpsk_no_backoff(self):
         result = calculate_buc_power(10.0, "QPSK", "1/2", "TWTA")
-        # IBO=0: работаем на насыщении входа; усилитель с несколькими несущими даёт на 1 дБ меньше мощности насыщения
+        # IBO=0 → OBO=0 → работаем на насыщении
         assert result.ibo_db == 0.0
-        assert result.obo_db == 1.0
-        assert result.actual_power_dbw == pytest.approx(9.0, abs=0.01)
+        assert result.obo_db == 0.0
+        assert result.actual_power_dbw == pytest.approx(10.0, abs=0.01)
 
     def test_manual_ibo_overrides_table(self):
         # Пользователь задаёт IBO вручную
         result = calculate_buc_power(40.0, "16APSK", "3/4", "TWTA", manual_ibo_db=3.0)
         assert result.ibo_db == 3.0
-        assert result.obo_db == pytest.approx(1.95, abs=0.01)  # линейно от (0, 1.0) до (6.29, 3.0)
+        assert result.obo_db == pytest.approx(3.0 / 3.18, abs=0.01)  # линейно от (IBO 0, OBO 0) до (IBO 3.18, OBO 1)
 
     def test_sspa_gives_more_power_than_twta(self):
         # SSPA более линейный → меньше OBO → больше выходной мощности

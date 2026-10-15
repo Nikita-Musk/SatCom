@@ -18,23 +18,22 @@ class TestInverseCharacteristic:
         assert calculate_ibo_from_obo(calculate_obo_from_ibo(ibo, kind), kind) == pytest.approx(ibo, abs=1e-9)
 
     def test_known_points(self):
-        # Несколько несущих (SatMaster Pro, satsig.net): IBO 6.29 ↔ OBO 3.0, IBO 10 ↔ OBO 4.5; одна несущая (EBU 2007): IBO 4 ↔ 1.6, IBO 7 ↔ 3.2
+        # SatMaster Pro: несколько несущих OBO 3.0 ↔ IBO 6.29; одна несущая OBO 1 ↔ IBO 4.96, OBO 5 ↔ IBO 11.18
         assert calculate_ibo_from_obo(3.0, "TWTA") == pytest.approx(6.29)
-        assert calculate_ibo_from_obo(4.5, "TWTA") == pytest.approx(10.0)
-        assert calculate_ibo_from_obo(1.6, "TWTA", single_carrier=True) == pytest.approx(4.0)
-        assert calculate_ibo_from_obo(3.2, "TWTA", single_carrier=True) == pytest.approx(7.0)
+        assert calculate_ibo_from_obo(1.0, "TWTA", carriers=1) == pytest.approx(4.96)
+        assert calculate_ibo_from_obo(5.0, "TWTA", carriers=1) == pytest.approx(11.18)
 
     def test_interpolates_between_points(self):
-        # между (IBO 0, OBO 1.0) и (IBO 6.29, OBO 3.0)
-        assert calculate_ibo_from_obo(2.0, "TWTA") == pytest.approx(3.145)
+        # между (OBO 1.0, IBO 3.18) и (OBO 3.0, IBO 6.29)
+        assert calculate_ibo_from_obo(2.0, "TWTA") == pytest.approx((3.18 + 6.29) / 2)
 
     def test_sspa_compresses_less_than_twta(self):
         assert calculate_ibo_from_obo(3.0, "SSPA") < calculate_ibo_from_obo(3.0, "TWTA")
 
     def test_beyond_the_characteristic_the_amplifier_is_linear(self):
-        # TWTA: IBO 12 ↔ OBO 6.5; глубже сжатие не растёт, обе величины идут 1:1
-        assert calculate_obo_from_ibo(15.0, "TWTA") == pytest.approx(9.5)
-        assert calculate_ibo_from_obo(9.5, "TWTA") == pytest.approx(15.0)
+        # TWTA, несколько несущих: последняя точка OBO 5 ↔ IBO 9.40; глубже сжатие не растёт, обе величины идут 1:1
+        assert calculate_obo_from_ibo(15.0, "TWTA") == pytest.approx(15.0 - 4.4)
+        assert calculate_ibo_from_obo(10.6, "TWTA") == pytest.approx(15.0)
         assert calculate_ibo_from_obo(calculate_obo_from_ibo(30.0, "SSPA"), "SSPA") == pytest.approx(30.0)
 
     def test_unknown_amplifier_and_negative_obo(self):
@@ -53,14 +52,14 @@ class TestResolveBackoff:
     def test_only_obo_given_uses_the_characteristic(self):
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), obo_db=3.0)
         assert b.source == "curve" and b.ibo_db == pytest.approx(6.29)
-        one = resolve_backoff("TWTA", modcod("QPSK", "3/4"), obo_db=3.0, single_carrier=True)
-        assert one.source == "curve" and one.ibo_db == pytest.approx(6.625)  # 4 + (3.0 − 1.6)·3/1.6
+        one = resolve_backoff("TWTA", modcod("QPSK", "3/4"), obo_db=3.0, carriers=1)
+        assert one.source == "curve" and one.ibo_db == pytest.approx(4.96 + 2 / 4 * (11.18 - 4.96))  # между OBO 1 и 5
 
     def test_only_ibo_given_uses_the_characteristic(self):
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"), ibo_db=6.29)
         assert b.source == "curve" and b.obo_db == pytest.approx(3.0)
-        one = resolve_backoff("TWTA", modcod("QPSK", "3/4"), ibo_db=4.0, single_carrier=True)
-        assert one.source == "curve" and one.obo_db == pytest.approx(1.6)
+        one = resolve_backoff("TWTA", modcod("QPSK", "3/4"), ibo_db=4.96, carriers=1)
+        assert one.source == "curve" and one.obo_db == pytest.approx(1.0)
 
     def test_nothing_given_follows_the_modcod(self):
         b = resolve_backoff("TWTA", modcod("QPSK", "3/4"))
@@ -94,7 +93,7 @@ class TestResolveBackoff:
         twta = resolve_backoff("TWTA", modcod("16APSK", "3/4"))
         sspa = resolve_backoff("SSPA", modcod("16APSK", "3/4"))
         assert (twta.ibo_db, twta.obo_db) == (4.0, 1.6)  # измеренная рабочая точка TWTA
-        assert (sspa.ibo_db, sspa.obo_db) == (6.0, pytest.approx(5.6))  # таблица рекомендаций и характеристика SSPA
+        assert sspa.ibo_db == 6.0 and sspa.obo_db == pytest.approx(5.35)  # таблица рекомендаций и характеристика SSPA (линейная область)  # таблица рекомендаций и характеристика SSPA
 
     def test_a_modcod_without_a_recommendation_asks_for_values(self):
         custom = ModCod("8-QAM", "3/4", 2.0, 9.0)  # не DVB-S2

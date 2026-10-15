@@ -297,8 +297,12 @@ class BudgetRequest(BaseModel):
             # AUTO: доступность — искомая величина (максимальная при заданной мощности)
             if self.solve_for not in (None, "availability"):
                 raise ValueError("The availability is AUTO (the unknown); another quantity cannot be searched for at the same time")
-            if not has_power:
-                raise ValueError("The availability is AUTO: give the uplink power (EIRP or HPA power) to find the maximal availability")
+            planned_load = self.satellite.transponder.carriers is not None  # число несущих задано: мощность даёт план загрузки
+            if not has_power and not planned_load:
+                raise ValueError(
+                    "The availability is AUTO: give the uplink power (EIRP or HPA power) or the number of carriers "
+                    "(the loading plan) to find the maximal availability"
+                )
             self.solve_for = "availability"
         if self.solve_for == "uplink_antenna_diameter":
             if up.hpa_power_w is None:
@@ -311,7 +315,8 @@ class BudgetRequest(BaseModel):
             if self.downlink.site.antenna_gain_dbi is not None:
                 raise ValueError("The downlink antenna gain is fixed; remove antenna_gain_dbi to find the diameter")
         if self.solve_for in ("information_rate", "availability") and not has_power:
-            raise ValueError("Give the uplink power (EIRP or HPA power): it is fixed while this quantity is found")
+            if not (self.solve_for == "availability" and self.availability.overall_pct is None and self.satellite.transponder.carriers is not None):
+                raise ValueError("Give the uplink power (EIRP or HPA power): it is fixed while this quantity is found")
         return self
 
 

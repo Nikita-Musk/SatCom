@@ -223,6 +223,11 @@ describe('carriers in the transponder in the AUTO list', () => {
     expect(row.value).toContain('несколько')
   })
 
+  it('names the loading plan and the EIRP that follows from it', () => {
+    expect(describeAssumption({ key: 'transponder.load_plan', value: '4 равных несущих', unit: '', source: 'computed' }).label).toBe('Транспондер: План загрузки транспондера')
+    expect(describeAssumption({ key: 'uplink.eirp_dbw', value: 71.4, unit: 'дБВт', source: 'computed' }).label).toBe('Uplink: EIRP несущей (по плану загрузки)')
+  })
+
   it('names the typical multi-carrier back-off', () => {
     const row = describeAssumption({ key: 'transponder.obo_total_db', value: 3.5, unit: 'дБ', source: 'typical' })
     expect(row.label).toBe('Транспондер: Output back-off total')
