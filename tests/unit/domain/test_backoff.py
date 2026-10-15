@@ -24,16 +24,16 @@ class TestInverseCharacteristic:
         assert calculate_ibo_from_obo(5.0, "TWTA", carriers=1) == pytest.approx(11.18)
 
     def test_interpolates_between_points(self):
-        # между (OBO 1.0, IBO 3.18) и (OBO 3.0, IBO 6.29)
-        assert calculate_ibo_from_obo(2.0, "TWTA") == pytest.approx((3.18 + 6.29) / 2)
+        # между (OBO 1, IBO 0) и (OBO 3, IBO 6.29)
+        assert calculate_ibo_from_obo(2.0, "TWTA") == pytest.approx(6.29 / 2)
 
     def test_sspa_compresses_less_than_twta(self):
         assert calculate_ibo_from_obo(3.0, "SSPA") < calculate_ibo_from_obo(3.0, "TWTA")
 
     def test_beyond_the_characteristic_the_amplifier_is_linear(self):
-        # TWTA, несколько несущих: последняя точка OBO 5 ↔ IBO 9.40; глубже сжатие не растёт, обе величины идут 1:1
-        assert calculate_obo_from_ibo(15.0, "TWTA") == pytest.approx(15.0 - 4.4)
-        assert calculate_ibo_from_obo(10.6, "TWTA") == pytest.approx(15.0)
+        # TWTA, несколько несущих: последняя точка OBO 5 ↔ IBO 10.13; глубже сжатие не растёт, обе величины идут 1:1
+        assert calculate_obo_from_ibo(15.0, "TWTA") == pytest.approx(15.0 - 5.13)
+        assert calculate_ibo_from_obo(9.87, "TWTA") == pytest.approx(15.0)
         assert calculate_ibo_from_obo(calculate_obo_from_ibo(30.0, "SSPA"), "SSPA") == pytest.approx(30.0)
 
     def test_unknown_amplifier_and_negative_obo(self):
@@ -93,7 +93,7 @@ class TestResolveBackoff:
         twta = resolve_backoff("TWTA", modcod("16APSK", "3/4"))
         sspa = resolve_backoff("SSPA", modcod("16APSK", "3/4"))
         assert (twta.ibo_db, twta.obo_db) == (4.0, 1.6)  # измеренная рабочая точка TWTA
-        assert sspa.ibo_db == 6.0 and sspa.obo_db == pytest.approx(5.35)  # таблица рекомендаций и характеристика SSPA (линейная область)  # таблица рекомендаций и характеристика SSPA
+        assert sspa.ibo_db == 6.0 and sspa.obo_db == pytest.approx(3.0 + (6.0 - 3.32) / (6.50 - 3.32) * 2.0)  # таблица рекомендаций и характеристика SSPA  # таблица рекомендаций и характеристика SSPA
 
     def test_a_modcod_without_a_recommendation_asks_for_values(self):
         custom = ModCod("8-QAM", "3/4", 2.0, 9.0)  # не DVB-S2

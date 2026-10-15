@@ -45,16 +45,16 @@ class TestCalculateOboFromIbo:
     """The characteristic is SatMaster Pro's (series of reports 2026-10-14/15): type, and one / two / three or more carriers."""
 
     def test_zero_ibo_gives_zero_obo(self):
-        # При насыщении входа IBO = 0 → OBO = 0: одна несущая, а у TWTA и SSPA и с несколькими
-        assert calculate_obo_from_ibo(0.0, "TWTA", carriers=1) == 0.0
-        assert calculate_obo_from_ibo(0.0, "TWTA") == 0.0
-        assert calculate_obo_from_ibo(0.0, "SSPA") == 0.0
+        # При насыщении входа одна несущая даёт насыщенную мощность: IBO = 0 → OBO = 0
+        for kind in ("TWTA", "LTWTA", "SSPA"):
+            assert calculate_obo_from_ibo(0.0, kind, carriers=1) == 0.0
 
-    def test_the_ltwta_with_several_carriers_gives_one_decibel_less_at_the_saturation(self):
-        # отчёт 37: OBO 1 дБ при AUTO-IBO даёт IBO 0.00 — несколько несущих на входе насыщения дают на 1 дБ меньше мощности
-        assert calculate_obo_from_ibo(0.0, "LTWTA") == 1.0
-        assert calculate_ibo_from_obo(1.0, "LTWTA") == 0.0
-        assert calculate_ibo_from_obo(0.5, "LTWTA") == 0.0
+    def test_with_several_carriers_the_saturated_amplifier_gives_one_decibel_less(self):
+        # отчёты 37, 57, 58: OBO 1 дБ при AUTO-IBO даёт IBO 0.00 у всех трёх типов — несколько несущих на входе насыщения дают на 1 дБ меньше мощности
+        for kind in ("TWTA", "LTWTA", "SSPA"):
+            assert calculate_obo_from_ibo(0.0, kind) == 1.0
+            assert calculate_ibo_from_obo(1.0, kind) == 0.0
+            assert calculate_ibo_from_obo(0.5, kind) == 0.0
 
     @pytest.mark.parametrize(
         "kind, carriers, points",
@@ -62,9 +62,9 @@ class TestCalculateOboFromIbo:
             ("LTWTA", 4, [(1.0, 0.0), (3.0, 4.48), (5.0, 7.61)]),
             ("LTWTA", 1, [(1.0, 3.63), (3.0, 6.19), (5.0, 8.18)]),
             ("LTWTA", 2, [(3.0, 5.66)]),
-            ("TWTA", 4, [(3.0, 6.29)]),
+            ("TWTA", 4, [(1.0, 0.0), (3.0, 6.29), (5.0, 10.13)]),
             ("TWTA", 1, [(1.0, 4.96), (5.0, 11.18)]),
-            ("SSPA", 4, [(3.0, 3.32)]),
+            ("SSPA", 4, [(1.0, 0.0), (3.0, 3.32), (5.0, 6.50)]),
             ("SSPA", 1, [(1.0, 2.28), (5.0, 6.94)]),
         ],
     )
@@ -86,7 +86,7 @@ class TestCalculateOboFromIbo:
 
     def test_deep_in_the_linear_region_the_compression_stops_growing(self):
         # глубже последней точки таблицы OBO растёт вместе с IBO; сжатие IBO − OBO постоянно
-        for carriers, compression in ((1, 11.18 - 5.0), (4, 9.40 - 5.0)):
+        for carriers, compression in ((1, 11.18 - 5.0), (4, 10.13 - 5.0)):
             assert 20.0 - calculate_obo_from_ibo(20.0, "TWTA", carriers) == pytest.approx(compression, abs=0.01)
             assert 30.0 - calculate_obo_from_ibo(30.0, "TWTA", carriers) == pytest.approx(compression, abs=0.01)
 
@@ -133,25 +133,25 @@ class TestCalculateBucPower:
         result = calculate_buc_power(40.0, "16APSK", "3/4", "TWTA")
         # rated: 40W = 16.02 dBW
         # IBO = 6.0 dB (из таблицы)
-        # OBO = 2.81 dB (TWTA с несколькими несущими: точки OBO 1 ↔ IBO 3.18 и 3 ↔ 6.29, SatMaster Pro)
-        # actual_dbw = 16.02 - 2.81 = 13.21 dBW
+        # OBO = 2.91 dB (TWTA с несколькими несущими: точки OBO 1 ↔ IBO 0 и 3 ↔ IBO 6.29, SatMaster Pro)
+        # actual_dbw = 16.02 - 2.91 = 13.11 dBW
         assert result.rated_power_dbw == pytest.approx(16.02, abs=0.01)
         assert result.ibo_db == 6.0
-        assert result.obo_db == pytest.approx(2.81, abs=0.01)
-        assert result.actual_power_dbw == pytest.approx(13.21, abs=0.05)
+        assert result.obo_db == pytest.approx(2.91, abs=0.01)
+        assert result.actual_power_dbw == pytest.approx(13.11, abs=0.05)
 
     def test_qpsk_no_backoff(self):
         result = calculate_buc_power(10.0, "QPSK", "1/2", "TWTA")
-        # IBO=0 → OBO=0 → работаем на насыщении
+        # IBO=0: насыщение входа; усилитель с несколькими несущими даёт на 1 дБ меньше мощности насыщения
         assert result.ibo_db == 0.0
-        assert result.obo_db == 0.0
-        assert result.actual_power_dbw == pytest.approx(10.0, abs=0.01)
+        assert result.obo_db == 1.0
+        assert result.actual_power_dbw == pytest.approx(9.0, abs=0.01)
 
     def test_manual_ibo_overrides_table(self):
         # Пользователь задаёт IBO вручную
         result = calculate_buc_power(40.0, "16APSK", "3/4", "TWTA", manual_ibo_db=3.0)
         assert result.ibo_db == 3.0
-        assert result.obo_db == pytest.approx(3.0 / 3.18, abs=0.01)  # линейно от (IBO 0, OBO 0) до (IBO 3.18, OBO 1)
+        assert result.obo_db == pytest.approx(1.0 + 3.0 / 6.29 * 2.0, abs=0.01)  # линейно от (IBO 0, OBO 1) до (IBO 6.29, OBO 3)
 
     def test_sspa_gives_more_power_than_twta(self):
         # SSPA более линейный → меньше OBO → больше выходной мощности
