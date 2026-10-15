@@ -6,10 +6,12 @@ intermodulation, the antenna noise, the rain temperature): they were checked ins
 back-offs and beyond it they are extrapolated. SatMaster says nothing about that; the program does: each note tells what is
 assumed and what to enter to remove the assumption.
 """
+import math
 from dataclasses import dataclass
 from typing import Literal
 
 from app.application.auto_inputs import Assumption
+from app.calculations.cn import combine_cn_db
 from app.calculations.constants import C_OVER_IM_BY_IBO, GROUND_NOISE_AT_ZERO_EFFICIENCY_K
 from app.domain.carrier_budget import BudgetResult, CarrierBudget
 
@@ -23,6 +25,9 @@ EXTRAPOLATION_MARGIN_DB = 1.5  # небольшой выход за край (р
 VERIFIED_EFFICIENCY = (0.03, 0.70)  # КПД антенны, по которому подогнан шум антенны (3.5…65 %)
 CO_CHANNEL_RAIN_ATTENUATION_DB = 5.0  # с такого дождя SatMaster заметно снижает C/CCI своей XPD (до 0.8 дБ при угле места 17°)
 CO_CHANNEL_RAIN_ELEVATION_DEG = 30.0
+# Разница между C/IM транспондера, постоянным в дожде на uplink (SatMaster), и падающим вместе с несущей (ETSI TR 102 376-1, пример 7.2.5)
+IM_RAIN_EFFECT_NOTE_DB = 0.3
+IM_RAIN_EFFECT_WARNING_DB = 1.0
 
 
 @dataclass(frozen=True)
@@ -139,6 +144,34 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
                 "поэтому запас в дождь может быть чуть выше, чем у SatMaster.",
             )
         )
+
+    # --- интермодуляция транспондера в дождь на uplink ---
+    unfaded, faded = result.case("Clear"), result.case("Rain Up")
+    intermodulation = faded.end_to_end.interference.intermodulation_db
+    fade_db = faded.uplink.attenuation.total_db - unfaded.uplink.attenuation.total_db
+    if math.isfinite(intermodulation) and fade_db > 0:
+        end = faded.end_to_end
+        interference = end.interference
+        falling = combine_cn_db(
+            end.c_over_n_db,
+            interference.adjacent_channel_db,
+            interference.adjacent_satellite_db,
+            interference.co_channel_db,
+            interference.cross_polar_db,
+            intermodulation - fade_db,
+        )
+        effect_db = end.c_over_ni_db - falling
+        if effect_db >= IM_RAIN_EFFECT_NOTE_DB:
+            notes.append(
+                ValidityNote(
+                    "transponder.im_uplink_rain",
+                    "warning" if effect_db >= IM_RAIN_EFFECT_WARNING_DB else "info",
+                    f"В дождь на uplink (замирание {fade_db:.1f} дБ) C/IM транспондера принят постоянным ({intermodulation:.1f} дБ), как у SatMaster: "
+                    "это верно, если все несущие транспондера замирают вместе. Если остальные несущие приходят с других станций и не замирают, "
+                    f"C/IM падает вместе с вашей несущей, и запас в случае Rain Up ниже примерно на {effect_db:.1f} дБ (так считает, например, "
+                    "пример ETSI TR 102 376-1, п. 7.2.5).",
+                )
+            )
 
     notes.sort(key=lambda n: (n.severity != "warning",))
     return notes

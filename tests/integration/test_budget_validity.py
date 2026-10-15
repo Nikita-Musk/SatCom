@@ -81,3 +81,36 @@ class TestValidityNotes:
         automatic["downlink"]["site"]["frequency_ghz"] = 19.7
         severities = [n["severity"] for n in post(client, automatic)["validity"]]
         assert severities == sorted(severities, key=lambda s: s != "warning")
+
+
+class TestIntermodulationInUplinkRain:
+    """SatMaster keeps the transponder C/IM constant in uplink rain; ETSI TR 102 376-1 lowers it with the fade."""
+
+    @pytest.fixture
+    def heavy_rain(self, budget_data):
+        budget_data["availability"] = {"overall_pct": 99.98}
+        budget_data["satellite"]["transponder"]["c_over_im_db"] = 12.0
+        return budget_data
+
+    def test_a_poor_c_over_im_and_a_deep_fade_make_the_constant_assumption_visible(self, client, heavy_rain):
+        found = notes(post(client, heavy_rain))
+        assert "transponder.im_uplink_rain" in found
+        message = found["transponder.im_uplink_rain"]["message"]
+        assert "SatMaster" in message and "Rain Up" in message and "ETSI TR 102 376-1" in message
+
+    def test_the_effect_is_a_warning_from_one_db_and_a_note_below(self, client, heavy_rain):
+        severities = {}
+        for c_over_im in (12.0, 25.0):
+            heavy_rain["satellite"]["transponder"]["c_over_im_db"] = c_over_im
+            severities[c_over_im] = notes(post(client, heavy_rain)).get("transponder.im_uplink_rain", {}).get("severity")
+        assert severities[12.0] == "warning"
+        assert severities[25.0] in ("info", None)
+
+    def test_a_clean_transponder_has_nothing_to_say(self, client, heavy_rain):
+        heavy_rain["satellite"]["transponder"]["c_over_im_db"] = 60.0
+        assert "transponder.im_uplink_rain" not in notes(post(client, heavy_rain))
+
+    def test_a_lone_carrier_has_no_intermodulation_to_question(self, client, heavy_rain):
+        heavy_rain["satellite"]["transponder"].pop("c_over_im_db")
+        heavy_rain["satellite"]["transponder"]["carriers"] = 1
+        assert "transponder.im_uplink_rain" not in notes(post(client, heavy_rain))
