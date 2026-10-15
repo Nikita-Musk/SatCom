@@ -4,6 +4,7 @@ from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from app.application.budget_analysis import BudgetAnalysis
+from app.application.budget_sensitivity import BudgetSensitivity
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
 from app.domain.modem import ModemRepository
 from app.domain.scenario import ScenarioRepository
@@ -48,6 +49,12 @@ def get_analysis(
     use_case: CalculateCarrierBudget = Depends(get_carrier_budget_use_case),
 ) -> BudgetAnalysis:
     return BudgetAnalysis(use_case)
+
+
+def get_sensitivity(
+    use_case: CalculateCarrierBudget = Depends(get_carrier_budget_use_case),
+) -> BudgetSensitivity:
+    return BudgetSensitivity(use_case)
 
 
 def get_satellite_catalog(session: Session = Depends(get_session)) -> SatelliteCatalog:

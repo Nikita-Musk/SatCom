@@ -17,6 +17,7 @@ from app.application.auto_inputs import (
 )
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
+from app.application.validity import validity_notes
 from app.calculations.geometry import polarization_skew_deg
 from app.calculations.transmitter import calculate_ibo_from_obo
 from app.calculations.multi_carrier import (
@@ -81,6 +82,7 @@ from app.schemas.budget import (
     AdjacentLegDto,
     AdjacentSatelliteResult,
     AssumptionDto,
+    ValidityNoteDto,
     AttenuationResult,
     BudgetRequest,
     BudgetResponse,
@@ -239,6 +241,10 @@ class CalculateCarrierBudget:
         response = self._to_response(run.mode, run.budget, run.result)
         response.derived.band = run.band
         response.adjacent_satellites = [self._adjacent(a) for a in run.adjacent]
+        response.validity = [
+            ValidityNoteDto(code=n.code, severity=n.severity, message=n.message)
+            for n in validity_notes(run.budget, run.result, run.assumptions)
+        ]
         notes = list(run.assumptions)
         if run.result.antenna_noise_is_automatic:
             notes.append(Assumption("downlink.antenna_noise_temperature_k", _r(run.result.antenna_noise_k), "К", "computed"))

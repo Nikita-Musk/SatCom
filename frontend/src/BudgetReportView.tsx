@@ -90,6 +90,19 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
         </div>
         <div className="verdict-margin">{MODE_TEXT[response.mode]}</div>
       </section>
+      {(response.validity ?? []).length > 0 && (
+        <section className="card validity" aria-label="Границы применимости результата">
+          <h3>Границы применимости результата</h3>
+          <ul>
+            {(response.validity ?? []).map((note) => (
+              <li key={note.code} className={`validity-${note.severity}`}>
+                <strong>{note.severity === 'warning' ? 'Внимание: ' : 'К сведению: '}</strong>
+                {note.message}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {response.assumptions.length > 0 && (
         <section className="card assumptions">
           <h3>Принято автоматически (AUTO)</h3>

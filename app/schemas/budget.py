@@ -530,6 +530,12 @@ class AdjacentSatelliteResult(BaseModel):
     downlink: AdjacentLegDto
 
 
+class ValidityNoteDto(BaseModel):
+    code: str = Field(description="What the note is about, e.g. downlink.frequency, transponder.curve")
+    severity: Literal["info", "warning"] = Field(description="warning: the result leaves the range checked against SatMaster Pro; info: an assumption to know")
+    message: str
+
+
 class BudgetResponse(BaseModel):
     mode: Literal["sized", "eirp", "hpa_power"]
     solution: SolutionDto | None = None
@@ -542,4 +548,7 @@ class BudgetResponse(BaseModel):
     station_power: StationPowerDto
     space_segment: SpaceSegmentDto
     adjacent_satellites: list[AdjacentSatelliteResult] = Field(default_factory=list)
+    validity: list[ValidityNoteDto] = Field(
+        default_factory=list, description="Limits of the result: what is assumed or extrapolated beyond the range checked against SatMaster Pro"
+    )
     link_works: bool = Field(description="Excess margin is non-negative in both rain situations and the carrier fits into the transponder")

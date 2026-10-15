@@ -1,0 +1,144 @@
+"""
+Where the result of the budget is on solid ground and where it is an extrapolation.
+
+Several automatic values of the program are calibrated on the reports of SatMaster Pro (the amplifier characteristic and its
+intermodulation, the antenna noise, the rain temperature): they were checked inside a range of frequencies, elevations and
+back-offs and beyond it they are extrapolated. SatMaster says nothing about that; the program does: each note tells what is
+assumed and what to enter to remove the assumption.
+"""
+from dataclasses import dataclass
+from typing import Literal
+
+from app.application.auto_inputs import Assumption
+from app.calculations.constants import C_OVER_IM_BY_IBO, GROUND_NOISE_AT_ZERO_EFFICIENCY_K
+from app.domain.carrier_budget import BudgetResult, CarrierBudget
+
+Severity = Literal["info", "warning"]
+
+# Диапазоны, в которых автоматические значения проверены по отчётам SatMaster (83 отчёта); за ними — экстраполяция
+VERIFIED_FREQUENCY_GHZ = ((3.4, 7.1), (10.7, 17.4))  # C и Ku (до 17.3 ГГц проверено)
+VERIFIED_ELEVATION_DEG = 10.0  # самый низкий угол места в отчётах — 11.6°
+VERIFIED_OBO_DB = (1.0, 5.0)  # выходной back-off, при котором характеристика усилителя измерена у SatMaster (точки 1 / 3 / 5 дБ)
+EXTRAPOLATION_MARGIN_DB = 1.5  # небольшой выход за край (рабочая точка до OBO 6 дБ) за предупреждение не считается
+VERIFIED_EFFICIENCY = (0.03, 0.70)  # КПД антенны, по которому подогнан шум антенны (3.5…65 %)
+CO_CHANNEL_RAIN_ATTENUATION_DB = 5.0  # с такого дождя SatMaster заметно снижает C/CCI своей XPD (до 0.8 дБ при угле места 17°)
+CO_CHANNEL_RAIN_ELEVATION_DEG = 30.0
+
+
+@dataclass(frozen=True)
+class ValidityNote:
+    code: str
+    severity: Severity
+    message: str
+
+
+def _outside(value: float, low: float, high: float) -> bool:
+    return value < low or value > high
+
+
+def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tuple[Assumption, ...]) -> list[ValidityNote]:
+    """The notes about the limits of the result, most important first."""
+    notes: list[ValidityNote] = []
+    keys = {a.key: a for a in assumptions}
+
+    # --- частоты и углы места ---
+    for leg, site, geometry in (
+        ("uplink", budget.uplink.site, budget.uplink_geometry),
+        ("downlink", budget.downlink.site, budget.downlink_geometry),
+    ):
+        ghz = site.frequency.ghz
+        if not any(low <= ghz <= high for low, high in VERIFIED_FREQUENCY_GHZ):
+            notes.append(
+                ValidityNote(
+                    f"{leg}.frequency",
+                    "warning",
+                    f"Частота {leg} {ghz:g} ГГц вне диапазонов, где автоматические значения проверены по SatMaster "
+                    "(C 3.4–7.1 и Ku 10.7–17.4 ГГц): шум антенны, типовые потери станции и характеристика усилителя там — экстраполяция. "
+                    "Распространение по ITU-R считается во всём диапазоне.",
+                )
+            )
+        if geometry.elevation.degrees < VERIFIED_ELEVATION_DEG:
+            notes.append(
+                ValidityNote(
+                    f"{leg}.elevation",
+                    "warning",
+                    f"Угол места {leg} {geometry.elevation.degrees:.1f}° ниже 10°: модели ITU-R действуют от 5°, но дождь, сцинтилляция "
+                    "и мёртвая зона у горизонта там неточны, а сверка с SatMaster проверена от 11.6°.",
+                )
+            )
+
+    # --- характеристика усилителя транспондера и C/IM ---
+    backoff = result.transponder_backoff
+    kind = budget.transponder.kind.upper()
+    if backoff.source == "modcod":
+        notes.append(
+            ValidityNote(
+                "transponder.curve",
+                "info",
+                f"IBO {backoff.ibo_db:.1f} дБ / OBO {backoff.obo_db:.1f} дБ — рабочая точка по ModCod (замеры EBU для TWTA с одной несущей "
+                "или таблица рекомендаций), а не данные вашего транспондера. Для точного расчёта задайте IBO и OBO.",
+            )
+        )
+    elif backoff.source != "input":
+        if _outside(backoff.obo_db, VERIFIED_OBO_DB[0] - EXTRAPOLATION_MARGIN_DB, VERIFIED_OBO_DB[1] + EXTRAPOLATION_MARGIN_DB):
+            notes.append(
+                ValidityNote(
+                    "transponder.curve",
+                    "warning",
+                    f"Выходной back-off транспондера {backoff.obo_db:.1f} дБ дальше чем на 1.5 дБ за пределами 1–5 дБ, где характеристика усилителя {kind} взята из SatMaster: "
+                    f"IBO {backoff.ibo_db:.1f} дБ получено экстраполяцией. Задайте IBO и OBO по данным оператора.",
+                )
+            )
+        else:
+            notes.append(
+                ValidityNote(
+                    "transponder.curve",
+                    "info",
+                    f"IBO {backoff.ibo_db:.1f} дБ при OBO {backoff.obo_db:.1f} дБ — характеристика усилителя {kind} по данным SatMaster Pro, "
+                    "а не паспорт вашего транспондера. Для точного расчёта задайте IBO, OBO и C/IM по данным оператора.",
+                )
+            )
+    im = keys.get("transponder.c_over_im_db")
+    if im is not None and im.value is not None and im.source in ("typical", "computed"):
+        ibos = sorted(C_OVER_IM_BY_IBO.get(kind, {}))
+        if ibos and backoff.ibo_db > ibos[-1]:
+            notes.append(
+                ValidityNote(
+                    "transponder.c_over_im",
+                    "warning",
+                    f"C/IM транспондера взято при IBO {backoff.ibo_db:.1f} дБ глубже, чем проверено по SatMaster ({ibos[-1]:g} дБ для {kind}): "
+                    "значение экстраполировано. Задайте C/IM по данным спутника.",
+                )
+            )
+
+    # --- шум антенны ---
+    if result.antenna_noise_is_automatic:
+        efficiency = budget.downlink.site.efficiency
+        if _outside(efficiency, *VERIFIED_EFFICIENCY):
+            notes.append(
+                ValidityNote(
+                    "downlink.antenna_noise",
+                    "warning",
+                    f"Шум антенны рассчитан для КПД {efficiency * 100:.0f} % — вне 3–70 %, где закон {GROUND_NOISE_AT_ZERO_EFFICIENCY_K:g}·(1 − КПД) "
+                    "проверен по SatMaster. Задайте шум антенны.",
+                )
+            )
+
+    # --- известное расхождение с SatMaster ---
+    has_co_channel = budget.frequency_reuse is None and budget.uplink.interference.co_channel_dbhz != float("inf")
+    rain_up = result.case("Rain Up").uplink.attenuation.rain_db
+    rain_down = result.case("Rain Dn").downlink.attenuation.rain_db
+    heavy_rain = max(rain_up, rain_down) >= CO_CHANNEL_RAIN_ATTENUATION_DB
+    low_elevation = min(budget.uplink_geometry.elevation.degrees, budget.downlink_geometry.elevation.degrees) < CO_CHANNEL_RAIN_ELEVATION_DEG
+    if has_co_channel and heavy_rain and low_elevation:
+        notes.append(
+            ValidityNote(
+                "interference.co_channel_rain",
+                "info",
+                "В сильный дождь при низком угле места SatMaster дополнительно снижает C/CCI своей XPD (до 0.8 дБ); здесь этого нет, "
+                "поэтому запас в дождь может быть чуть выше, чем у SatMaster.",
+            )
+        )
+
+    notes.sort(key=lambda n: (n.severity != "warning",))
+    return notes

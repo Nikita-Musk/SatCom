@@ -4,6 +4,7 @@ import { Analysis } from './Analysis'
 import App from './App'
 import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetPage } from './BudgetPage'
+import { SensitivityView } from './SensitivityView'
 import { BudgetReportView } from './BudgetReportView'
 import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse, SatmasterCompareResult } from './budgetTypes'
@@ -692,5 +693,60 @@ describe('comparison with a SatMaster report', () => {
     expect((narrow.match(/<tr/g) ?? []).length).toBeLessThan(10)
     expect((all.match(/<tr/g) ?? []).length).toBeGreaterThan(150)
     expect(narrow).not.toContain('Gain 1m^2')
+  })
+})
+
+describe('limits of the result', () => {
+  const withNotes = (validity: BudgetResponse['validity']): BudgetResponse => ({ ...response, validity })
+
+  it('shows nothing when the result is on solid ground', () => {
+    expect(text(renderToString(<BudgetReportView response={withNotes([])} />))).not.toContain('Границы применимости результата')
+    expect(text(renderToString(<BudgetReportView response={withNotes(undefined)} />))).not.toContain('Границы применимости результата')
+  })
+
+  it('lists warnings and notes, a warning marked as such', () => {
+    const html = text(
+      renderToString(
+        <BudgetReportView
+          response={withNotes([
+            { code: 'downlink.frequency', severity: 'warning', message: 'Частота downlink 19.7 ГГц вне диапазонов' },
+            { code: 'transponder.curve', severity: 'info', message: 'IBO 4.5 дБ — характеристика по данным SatMaster Pro' },
+          ])}
+        />,
+      ),
+    )
+    expect(html).toContain('Границы применимости результата')
+    expect(html).toContain('Внимание: </strong>Частота downlink 19.7 ГГц вне диапазонов')
+    expect(html).toContain('К сведению: </strong>IBO 4.5 дБ')
+    expect(html).toContain('validity-warning')
+    expect(html).toContain('validity-info')
+  })
+})
+
+describe('sensitivity of the result', () => {
+  const result = {
+    hpa_power_w: 2.4,
+    worst_margin_db: 0,
+    margin_per_power_db: 0.96,
+    spread_db: 1.02,
+    items: [
+      { key: 'downlink.coupling_loss_db', label: 'Coupling loss downlink', unit: 'дБ', base_value: 0.3, step: 0.2, margin_change_minus_db: 0.2, margin_change_plus_db: -0.2, power_equivalent_db: 0.21 },
+      { key: 'transponder.c_over_im_db', label: 'C/IM транспондера', unit: 'дБ', base_value: 18.2, step: 2, margin_change_minus_db: null, margin_change_plus_db: 0.1, power_equivalent_db: 0.1 },
+    ],
+    note: 'Значения, которые вы ввели сами, не варьируются.',
+  }
+
+  it('shows the spread, the power and the effect of each value', () => {
+    const html = text(renderToString(<SensitivityView result={result} />))
+    expect(html).toContain('Разброс результата из-за значений AUTO')
+    expect(html).toContain('Мощность HPA 2.40 Вт')
+    expect(html).toContain('±1.0 дБ мощности')
+    expect(html).toContain('Coupling loss downlink')
+    expect(html).toContain('+0.20')
+    expect(html).toContain('-0.20')
+  })
+
+  it('says so when the budget does not close at one end', () => {
+    expect(text(renderToString(<SensitivityView result={result} />))).toContain('не сходится')
   })
 })

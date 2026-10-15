@@ -225,3 +225,11 @@ ul.candidates li { display: flex; align-items: center; justify-content: space-be
 textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: 12px/1.4 ui-monospace, monospace; resize: vertical; }
 .compare-table td.num, .compare-table th.num { white-space: nowrap; }
 .report-section h4 { margin: 16px 0 6px; font-size: 14px; }
+
+.validity ul { list-style: none; margin: 0; padding: 0; }
+.validity li { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.validity li:last-child { border-bottom: 0; }
+.validity-warning strong { color: var(--bad); }
+.validity-info { color: var(--muted); }
+
+.sensitivity .report-table { margin: 8px 0; }

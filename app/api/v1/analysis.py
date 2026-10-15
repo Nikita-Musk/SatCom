@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.dependencies import get_analysis
+from app.api.dependencies import get_analysis, get_sensitivity
 from app.application.budget_analysis import BudgetAnalysis
+from app.application.budget_sensitivity import BudgetSensitivity
 from app.schemas.budget import BudgetRequest
+from app.schemas.sensitivity import SensitivityResponse
 from app.schemas.analysis import (
     ModCodTable,
     ModCodTableRequest,
@@ -42,5 +44,17 @@ def modcod_table(body: ModCodTableRequest, analysis: BudgetAnalysis = Depends(ge
     """Margin and bit rate of every ModCod of the selected catalog; the fastest working one is marked."""
     try:
         return analysis.modcod_table(body.request, body.target_margin_db)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/sensitivity", response_model=SensitivityResponse)
+def sensitivity(request: BudgetRequest, analysis: BudgetSensitivity = Depends(get_sensitivity)) -> SensitivityResponse:
+    """
+    How far the HPA power can move because of the values the program chose itself: each automatic value is varied by a plausible
+    deviation at the power of the base calculation and the change of the margin is expressed as an equivalent HPA power.
+    """
+    try:
+        return analysis.analyse(request)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

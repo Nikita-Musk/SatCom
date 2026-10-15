@@ -11,6 +11,7 @@ import type {
   SatmasterWeather,
   ScenarioOut,
   ScenarioSummary,
+  SensitivityResult,
   SweepParameterInfo,
   SweepResult,
 } from './budgetTypes'
@@ -84,6 +85,10 @@ export const runModCodTable = (request: BudgetRequest, targetMarginDb: number) =
 
 export const calculateBudget = (request: BudgetRequest) =>
   call<BudgetResponse>('/api/v1/budget', { method: 'POST', body: request })
+
+/** Как далеко результат может уйти из-за значений, которые программа выбрала сама. */
+export const analyseSensitivity = (request: BudgetRequest) =>
+  call<SensitivityResult>('/api/v1/analysis/sensitivity', { method: 'POST', body: request })
 
 // --- справочники: спутники и места станций -----------------------------------------------
 

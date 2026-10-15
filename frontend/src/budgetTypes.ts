@@ -242,10 +242,18 @@ export interface AdjacentSatelliteResult {
   downlink: AdjacentLeg
 }
 
+/** Предел применимости результата: warning — вышли за диапазон, проверенный по SatMaster; info — допущение, о котором стоит знать. */
+export interface ValidityNote {
+  code: string
+  severity: 'info' | 'warning'
+  message: string
+}
+
 export interface BudgetResponse {
   mode: 'sized' | 'eirp' | 'hpa_power'
   solution: Solution | null
   assumptions: Assumption[]
+  validity?: ValidityNote[]
   adjacent_satellites: AdjacentSatelliteResult[]
   derived: {
     effective_sfd_dbw_m2: number
@@ -461,4 +469,25 @@ export interface SatmasterCompareResult {
   notes: string[]
   request: BudgetRequest
   budget: BudgetResponse
+}
+
+/** Одно из значений, выбранных программой сама, и насколько результат сдвинется при его разумном отклонении. */
+export interface SensitivityItem {
+  key: string
+  label: string
+  unit: string
+  base_value: number
+  step: number
+  margin_change_minus_db: number | null
+  margin_change_plus_db: number | null
+  power_equivalent_db: number
+}
+
+export interface SensitivityResult {
+  hpa_power_w: number
+  worst_margin_db: number
+  margin_per_power_db: number
+  spread_db: number
+  items: SensitivityItem[]
+  note: string
 }

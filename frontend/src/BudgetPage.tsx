@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { calculateBudget, fetchModCods, fetchModems } from './api'
+import { analyseSensitivity, calculateBudget, fetchModCods, fetchModems } from './api'
 import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetReportView } from './BudgetReportView'
 import { budgetToCsv } from './budgetReport'
 import { defaultBudgetForm, missingRequired, toBudgetRequest, type BudgetForm } from './budgetForm'
-import type { BudgetResponse } from './budgetTypes'
+import type { BudgetResponse, SensitivityResult } from './budgetTypes'
 import { downloadCsv } from './exportCsv'
+import { SensitivityView } from './SensitivityView'
 import { Tabs } from './Tabs'
 import type { ModCodInfo, ModemInfo } from './types'
 
@@ -28,6 +29,8 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
   const [modcods, setModcods] = useState<ModCodInfo[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [sensitivity, setSensitivity] = useState<SensitivityResult | null>(null)
+  const [analysing, setAnalysing] = useState(false)
 
   const update = (change: Partial<BudgetForm>) => onFormChange({ ...form, ...change })
 
@@ -66,6 +69,7 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     setError(null)
+    setSensitivity(null)
     setLoading(true)
     try {
       onResponse(await calculateBudget(toBudgetRequest(form)))
@@ -74,6 +78,19 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function onSensitivity() {
+    setError(null)
+    setAnalysing(true)
+    try {
+      setSensitivity(await analyseSensitivity(toBudgetRequest(form)))
+    } catch (e) {
+      setSensitivity(null)
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setAnalysing(false)
     }
   }
 
@@ -96,7 +113,7 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
         )}
         <div className="actions">
           <button type="submit" disabled={loading}>{loading ? 'Считаю…' : 'Рассчитать бюджет'}</button>
-          <button type="button" className="secondary" onClick={() => { onFormChange(defaultBudgetForm); onResponse(null) }}>
+          <button type="button" className="secondary" onClick={() => { onFormChange(defaultBudgetForm); onResponse(null); setSensitivity(null) }}>
             Сбросить
           </button>
         </div>
@@ -110,8 +127,12 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
               Скачать CSV
             </button>
             <button type="button" className="secondary" onClick={() => window.print()}>Печать / PDF</button>
+            <button type="button" className="secondary" disabled={analysing} onClick={onSensitivity}>
+              {analysing ? 'Оцениваю…' : 'Оценить разброс'}
+            </button>
           </div>
           <BudgetReportView response={response} />
+          {sensitivity && <SensitivityView result={sensitivity} />}
         </>
       )}
     </div>
