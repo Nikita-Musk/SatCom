@@ -9,23 +9,23 @@ What is physics and what is a typical value (the full logic: .claude/reference/t
     not deeper than OBO 6 dB (PLANNED_OBO_CEILING_DB, the upper end of the typical range of a multi-carrier TWTA: a
     link that needs less power leaves the rest to the transponder) and not closer to saturation than the modulation
     allows (single_carrier.py). The fixed pair IBO 5 dB / OBO 3 dB is available as `balanced: false`.
-  * Third-order intermodulation power grows as the cube of the drive, the carriers as its first power, so
-    C/IM improves by 2 dB for every 1 dB of additional output back-off (the factor 2 of the usual
-    "C/IM ≈ … + 2·OBO" rules of thumb, e.g. ITU-R SM.1446). This is the only relation used to move a C/IM
-    from one operating point to another (valid from OBO of about 3 dB up; nearer to saturation the real slope is
-    smaller, so the law is optimistic there).
-  * The reference point of that relation is a typical multi-carrier TWTA: C/IM about 21 dB at an output back-off of
-    3.5 dB (satsig.net link-budget notes: "for a typical multi-carrier transponder the input back-off will be 6 dB
-    and the output back-off 3.5 dB, C/IM around 21 dB"; CPI TWTA application notes give an output back-off of about
-    3 dB for two carriers). Transponders with linearisers do better, saturated ones worse (a SatMaster report of the
-    user has 17.4 dB at 3 dB): when the operator's figure is known, enter the C/IM; this reference is used only without it.
+  * Intermodulation of the transponder (the C/IM of the downlink): the figures of SatMaster Pro, which computes it from the
+    output back-off, the amplifier type and the number of carriers. From its reports (series of 2026-10-14, AUTO IBO and
+    C/IM): LTWTA with 4 carriers: OBO 1 / 3 / 5 dB → C/IM 10.60 / 16.25 / 22.57 dB; at OBO 3 dB and 4 carriers a TWTA gives
+    14.55 dB and an SSPA 16.30 dB; one carrier in an LTWTA 19.19 dB against 16.25 dB for four: 4.9 dB per decade of the
+    number of carriers. Between the OBO points it is linear, outside them the slope of the nearest segment goes on; the
+    other types are assumed to have the shape of the LTWTA curve (only one OBO is known for them).
+  * A lone carrier has no intermodulation of other carriers; SatMaster prints a finite C/IM even for one carrier, here
+    it is not accounted for (the physics), unless the C/IM is given.
 
-The dependence of C/IM on the number of carriers is not modelled (no verified formula; counting the third-order
-products of N equal tones is exact only for a cubic non-linearity and says nothing about AM/PM and cross-modulation).
 Which case applies when the number of carriers is not given: a carrier whose allocated band takes at least 90 % of
 the transponder is alone in it (no intermodulation, all of the transponder power is its power); a narrower one shares
 the transponder.
 """
+import math
+
+import numpy as np
+
 # Несущая считается «на весь транспондер», если её выделенная полоса не меньше этой доли полосы транспондера;
 # иначе в транспондере есть и другие несущие, и рабочую точку определяет интермодуляция
 FULL_TRANSPONDER_SHARE = 0.9
@@ -35,16 +35,39 @@ SHARED_TRANSPONDER_OBO_DB = 3.0
 # при нескольких несущих (CPI: 3–7 дБ; satsig: OBO 3.5 при IBO 6). Если линии нужно меньше мощности, остаток остаётся
 # у транспондера. Опыт владельца: сбалансированная одиночная несущая на всю полосу получилась при IBO ≈ 6.7 / OBO ≈ 4.8
 PLANNED_OBO_CEILING_DB = 6.0
-# Опорная точка закона третьего порядка для C/IM
-TYPICAL_MULTI_CARRIER_OBO_DB = 3.5
-TYPICAL_MULTI_CARRIER_C_OVER_IM_DB = 21.0
-IM3_SLOPE_DB_PER_DB = 2.0
+
+# C/IM транспондера при четырёх несущих, LTWTA: OBO (дБ) → C/IM (дБ). Отчёты SatMaster Pro 37–39 серии 2026-10-14
+C_OVER_IM_LTWTA_4_CARRIERS: dict[float, float] = {1.0: 10.60, 3.0: 16.25, 5.0: 22.57}
+# Другие усилители при OBO 3 дБ и четырёх несущих (отчёты 40, 41): сдвиг относительно LTWTA, форма кривой — как у LTWTA
+C_OVER_IM_TYPE_OFFSET_DB: dict[str, float] = {"LTWTA": 0.0, "TWTA": 14.55 - 16.25, "SSPA": 16.30 - 16.25}
+C_OVER_IM_REFERENCE_CARRIERS = 4
+# Одна несущая против четырёх при OBO 3 дБ: 19.19 против 16.25 дБ (отчёт 42) — 4.88 дБ на декаду числа несущих
+C_OVER_IM_PER_DECADE_OF_CARRIERS_DB = (19.19 - 16.25) / math.log10(C_OVER_IM_REFERENCE_CARRIERS)
 
 
-def c_over_im_at_obo_db(obo_db: float, reference_c_over_im_db: float = TYPICAL_MULTI_CARRIER_C_OVER_IM_DB,
-                        reference_obo_db: float = TYPICAL_MULTI_CARRIER_OBO_DB) -> float:
-    """C/IM at another output back-off, from a known point: +2 dB per dB of back-off (third-order products)."""
-    return reference_c_over_im_db + IM3_SLOPE_DB_PER_DB * (obo_db - reference_obo_db)
+def _ltwta_c_over_im_db(obo_db: float) -> float:
+    """The LTWTA curve with four carriers: linear between the points, the slope of the nearest segment outside them."""
+    xs = sorted(C_OVER_IM_LTWTA_4_CARRIERS)
+    ys = [C_OVER_IM_LTWTA_4_CARRIERS[x] for x in xs]
+    if obo_db < xs[0]:
+        return ys[0] + (ys[1] - ys[0]) / (xs[1] - xs[0]) * (obo_db - xs[0])
+    if obo_db > xs[-1]:
+        return ys[-1] + (ys[-1] - ys[-2]) / (xs[-1] - xs[-2]) * (obo_db - xs[-1])
+    return float(np.interp(obo_db, xs, ys))
+
+
+def c_over_im_at_obo_db(obo_db: float, amplifier_type: str = "TWTA", carriers: int = C_OVER_IM_REFERENCE_CARRIERS) -> float:
+    """
+    C/IM of the transponder at the output back-off, for the amplifier type and the number of carriers it carries
+    (SatMaster Pro's figures, see the module description).
+    """
+    amplifier_type = amplifier_type.upper()
+    if amplifier_type not in C_OVER_IM_TYPE_OFFSET_DB:
+        raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(C_OVER_IM_TYPE_OFFSET_DB)}")
+    if carriers < 1:
+        raise ValueError("carriers must be at least 1")
+    more_carriers = C_OVER_IM_PER_DECADE_OF_CARRIERS_DB * math.log10(carriers / C_OVER_IM_REFERENCE_CARRIERS)
+    return _ltwta_c_over_im_db(obo_db) + C_OVER_IM_TYPE_OFFSET_DB[amplifier_type] - more_carriers
 
 
 def fills_transponder(allocated_bandwidth_hz: float, transponder_bandwidth_hz: float) -> bool:

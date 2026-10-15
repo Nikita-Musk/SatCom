@@ -125,7 +125,7 @@ class DownlinkParams(BaseModel):
     lnb_temperature_k: float | None = Field(None, ge=0)
     reference_temperature_k: float = Field(290.0, gt=0, description="T0 for the feed and LNB noise")
     mean_radiating_temperature_k: float | None = Field(
-        None, gt=0, description="Mean radiating temperature of rain; the ITU-R P.1510 surface temperature if omitted"
+        None, gt=0, description="Mean radiating temperature of rain, K; omitted: 131.2 + 0.536 × the ITU-R P.1510 surface temperature (calibrated on SatMaster Pro reports)"
     )
 
     @model_validator(mode="after")

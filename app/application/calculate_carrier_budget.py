@@ -22,8 +22,6 @@ from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_f
 from app.calculations.multi_carrier import (
     PLANNED_OBO_CEILING_DB,
     SHARED_TRANSPONDER_OBO_DB,
-    TYPICAL_MULTI_CARRIER_C_OVER_IM_DB,
-    TYPICAL_MULTI_CARRIER_OBO_DB,
     c_over_im_at_obo_db,
     fills_transponder,
 )
@@ -147,6 +145,7 @@ class TransponderPoint(NamedTuple):
     floor_at_modcod: bool = False  # balanced: не ближе к насыщению, чем точка для ModCod
     obo_ceiling_db: float | None = None  # balanced: не глубже этого OBO
     single_carrier: bool = False  # одна несущая: характеристика IBO ↔ OBO одной несущей
+    carrier_count: int = 2  # число несущих в транспондере: от него зависит C/IM
 
 
 class CalculateCarrierBudget:
@@ -360,11 +359,15 @@ class CalculateCarrierBudget:
                     "computed",
                 )
         lone = carriers <= 1
+        share_of_band = min(1.0, carrier.allocated_bandwidth_hz / (tp.bandwidth_mhz * 1e6))
+        # Несущих: заданное число; иначе столько, сколько таких же уместилось бы в полосе транспондера (не меньше двух)
+        count = 1 if lone else (tp.carriers if tp.carriers is not None else max(2, round(1 / share_of_band)))
+        kind = tp.type or TYPICAL_TRANSPONDER_TYPE
         given = tp.ibo_total_db is not None or tp.obo_total_db is not None
         if given:
             ibo, obo = tp.ibo_total_db, tp.obo_total_db
             if lone:
-                return TransponderPoint(ibo, obo, tp.c_over_im_db, single_carrier=True)
+                return TransponderPoint(ibo, obo, tp.c_over_im_db, single_carrier=True, carrier_count=1)
             if obo is None:
                 assert ibo is not None
                 obo = calculate_obo_from_ibo(ibo, tp.type or TYPICAL_TRANSPONDER_TYPE)
@@ -372,13 +375,13 @@ class CalculateCarrierBudget:
             if c_over_im is None:
                 reference_obo = obo if obo is not None else calculate_obo_from_ibo(ibo or 0.0, tp.type or TYPICAL_TRANSPONDER_TYPE)
                 c_over_im = auto.pick(
-                    "transponder.c_over_im_db", None, c_over_im_at_obo_db(reference_obo), "дБ", "computed"
+                    "transponder.c_over_im_db", None, c_over_im_at_obo_db(reference_obo, kind, count), "дБ", "computed"
                 )
-            return TransponderPoint(ibo, obo, c_over_im)
+            return TransponderPoint(ibo, obo, c_over_im, carrier_count=count)
 
         if tp.balanced is False:  # фиксированная точка методики вместо подбора по линии
             if lone:
-                return TransponderPoint(None, None, tp.c_over_im_db, single_carrier=True)
+                return TransponderPoint(None, None, tp.c_over_im_db, single_carrier=True, carrier_count=1)
             # Как у SatMaster: OBO 3 дБ вводится, IBO берётся по характеристике усилителя (AUTO)
             obo = auto.pick("transponder.obo_total_db", None, SHARED_TRANSPONDER_OBO_DB, "дБ")
             ibo = auto.pick(
@@ -390,8 +393,8 @@ class CalculateCarrierBudget:
             )
             c_over_im = tp.c_over_im_db
             if c_over_im is None:
-                c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_obo_db(obo), "дБ", "computed")
-            return TransponderPoint(ibo, obo, c_over_im, is_typical=True)
+                c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_obo_db(obo, kind, count), "дБ", "computed")
+            return TransponderPoint(ibo, obo, c_over_im, is_typical=True, carrier_count=count)
 
         share = 1.0 if lone else min(1.0, carrier.allocated_bandwidth_hz / (tp.bandwidth_mhz * 1e6))
         auto.note(
@@ -409,7 +412,7 @@ class CalculateCarrierBudget:
         if follows:
             auto.note(
                 "transponder.c_over_im_db",
-                f"по OBO: {TYPICAL_MULTI_CARRIER_C_OVER_IM_DB:g} дБ при OBO {TYPICAL_MULTI_CARRIER_OBO_DB:g} дБ, +2 дБ на каждый дБ OBO",
+                f"по OBO, типу усилителя и числу несущих ({count}): как у SatMaster Pro (LTWTA, 4 несущих: 10.6 / 16.3 / 22.6 дБ при OBO 1 / 3 / 5 дБ)",
                 "",
                 "typical",
             )
@@ -422,6 +425,7 @@ class CalculateCarrierBudget:
             floor_at_modcod=True,
             obo_ceiling_db=PLANNED_OBO_CEILING_DB,
             single_carrier=lone,
+            carrier_count=count,
         )
 
     @staticmethod
@@ -703,6 +707,7 @@ class CalculateCarrierBudget:
                 balanced_floor_at_modcod=point.floor_at_modcod,
                 balanced_obo_ceiling_db=point.obo_ceiling_db,
                 single_carrier=point.single_carrier,
+                carrier_count=point.carrier_count,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),
                 kind=auto.pick_text("transponder.type", tp.type, TYPICAL_TRANSPONDER_TYPE),
             ),

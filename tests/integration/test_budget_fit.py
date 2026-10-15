@@ -175,6 +175,9 @@ class TestSharedCarrier:
         return automatic
 
     def test_the_share_of_the_power_equals_the_share_of_the_bandwidth(self, client, demanding):
+        # С C/IM транспондера по SatMaster (TWTA, 4 несущих: 14.5 дБ при OBO 3 дБ) антенна 1.2 м уже уводит точку на предел
+        # ModCod; баланс долей — у антенны, которой не нужна лишняя мощность
+        demanding["downlink"]["site"]["antenna_diameter_m"] = 2.4
         body = post(client, demanding)
         ss = body["space_segment"]
         assert body["derived"]["transponder_backoff_source"] == "balanced"
@@ -198,7 +201,8 @@ class TestSharedCarrier:
             points.append((body["derived"]["transponder_obo_db"], body["derived"]["transponder_backoff_source"]))
         obos = [p[0] for p in points]
         assert obos == sorted(obos, reverse=True) and obos[0] > obos[-1]
-        assert points[0][1] == "spare_power" and points[-1][1] == "balanced"
+        # слабая антенна упирается в предел ModCod (power_limited): мощности несущей больше её доли полосы
+        assert points[0][1] == "spare_power" and points[-1][1] in ("balanced", "power_limited")
 
     def test_the_intermodulation_gets_worse_when_the_point_moves_closer_to_saturation(self, client, demanding):
         demanding["downlink"]["site"]["antenna_diameter_m"] = 2.4
@@ -211,9 +215,9 @@ class TestSharedCarrier:
         demanding["satellite"]["transponder"]["balanced"] = False
         body = post(client, demanding)
         d = body["derived"]
-        # OBO 3 дБ вводится, IBO — по характеристике усилителя (как AUTO-IBO у SatMaster): несколько несущих, TWTA 5.62 дБ
+        # OBO 3 дБ вводится, IBO — по характеристике усилителя (как AUTO-IBO у SatMaster): несколько несущих, TWTA 6.29 дБ
         assert (d["transponder_obo_db"], d["transponder_backoff_source"]) == (3.0, "typical")
-        assert d["transponder_ibo_db"] == pytest.approx(5.62, abs=0.01)
+        assert d["transponder_ibo_db"] == pytest.approx(6.29, abs=0.01)
         # у этой линии мощности нужно больше доли полосы: при фиксированной точке получается перегруз
         assert body["space_segment"]["power_used_pct"] > body["space_segment"]["bandwidth_used_pct"]
 
@@ -233,9 +237,12 @@ class TestContinuityOfTheOperatingPoint:
             margins.append(min(c["end_to_end"]["excess_margin_db"] for c in body["cases"][1:]))
             obos.append(body["derived"]["transponder_obo_db"])
             ibos.append(body["derived"]["transponder_ibo_db"])
-        # запас растёт вместе с EIRP (до перехода через предел ModCod он не падает)
+        # запас растёт вместе с EIRP. У транспондера с несколькими несущими, пока рабочая точка следует за линией, интермодуляция
+        # (закон SatMaster: 2.8–3.2 дБ C/IM на дБ OBO) растёт быстрее несущей, и на узком участке перед пределом ModCod запас
+        # чуть проседает (сотые доли дБ); у одной несущей интермодуляции нет и запас не падает
+        sag = 1e-6 if carriers == 1 else 0.05
         for before, after in zip(margins, margins[1:], strict=False):
-            assert after >= before - 1e-6
+            assert after >= before - sag
         # ни IBO, ни OBO не прыгают: за шаг 0.5 дБ они меняются не больше, чем на 0.5 дБ, и не растут
         for before, after in zip(obos, obos[1:], strict=False):
             assert -0.5 - 1e-6 <= after - before <= 1e-6

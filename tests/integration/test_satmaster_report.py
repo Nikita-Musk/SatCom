@@ -451,6 +451,11 @@ def real_reports() -> list[Path]:
 REAL = real_reports()
 
 
+def beyond_the_model(report) -> bool:
+    """The overall availability of the report is above what ITU-R P.618 (each leg to 99.999 %) allows: only the printed weather."""
+    return report.number("Link Input Parameters", "Overall availability (average year)") > 99.99
+
+
 def link_does_not_close(report) -> bool:
     """SatMaster stopped at the power of the transponder and printed a negative margin: its availability split is arbitrary."""
     return any(report.number("Totals per Carrier (End-to-End)", "Excess margin", i) < -0.005 for i in range(3))
@@ -477,6 +482,10 @@ class TestRealReports:
 
     def test_itu_weather_with_the_split_of_satmaster(self, path):
         report = self.load(path)
+        if beyond_the_model(report):
+            with pytest.raises(ReportError, match="above 99.99"):
+                compare(report, "itu")
+            return
         comparison = compare(report, "itu")
         if any("делим доступность сами" in note for note in comparison.notes) or link_does_not_close(report):
             # доля SatMaster вне области ITU-R P.618 (> 99.999 %) или связь не замыкается: погодные строки несравнимы
@@ -487,6 +496,10 @@ class TestRealReports:
     def test_the_whole_program_finds_the_power_of_satmaster(self, path):
         """Our own availability split, our ITU-R weather: the uplink HPA power within 0.12 dB of the report."""
         report = self.load(path)
+        if beyond_the_model(report):
+            with pytest.raises(ReportError, match="above 99.99"):
+                compare(report, "sized")
+            return
         comparison = compare(report, "sized")
         assert self.hpa_difference_db(report, comparison) == pytest.approx(0.0, abs=0.12)
 

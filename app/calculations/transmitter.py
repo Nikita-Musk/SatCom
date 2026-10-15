@@ -11,6 +11,7 @@ from app.calculations.dvbs2x import DVBS2X_NEW_MODCODS, recommended_ibo_s2x_db
 from app.calculations.constants import (
     RECOMMENDED_IBO_DB,
     LTWTA_IBO_OBO,
+    LTWTA_SINGLE_CARRIER_IBO_OBO,
     TWTA_IBO_OBO,
     TWTA_SINGLE_CARRIER_IBO_OBO,
     SSPA_IBO_OBO
@@ -97,15 +98,18 @@ def _interpolate_ibo_obo(ibo_db: float, table: dict[float, float]) -> float:
 
 def _characteristic(amplifier_type: str, single_carrier: bool) -> dict[float, float]:
     """
-    IBO → OBO table of the amplifier. One carrier compresses harder than several: for TWTA and LTWTA the one-carrier
-    characteristic is the measured one (EBU 2007); with several carriers each type has its own table; SSPA has one.
+    IBO → OBO table of the amplifier. One carrier compresses harder than several: for a TWTA the one-carrier
+    characteristic is the measured one (EBU 2007), for an LTWTA the same shape through the SatMaster point; with several
+    carriers each type has its own table; SSPA has one.
     """
     amplifier_type = amplifier_type.upper()
     tables = {"TWTA": TWTA_IBO_OBO, "LTWTA": LTWTA_IBO_OBO, "SSPA": SSPA_IBO_OBO}
     if amplifier_type not in tables:
         raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(tables)}")
-    if single_carrier and amplifier_type in ("TWTA", "LTWTA"):
+    if single_carrier and amplifier_type == "TWTA":
         return TWTA_SINGLE_CARRIER_IBO_OBO
+    if single_carrier and amplifier_type == "LTWTA":
+        return LTWTA_SINGLE_CARRIER_IBO_OBO
     return tables[amplifier_type]
 
 

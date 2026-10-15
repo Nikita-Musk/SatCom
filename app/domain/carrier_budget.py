@@ -21,7 +21,11 @@ from app.calculations.constants import (
 from app.calculations.fspl import calculate_fspl
 from app.calculations.multi_carrier import c_over_im_at_obo_db
 from app.calculations.transmitter import calculate_ibo_from_obo, calculate_obo_from_ibo
-from app.calculations.noise import calculate_clear_sky_antenna_noise, calculate_ground_noise_k
+from app.calculations.noise import (
+    calculate_clear_sky_antenna_noise,
+    calculate_ground_noise_k,
+    calculate_rain_mean_radiating_temperature_k,
+)
 from app.calculations.transponder import (
     HOURS_PER_MONTH,
     HOURS_PER_YEAR,
@@ -183,7 +187,7 @@ class DownlinkSpec:
     lnb_noise_figure_db: float | None = None
     lnb_temperature_k: float | None = None
     reference_temperature_k: float = REFERENCE_TEMPERATURE_K  # T0 для шума фидера и LNB
-    mean_radiating_temperature_k: float | None = None  # None → приземная температура по ITU-R P.1510
+    mean_radiating_temperature_k: float | None = None  # None → по приземной температуре ITU-R P.1510 (калибровка SatMaster)
 
     def __post_init__(self) -> None:
         validate_positive_finite(reference_temperature_k=self.reference_temperature_k)
@@ -235,6 +239,8 @@ class TransponderSpec:
     balanced_obo_ceiling_db: float | None = None
     # Одна несущая в транспондере: связь IBO ↔ OBO по замеренной характеристике одной несущей (сжатие сильнее, чем при нескольких)
     single_carrier: bool = False
+    # Сколько несущих в транспондере: от этого зависит C/IM (4.9 дБ на декаду числа несущих), если он не задан
+    carrier_count: int = 2
 
     def __post_init__(self) -> None:
         validate_finite(
@@ -663,8 +669,8 @@ class CarrierBudget:
         self._cache: dict[tuple[str, float], Attenuation] = {}
         self._power_cap: float | None | object = _UNSET
 
-        self._surface_k = downlink.mean_radiating_temperature_k or propagation.surface_temperature_k(
-            downlink.site.location
+        self._surface_k = downlink.mean_radiating_temperature_k or calculate_rain_mean_radiating_temperature_k(
+            propagation.surface_temperature_k(downlink.site.location)
         )
         self.antenna_noise_is_automatic = downlink.antenna_noise_temperature_k is None
         # Шум антенны в ясную погоду: небо (газы, средняя радиационная температура 275 К) и земля с переливом 90·(1 − КПД)
@@ -729,7 +735,7 @@ class CarrierBudget:
         backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind, tp.single_carrier), source)
         if tp.c_over_im_db is not None or not tp.c_over_im_follows_back_off:
             return backoff, tp.c_over_im_db
-        return backoff, c_over_im_at_obo_db(backoff.obo_db)
+        return backoff, c_over_im_at_obo_db(backoff.obo_db, tp.kind, tp.carrier_count)
 
     def _cross_polar_c_over_i_db(
         self, site: StationSite, geometry: LinkGeometry, faded: Attenuation, unavailability_pct: float

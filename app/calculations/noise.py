@@ -146,3 +146,15 @@ def calculate_ground_noise_k(efficiency: float) -> float:
     """
     validate_range(efficiency, 0.0, 1.0, "efficiency")
     return GROUND_NOISE_AT_ZERO_EFFICIENCY_K * (1.0 - efficiency)
+
+
+# Температура дождя по приземной температуре воздуха: Tm = 131.2 + 0.536·Ts. Калибровка по пяти станциям отчётов SatMaster Pro
+# (от холодного климата до тропического; остаток не более 4.4 К); у ITU-R P.372 / Маралю Tm = 1.12·Ts − 50 К даёт на 5–13 К ниже
+RAIN_TEMPERATURE_INTERCEPT_K = 131.2
+RAIN_TEMPERATURE_SLOPE = 0.536
+
+
+def calculate_rain_mean_radiating_temperature_k(surface_temperature_k: float) -> float:
+    """Mean radiating temperature of rain and clouds from the surface temperature of the station, K (SatMaster-calibrated)."""
+    validate_positive_finite(surface_temperature_k=surface_temperature_k)
+    return RAIN_TEMPERATURE_INTERCEPT_K + RAIN_TEMPERATURE_SLOPE * surface_temperature_k

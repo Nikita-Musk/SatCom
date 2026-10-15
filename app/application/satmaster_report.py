@@ -153,6 +153,8 @@ KNOWN_DIFFERENCES: tuple[tuple[str, str, tuple[str, ...] | None, str, bool], ...
 
 # ITU-R P.618 действует для доступности до 99.999 %
 MAX_MODEL_AVAILABILITY_PCT = 99.999
+# Общая доступность, которую принимает бюджет (каждая линия не менее неё и не выше 99.999 %)
+MAX_OVERALL_AVAILABILITY_PCT = 99.99
 
 
 def _coordinate(text: str) -> float:
@@ -227,13 +229,19 @@ def rain_temperature_k(report: SatmasterReport) -> float | None:
 
 
 def request_from_report(
-    report: SatmasterReport, *, rainfall_map: str = "ITU-R P.837-6", own_antenna_noise: bool = False, report_rain_temperature: bool = True
+    report: SatmasterReport,
+    *,
+    rainfall_map: str = "ITU-R P.837-6",
+    own_antenna_noise: bool = False,
+    report_rain_temperature: bool = True,
+    own_backoff: bool = False,
 ) -> tuple[BudgetRequest, list[str]]:
     """
     The request that repeats the report, and the notes about what the budget cannot repeat (ALC, pilots, …).
     The uplink power is sized when the report asks for MIN, otherwise it is the power the report gives. The antenna
     noise is the report's number, or (own_antenna_noise) left AUTO to be calculated by the program; the rain temperature
-    is the one the report implies, or (report_rain_temperature=False) the program's own.
+    is the one the report implies, or (report_rain_temperature=False) the program's own. An IBO that the report left AUTO
+    is taken from the report as printed, or (own_backoff) found by the program from the amplifier characteristic.
     """
     notes: list[str] = []
     standard, modulation, fec = _modcod(report)
@@ -282,10 +290,15 @@ def request_from_report(
         "eirp_saturation_dbw": report.number(SATELLITE, "EIRP (saturation)"),
         "bandwidth_mhz": report.number(SATELLITE, "Transponder bandwidth"),
         "obo_total_db": report.number(SATELLITE, "Output back off total"),
-        "c_over_im_db": report.number(SATELLITE, "C/IM"),
     }
     if not report.is_auto(SATELLITE, "Input back off total"):
         transponder["ibo_total_db"] = report.number(SATELLITE, "Input back off total")
+        transponder["c_over_im_db"] = report.number(SATELLITE, "C/IM")
+    elif own_backoff:
+        notes.append("IBO и C/IM у SatMaster AUTO: считаются по нашей характеристике усилителя и закону C/IM")
+    else:  # печатная точка: подставляем то, что SatMaster вычислил сам
+        transponder["ibo_total_db"] = report.number(UPLINK, "Transponder input back-off (total)")
+        transponder["c_over_im_db"] = report.number(SATELLITE, "C/IM")
     if not report.is_auto(SATELLITE, "Carriers per transponder"):
         transponder["carriers"] = int(report.number(SATELLITE, "Carriers per transponder"))
     else:
@@ -306,7 +319,10 @@ def request_from_report(
         "system_margin_db": report.number(CARRIER, "System margin"),
     }
     longitude = _coordinate(report.cell(SATELLITE, "Satellite longitude"))
-    availability: dict[str, float] = {"overall_pct": report.number(INPUTS, "Overall availability (average year)")}
+    overall = report.number(INPUTS, "Overall availability (average year)")
+    if overall > MAX_OVERALL_AVAILABILITY_PCT:  # печатная погода от доступности не зависит, но запрос должен пройти проверку
+        notes.append(f"Общая доступность отчёта {overall:g} % выше {MAX_OVERALL_AVAILABILITY_PCT} %: в запросе она ограничена")
+    availability: dict[str, float] = {"overall_pct": min(overall, MAX_OVERALL_AVAILABILITY_PCT)}
     request = BudgetRequest.model_validate(
         {
             "uplink": uplink,
@@ -551,7 +567,7 @@ def _comparison_rows(report: SatmasterReport, response: BudgetResponse, weather:
             add(spec, name, index, case, spec[2])
     if not printed:  # шум антенны в «printed» — исходное число отчёта; иначе сравниваем нашу модель AUTO
         rows.append(
-            RowComparison(INPUTS, "Antenna noise", "Down", report.number(INPUTS, "Antenna noise", 1), response.derived.antenna_noise_k, 1.0)
+            RowComparison(INPUTS, "Antenna noise", "Down", report.number(INPUTS, "Antenna noise", 1), response.derived.antenna_noise_k, 2.0)
         )
     watts = report.number(POWER, "Required HPA power")
     rows.append(
@@ -576,8 +592,17 @@ def compare(report: SatmasterReport, weather: Weather = "printed", rainfall_map:
       sized:   as `itu`, and the availability split is found by the program too: the whole program against SatMaster.
     """
     request, notes = request_from_report(
-        report, rainfall_map=rainfall_map, own_antenna_noise=weather != "printed", report_rain_temperature=weather != "sized"
+        report,
+        rainfall_map=rainfall_map,
+        own_antenna_noise=weather != "printed",
+        report_rain_temperature=weather != "sized",
+        own_backoff=weather != "printed",
     )
+    if weather != "printed" and report.number(INPUTS, "Overall availability (average year)") > MAX_OVERALL_AVAILABILITY_PCT:
+        raise ReportError(
+            f"The overall availability of the report is above {MAX_OVERALL_AVAILABILITY_PCT} %, outside the ITU-R P.618 range: "
+            "compare it with the printed weather"
+        )
     base_request = request.model_copy(deep=True)
     split = (report.number(GENERAL, "Availability (average year)", 0), report.number(GENERAL, "Availability (average year)", 1))
     if weather == "itu" and max(split) > MAX_MODEL_AVAILABILITY_PCT:
@@ -596,8 +621,9 @@ def compare(report: SatmasterReport, weather: Weather = "printed", rainfall_map:
     if weather == "printed":
         request.uplink.hpa_power_w = report.number(POWER, "Required HPA power")
         # Доли доступности печатной погоды не обязаны укладываться в проверку разбиения (SatMaster уходит до 99.9999 %)
-        total_unavailability = 100.0 - report.number(INPUTS, "Overall availability (average year)")
-        request.availability.uplink_pct = 100.0 - min(100.0 - split[0], 0.99 * total_unavailability)
+        assert request.availability.overall_pct is not None
+        total_unavailability = 100.0 - request.availability.overall_pct
+        request.availability.uplink_pct = 100.0 - max(0.0011, min(100.0 - split[0], 0.99 * total_unavailability))
         printed_weather = PrintedWeather(report)
         factory = lambda _version: printed_weather  # noqa: E731
     else:

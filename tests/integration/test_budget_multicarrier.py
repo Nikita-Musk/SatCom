@@ -25,8 +25,12 @@ def automatic(budget_data):
 
 @pytest.fixture
 def demanding(automatic):
-    """8PSK 3/4 on a 1.2 m dish: the link needs about as much power as the bandwidth share gives (balanced region)."""
-    automatic["downlink"]["site"]["antenna_diameter_m"] = 1.2
+    """
+    8PSK 3/4 on a 2.4 m dish: the link needs about as much power as the bandwidth share gives (balanced region). With
+    the intermodulation of SatMaster (TWTA, 4 carriers: 14.5 dB at OBO 3 dB) a 1.2 m dish already drives the point to the
+    limit of the ModCod.
+    """
+    automatic["downlink"]["site"]["antenna_diameter_m"] = 2.4
     automatic["carrier"] |= {"modulation": "8PSK", "fec_rate": "3/4"}
     return automatic
 
@@ -42,13 +46,32 @@ def assumptions(body):
 
 
 class TestFormula:
-    def test_two_db_per_db(self):
-        assert c_over_im_at_obo_db(3.5) == 21.0
-        assert c_over_im_at_obo_db(5.5) == pytest.approx(25.0)
-        assert c_over_im_at_obo_db(2.5) == pytest.approx(19.0)
+    """The C/IM of the transponder as SatMaster Pro computes it (reports 37–43 of the series of 2026-10-14)."""
 
-    def test_from_another_reference_point(self):
-        assert c_over_im_at_obo_db(4.0, reference_c_over_im_db=18.0, reference_obo_db=3.0) == pytest.approx(20.0)
+    def test_the_ltwta_curve_with_four_carriers(self):
+        for obo, c_over_im in [(1.0, 10.60), (3.0, 16.25), (5.0, 22.57)]:
+            assert c_over_im_at_obo_db(obo, "LTWTA", 4) == pytest.approx(c_over_im)
+
+    def test_between_the_points_it_is_linear_and_outside_the_nearest_slope_goes_on(self):
+        assert c_over_im_at_obo_db(2.0, "LTWTA", 4) == pytest.approx((10.60 + 16.25) / 2)
+        assert c_over_im_at_obo_db(6.0, "LTWTA", 4) == pytest.approx(22.57 + (22.57 - 16.25) / 2)
+        assert c_over_im_at_obo_db(0.0, "LTWTA", 4) == pytest.approx(10.60 - (16.25 - 10.60) / 2)
+
+    def test_the_other_amplifiers_at_obo_3(self):
+        assert c_over_im_at_obo_db(3.0, "TWTA", 4) == pytest.approx(14.55)
+        assert c_over_im_at_obo_db(3.0, "SSPA", 4) == pytest.approx(16.30)
+
+    def test_fewer_carriers_less_intermodulation(self):
+        assert c_over_im_at_obo_db(3.0, "LTWTA", 1) == pytest.approx(19.19)
+        one, two, four, eight = (c_over_im_at_obo_db(3.0, "LTWTA", n) for n in (1, 2, 4, 8))
+        assert one > two > four > eight
+        assert one - four == pytest.approx(2.94, abs=0.01)
+
+    def test_unknown_type_and_zero_carriers_are_rejected(self):
+        with pytest.raises(ValueError):
+            c_over_im_at_obo_db(3.0, "KLYSTRON", 4)
+        with pytest.raises(ValueError):
+            c_over_im_at_obo_db(3.0, "TWTA", 0)
 
 
 class TestMultiCarrierTransponder:
@@ -69,8 +92,8 @@ class TestMultiCarrierTransponder:
         notes = assumptions(body)
         assert "доле полосы" in notes["transponder.operating_point"]["value"] and notes["transponder.operating_point"]["source"] == "computed"
         assert notes["transponder.c_over_im_db"]["source"] == "typical"
-        # C/IM следует за OBO: 21 дБ при 3.5 дБ, +2 дБ на каждый дБ
-        expected = 21.0 + 2.0 * (d["transponder_obo_db"] - 3.5)
+        # C/IM следует за OBO, типом усилителя и числом несущих (закон SatMaster)
+        expected = c_over_im_at_obo_db(d["transponder_obo_db"], "TWTA", 4)
         for case in body["cases"]:
             assert case["downlink"]["interference"]["intermodulation_db"] == pytest.approx(expected, abs=0.02)
 
@@ -116,7 +139,7 @@ class TestMultiCarrierTransponder:
         d, ss = body["derived"], body["space_segment"]
         assert d["transponder_backoff_source"] == "spare_power" and d["transponder_obo_db"] == pytest.approx(6.0)
         assert ss["power_used_pct"] < ss["bandwidth_used_pct"]  # остаток мощности остаётся у транспондера
-        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(21.0 + 2.0 * (6.0 - 3.5), abs=0.01)
+        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(c_over_im_at_obo_db(6.0, "TWTA", 3), abs=0.01)
 
     def test_a_given_back_off_is_never_balanced(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "ibo_total_db": 6.0, "obo_total_db": 3.5}
@@ -129,17 +152,17 @@ class TestMultiCarrierTransponder:
         automatic["satellite"]["transponder"]["carriers"] = 4
         assert post(client, automatic)["station_power"]["hpa_power_w"] > without
 
-    def test_c_over_im_follows_a_given_back_off_by_two_db_per_db(self, client, automatic):
+    def test_c_over_im_follows_a_given_back_off_with_the_law_of_the_type_and_the_carriers(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "obo_total_db": 5.5, "ibo_total_db": 8.5}
         body = post(client, automatic)
-        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(25.0)
+        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(c_over_im_at_obo_db(5.5, "TWTA", 3), abs=0.01)
 
     def test_only_the_input_back_off_given_uses_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "ibo_total_db": 4.5}
         body = post(client, automatic)
-        # TWTA, несколько несущих (satsig.net: IBO 6 ↔ OBO 3.2): IBO 4.5 → OBO 2.4 → C/IM = 21 + 2·(2.4 − 3.5)
-        assert body["derived"]["transponder_obo_db"] == pytest.approx(2.4, abs=0.01)
-        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(18.8, abs=0.02)
+        # TWTA, несколько несущих (SatMaster: OBO 1.0 при насыщении, 3.0 при IBO 6.29): IBO 4.5 → OBO 2.43
+        assert body["derived"]["transponder_obo_db"] == pytest.approx(2.43, abs=0.01)
+        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(c_over_im_at_obo_db(2.43, "TWTA", 3), abs=0.02)
 
     def test_a_given_c_over_im_is_kept(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 3, "c_over_im_db": 17.0}
@@ -234,27 +257,27 @@ class TestDefaultPointOfASharedTransponder:
     def test_the_default_does_not_depend_on_a_fixed_pair(self, client, demanding):
         demanding["satellite"]["transponder"]["carriers"] = 4
         d = post(client, demanding)["derived"]
-        assert d["transponder_backoff_source"] == "balanced" and d["transponder_obo_db"] < 3.0
+        assert d["transponder_backoff_source"] == "balanced" and abs(d["transponder_obo_db"] - 3.0) > 0.05
 
     def test_the_fixed_point_is_obo_3_with_the_input_back_off_of_the_characteristic(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 4, "balanced": False}
         body = post(client, automatic)
         d = body["derived"]
-        # как в SatMaster: OBO 3 дБ вводится, IBO — AUTO по кривой усилителя (несколько несущих: TWTA 5.62, LTWTA 4.49, SSPA 3.6 дБ)
+        # как в SatMaster: OBO 3 дБ вводится, IBO — AUTO по кривой усилителя (несколько несущих: TWTA 6.29, LTWTA 4.48, SSPA 3.32 дБ)
         assert (d["transponder_obo_db"], d["transponder_backoff_source"]) == (3.0, "typical")
-        assert d["transponder_ibo_db"] == pytest.approx(5.62, abs=0.01)
+        assert d["transponder_ibo_db"] == pytest.approx(6.29, abs=0.01)
         notes = assumptions(body)
         assert notes["transponder.obo_total_db"]["value"] == 3.0 and notes["transponder.obo_total_db"]["source"] == "typical"
-        assert notes["transponder.ibo_total_db"]["value"] == pytest.approx(5.62, abs=0.01)
+        assert notes["transponder.ibo_total_db"]["value"] == pytest.approx(6.29, abs=0.01)
         assert notes["transponder.ibo_total_db"]["source"] == "computed"
         automatic["satellite"]["transponder"]["type"] = "LTWTA"
-        assert post(client, automatic)["derived"]["transponder_ibo_db"] == pytest.approx(4.49, abs=0.02)
+        assert post(client, automatic)["derived"]["transponder_ibo_db"] == pytest.approx(4.48, abs=0.01)
 
     def test_the_c_over_im_follows_the_output_back_off_of_the_fixed_point(self, client, automatic):
         automatic["satellite"]["transponder"] |= {"carriers": 4, "balanced": False}
         body = post(client, automatic)
-        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(21.0 + 2.0 * (3.0 - 3.5))
-        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(20.0, abs=0.01)
+        assert assumptions(body)["transponder.c_over_im_db"]["value"] == pytest.approx(14.55, abs=0.01)  # TWTA, 4 несущих, OBO 3
+        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(14.55, abs=0.01)
 
     def test_a_lone_carrier_with_the_fixed_point_gets_the_point_of_its_modcod(self, client, automatic):
         automatic["carrier"]["information_rate_mbps"] = 41.0
@@ -273,6 +296,7 @@ class TestDefaultPointOfASharedTransponder:
         assert ss["power_used_pct"] == pytest.approx(ss["bandwidth_used_pct"], abs=0.05)
 
     def test_without_the_balance_the_demanding_link_overloads_the_fixed_point(self, client, demanding):
+        demanding["downlink"]["site"]["antenna_diameter_m"] = 1.2
         demanding["satellite"]["transponder"] |= {"carriers": 4, "balanced": False}
         ss = post(client, demanding)["space_segment"]
         assert ss["power_used_pct"] > ss["bandwidth_used_pct"]
