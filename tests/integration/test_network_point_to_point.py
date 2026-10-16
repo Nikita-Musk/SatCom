@@ -262,3 +262,117 @@ class TestTheApi:
         change(data)
         response = client.post("/api/v1/network/calculate", json=data)
         assert response.status_code == 422 and text in response.text
+
+
+class TestTheFreeBand:
+    """Only the free band is given (18 MHz of the 36 MHz transponder): the highest rates that fit its band and its PEB budget."""
+
+    @pytest.fixture(scope="class")
+    def result(self, network):
+        data = network_data()
+        data["task"] = "fill_transponder"
+        data["free_bandwidth_mhz"] = 18.0
+        for link in data["links"]:
+            link["carrier"].pop("information_rate_mbps")
+        return calculate(network, data)
+
+    def test_the_carriers_together_fit_the_band_and_the_peb_budget_and_use_them_up(self, result):
+        t = result.transponder
+        assert t.free_bandwidth_mhz == 18.0 and t.bandwidth_mhz == TRANSPONDER_MHZ
+        assert t.used_bandwidth_mhz <= 18.0 + 1e-6 and t.used_peb_mhz <= 18.0 * 1.001
+        assert max(t.used_bandwidth_mhz, t.used_peb_mhz) >= 0.98 * 18.0
+        assert result.network_works
+
+    def test_percentages_are_of_the_free_band(self, result):
+        t = result.transponder
+        assert t.used_bandwidth_pct == pytest.approx(t.used_bandwidth_mhz / 18.0 * 100)
+        assert t.used_peb_pct == pytest.approx(t.used_peb_mhz / 18.0 * 100)
+
+    def test_equal_weights_give_equal_rates_in_both_directions(self, result):
+        a, b = result.rows
+        assert a.information_rate_mbps == pytest.approx(b.information_rate_mbps, rel=0.01)
+
+    def test_only_the_network_has_to_be_balanced_a_carrier_may_take_more_band_and_less_power_than_its_neighbour(self, result):
+        a, b = result.rows
+        assert (a.allocated_bandwidth_mhz - a.peb_mhz) * (b.allocated_bandwidth_mhz - b.peb_mhz) < 0  # one is band-heavy, the other power-heavy
+
+    def test_the_others_share_the_transponder_so_the_law_of_three_and_more_carriers_applies(self, network):
+        whole = calculate(network, network_data(4.0, 2.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0))
+        data = network_data(4.0, 2.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0)
+        data["free_bandwidth_mhz"] = 18.0
+        part = calculate(network, data)
+        assert whole.transponder.ibo_db == pytest.approx(7.39, abs=0.05)  # TWTA, two carriers at OBO 3 dB
+        assert part.transponder.ibo_db == pytest.approx(6.29, abs=0.05)  # three and more
+        assert any("Free band 18 MHz" in note for note in part.notes)
+
+    def test_the_given_rates_must_fit_the_free_band_or_the_network_does_not_work(self, network):
+        data = network_data(20.0, 20.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0)
+        data["free_bandwidth_mhz"] = 18.0
+        assert not calculate(network, data).network_works
+
+    def test_a_free_band_wider_than_the_transponder_is_refused(self, network):
+        data = network_data()
+        data["free_bandwidth_mhz"] = 40.0
+        with pytest.raises(ValueError, match="wider than the transponder"):
+            NetworkRequest.model_validate(data)
+
+
+class TestTheStandards:
+    def test_each_direction_has_its_own_standard_and_the_row_names_it(self, network):
+        data = network_data(4.0, 2.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0)
+        data["links"][1]["carrier"]["standard"] = "DVB-S2X"
+        result = calculate(network, data)
+        assert [r.standard for r in result.rows] == ["DVB-S2", "DVB-S2X"]
+
+    def test_a_modcod_that_only_dvb_s2x_has_works_in_that_standard_and_not_in_the_other(self, network):
+        data = network_data(4.0, 2.0, ("QPSK", "13/45"), ("QPSK", "3/4"), obo_total_db=3.0)
+        data["links"][0]["carrier"]["standard"] = "DVB-S2X"
+        assert calculate(network, data).rows[0].modcod == "QPSK 13/45"
+        data["links"][0]["carrier"]["standard"] = "DVB-S2"
+        with pytest.raises(ValueError, match="not in the catalog"):
+            calculate(network, data)
+
+    def test_dvb_s2x_contains_every_modcod_of_dvb_s2_so_its_auto_choice_is_never_worse(self, network):
+        def used(standard):
+            data = network_data(4.0, 2.0, obo_total_db=3.0)
+            for link in data["links"]:
+                link["carrier"]["standard"] = standard
+            t = calculate(network, data).transponder
+            return max(t.used_bandwidth_pct, t.used_peb_pct)
+
+        assert used("DVB-S2X") <= used("DVB-S2") + 0.05
+
+
+class TestTheChoiceOfTheModcods:
+    """The combination that uses the least of the limiting resource of the network wins; balance wins only when it is also the smaller."""
+
+    @staticmethod
+    def chooser(tables):
+        from app.application.calculate_network import _Calculation, _Table
+        from app.domain.waveform import ModCod
+
+        def modcod(index):
+            return ModCod("QPSK", f"{index}/10", 1.0 + index / 10, 1.0)
+
+        request = NetworkRequest.model_validate(network_data(4.0, 2.0, obo_total_db=3.0))
+        calc = _Calculation(use_case=None, network=request)  # type: ignore[arg-type]
+        calc.free_mhz = 100.0  # only the ratios matter
+        crafted = [_Table([modcod(j) for j in range(len(pairs))], [p[0] for p in pairs], [p[1] for p in pairs]) for pairs in tables]
+        calc._table = lambda i, rate, obo: crafted[i]  # type: ignore[method-assign]
+        return [m.fec_rate for m in calc._choose([4.0, 2.0], 3.0)]
+
+    def test_an_unbalanced_network_that_uses_less_of_both_beats_a_balanced_one(self):
+        # balanced (20, 19) against unbalanced (18, 16): the second is better in band and in power
+        options = [(10.0, 9.5), (9.0, 8.0)]
+        assert self.chooser([options, options]) == ["1/10", "1/10"]
+
+    def test_balance_wins_when_it_is_the_smaller_of_the_limiting_resources(self):
+        # (17, 17) balanced against (18, 16): the larger of the two is 17 against 18
+        assert self.chooser([[(8.5, 8.5), (9.0, 8.0)], [(8.5, 8.5), (9.0, 8.0)]]) == ["0/10", "0/10"]
+
+    def test_with_equal_limits_the_one_that_uses_less_in_total_wins(self):
+        assert self.chooser([[(8.5, 8.5), (8.5, 8.0)], [(8.5, 8.5), (8.5, 8.0)]]) == ["1/10", "1/10"]
+
+    def test_the_carriers_may_differ_one_takes_band_the_other_power(self):
+        # carrier 1: (6, 10) or (12, 4); carrier 2: (12, 8) or (6, 14): the pair (6, 10) + (12, 8) gives (18, 18), the others are worse
+        assert self.chooser([[(6.0, 10.0), (12.0, 4.0)], [(12.0, 8.0), (6.0, 14.0)]]) == ["0/10", "0/10"]

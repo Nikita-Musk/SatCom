@@ -66,6 +66,7 @@ def link_request(
     modcod: tuple[str, str],
     transponder: TransponderParams,
     information_rate_mbps: float | None = None,
+    uplink_pct: float | None = None,
 ) -> BudgetRequest:
     """The budget of one direction with the given ModCod, rate and transponder point."""
     source, destination = station_named(network, link.source), station_named(network, link.destination)
@@ -92,18 +93,9 @@ def link_request(
         ),
         satellite=SatelliteBudgetParams(longitude_deg=network.satellite.longitude_deg, transponder=transponder),
         carrier=_carrier(link.carrier, modcod, rate),
-        availability=AvailabilityParams(overall_pct=overall, uplink_pct=network.availability.uplink_pct),
+        availability=AvailabilityParams(overall_pct=overall, uplink_pct=uplink_pct if uplink_pct is not None else network.availability.uplink_pct),
         adjacent_satellites=network.adjacent_satellites,
         antenna_pattern=network.antenna_pattern,
         frequency_reuse=network.frequency_reuse,
         rainfall_map=network.rainfall_map,
     )
-
-
-def shared_transponder(network: NetworkRequest, carriers: int, obo_db: float | None) -> TransponderParams:
-    """The transponder with the number of carriers of the network and the back-off the network layer chose (typed values win)."""
-    transponder = network.satellite.transponder.model_copy(deep=True)
-    transponder.carriers = carriers
-    if obo_db is not None and transponder.obo_total_db is None and transponder.ibo_total_db is None:
-        transponder.obo_total_db = obo_db
-    return transponder

@@ -51,6 +51,7 @@ export interface NetworkRequest {
       obo_total_db?: number
     }
   }
+  free_bandwidth_mhz?: number
   stations: NetworkStationParams[]
   links: NetworkLinkParams[]
   availability: { overall_pct?: number }
@@ -68,6 +69,7 @@ export interface NetworkRow {
   allocated_bandwidth_mhz: number
   peb_mhz: number
   information_rate_mbps: number
+  standard: string
   modcod: string
   roll_off: number
   link_efficiency_bps_hz: number
@@ -78,6 +80,7 @@ export interface NetworkRow {
 export interface TransponderTotals {
   carriers: number
   bandwidth_mhz: number
+  free_bandwidth_mhz: number
   used_bandwidth_mhz: number
   used_bandwidth_pct: number
   used_peb_mhz: number

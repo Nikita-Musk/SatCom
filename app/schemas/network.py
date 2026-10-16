@@ -111,6 +111,15 @@ class NetworkRequest(BaseModel):
         ),
     )
     satellite: SatelliteBudgetParams
+    free_bandwidth_mhz: float | None = Field(
+        None,
+        gt=0,
+        description=(
+            "The part of the transponder the network may use: the free band, MHz (omitted: the whole transponder). The network is entitled to "
+            "the same share of the output power (its PEB budget in MHz equals the free band): the carriers have to fit both, and both may be "
+            "used up by the carriers of the two directions together (one may take more band, the other more power)"
+        ),
+    )
     stations: list[NetworkStationParams] = Field(..., min_length=2, max_length=2)
     links: list[NetworkLinkParams] = Field(..., min_length=1, max_length=2)
     availability: AvailabilityParams = Field(default_factory=AvailabilityParams)
@@ -121,6 +130,8 @@ class NetworkRequest(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> "NetworkRequest":
+        if self.free_bandwidth_mhz is not None and self.free_bandwidth_mhz > self.satellite.transponder.bandwidth_mhz:
+            raise ValueError("The free band cannot be wider than the transponder")
         names = [s.name for s in self.stations]
         if len(set(names)) != len(names):
             raise ValueError("Station names must be unique")
@@ -158,6 +169,7 @@ class NetworkRow(BaseModel):
     allocated_bandwidth_mhz: float
     peb_mhz: float = Field(description="Power equivalent bandwidth: the share of the transponder power the carrier takes, in MHz")
     information_rate_mbps: float
+    standard: str = Field(description="DVB-S2 or DVB-S2X (S2X includes all the ModCods of DVB-S2)")
     modcod: str
     roll_off: float
     link_efficiency_bps_hz: float
@@ -167,11 +179,12 @@ class NetworkRow(BaseModel):
 
 class TransponderTotals(BaseModel):
     carriers: int
-    bandwidth_mhz: float
+    bandwidth_mhz: float = Field(description="Bandwidth of the transponder")
+    free_bandwidth_mhz: float = Field(description="The part of it the network may use (its band and its PEB budget, MHz)")
     used_bandwidth_mhz: float
-    used_bandwidth_pct: float
+    used_bandwidth_pct: float = Field(description="Of the free band")
     used_peb_mhz: float
-    used_peb_pct: float
+    used_peb_pct: float = Field(description="Of the free band: the PEB budget equals the free band in MHz")
     limited_by: Literal["Bandwidth", "Power", "Balanced"]
     ibo_db: float
     obo_db: float

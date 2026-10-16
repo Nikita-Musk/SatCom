@@ -1,36 +1,41 @@
 """
 The network calculation: carriers that share a transponder, sized in balance of bandwidth and power.
 
-Every direction is a verified single-carrier budget (`CalculateCarrierBudget`); this layer decides what the carriers share:
-  * ModCod AUTO — per carrier the ModCod that uses the transponder in balance: it minimises the larger of the bandwidth share and
-    the power share (PEB) of the carrier, which is where the two curves cross (a higher ModCod needs less band and more power);
-  * the operating point of the transponder — the back-off at which the carriers, each with the least power that closes it, take
-    exactly all the output power of the transponder (the deepest back-off the program plans is OBO 6 dB, the highest drive OBO 1 dB);
-    the C/IM and the IBO follow from the amplifier law and the number of carriers; a back-off typed by the user is kept;
-  * task `fill_transponder` — the rates are scaled (in the ratio of the weights) until the limiting resource is used up.
+Every direction is a verified single-carrier budget (`CalculateCarrierBudget`); this layer decides what the carriers share.
+The network may use a FREE BAND of the transponder (the whole transponder when it is not given) and is entitled to the same share of
+the output power: its PEB budget, in MHz, equals the free band. The carriers have to fit both, together:
+  * ModCod AUTO — the combination of ModCods (one per direction) that uses the LEAST of the limiting resource: it minimises the larger
+    of the band and the power the carriers take together, then their sum. A carrier alone may take more band and less power than its
+    neighbour: only the network is balanced. A "balanced" solution that uses more of both is worse than an unbalanced one that uses less;
+    balance wins only when it is also the smaller;
+  * the operating point of the transponder — the output back-off (OBO 1…6 dB; IBO and C/IM follow from the amplifier law) at which the
+    carriers, each with the least power that closes it, take exactly the PEB budget; a back-off typed by the user is kept;
+  * task `fill_transponder` — only the free band is given: the rates (in the ratio of the weights) are scaled until the band or the
+    power is used up.
+The tables of the ModCods are calculated with the availability split found once per direction (the sizing is then 40 times faster);
+the result is recalculated exactly (the split found by the program) at the end.
 """
+import itertools
 import math
 from dataclasses import dataclass, field
 
 from app.application.auto_inputs import TYPICAL_ROLL_OFF
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
-from app.application.network_links import link_request, shared_transponder
+from app.application.network_links import link_request
 from app.calculations.multi_carrier import PLANNED_OBO_CEILING_DB, SHARED_TRANSPONDER_OBO_DB
 from app.domain.waveform import ModCod
-from app.schemas.budget import BudgetRequest, BudgetResponse, ValidityNoteDto
-from app.schemas.network import (
-    NetworkRequest,
-    NetworkResponse,
-    NetworkRow,
-    TransponderTotals,
-)
+from app.schemas.budget import BudgetRequest, BudgetResponse, TransponderParams, ValidityNoteDto
+from app.schemas.network import NetworkRequest, NetworkResponse, NetworkRow, TransponderTotals
 
 OBO_FLOOR_DB = 1.0  # the highest drive of a shared transponder (the amplifier law is measured from OBO 1 dB)
-POWER_TOLERANCE = 0.01  # the carriers take the output power within 1 %
-BALANCE_TOLERANCE = 0.10  # bandwidth and power shares within 10 % of each other: balanced
+POWER_TOLERANCE = 0.01  # the carriers take the PEB budget within 1 %
+BALANCE_TOLERANCE = 0.10  # band and power of the network within 10 % of each other: balanced
+SPARE_POWER_BELOW = 0.97  # at the deepest back-off the carriers take less than this share of the PEB budget: power is spare
 FULL = 1.0 + 1e-4
-SPARE_POWER_BELOW = 0.97  # at the deepest back-off the carriers take less than this share of the power: power is spare
-MAX_SOLVER_STEPS = 7
+MAX_SOLVER_STEPS = 8
+EXHAUSTIVE_LIMIT = 400_000  # combinations of ModCods examined one by one
+UNIT_LOAD = 0.3  # task fill: first guess of the load, share of the free band (only the ModCods and the scale follow from it)
+PRUNE = 5.0  # a ModCod that needs more than this many times the PEB budget for one carrier is out, and every higher one with it
 
 
 @dataclass
@@ -44,169 +49,199 @@ class _Point:
 
 
 @dataclass
-class _State:
+class _Table:
+    """The ModCods one direction could use, with the band and the PEB each would take (inf: impossible)."""
+
+    candidates: list[ModCod]
+    bandwidth_mhz: list[float]
+    peb_mhz: list[float]
+
+
+@dataclass
+class _Calculation:
+    use_case: CalculateCarrierBudget
+    network: NetworkRequest
     notes: list[str] = field(default_factory=list)
     cache: dict[str, BudgetResponse | None] = field(default_factory=dict)
+    splits: dict[int, float] = field(default_factory=dict)
     last_error: str = ""
 
+    def __post_init__(self) -> None:
+        transponder = self.network.satellite.transponder
+        self.links = self.network.links
+        self.n = len(self.links)
+        self.free_mhz = self.network.free_bandwidth_mhz or transponder.bandwidth_mhz
+        self.partial = self.free_mhz < transponder.bandwidth_mhz * (1.0 - 1e-9)
+        # the carriers of the others share the transponder when it is not all ours: the class "three and more" of the amplifier law
+        self.carriers = max(self.n, 3) if self.partial else self.n
+        self.typed = transponder.obo_total_db is not None or transponder.ibo_total_db is not None
+        self.shared = self.carriers > 1
+        self.fixed_point = self.typed or not self.shared
 
-class CalculateNetwork:
-    def __init__(self, use_case: CalculateCarrierBudget) -> None:
-        self._use_case = use_case
+    # --- single budgets ------------------------------------------------------------------
 
-    # --- public --------------------------------------------------------------------------
+    def _transponder(self, obo_db: float | None) -> TransponderParams:
+        transponder = self.network.satellite.transponder.model_copy(deep=True)
+        transponder.carriers = self.carriers
+        if obo_db is not None and not self.typed and self.shared:
+            transponder.obo_total_db = obo_db
+        return transponder
 
-    def execute(self, request: NetworkRequest) -> NetworkResponse:
-        state = _State()
-        if request.task == "fill_transponder":
-            point, rates = self._fill(request, state)
-        else:
-            rates = [link.carrier.information_rate_mbps or 0.0 for link in request.links]
-            point = self._plan(request, rates, state)
-        return self._response(request, point, state)
-
-    # --- evaluation ----------------------------------------------------------------------
-
-    def _evaluate(self, budget: BudgetRequest, state: _State) -> BudgetResponse | None:
+    def _evaluate(self, budget: BudgetRequest) -> BudgetResponse | None:
         key = budget.model_dump_json()
-        if key not in state.cache:
+        if key not in self.cache:
             try:
-                state.cache[key] = self._use_case.execute(budget)
+                self.cache[key] = self.use_case.execute(budget)
             except ValueError as exc:
-                state.last_error = str(exc)
-                state.cache[key] = None
-        return state.cache[key]
+                self.last_error = str(exc)
+                self.cache[key] = None
+        return self.cache[key]
 
-    def _requests(self, network: NetworkRequest, modcods: list[ModCod], rates: list[float], obo_db: float | None) -> list[BudgetRequest]:
-        n = len(network.links)
-        out = []
-        for link, modcod, rate in zip(network.links, modcods, rates, strict=True):
-            transponder = shared_transponder(network, n, obo_db) if n > 1 else network.satellite.transponder.model_copy(deep=True)
-            if n == 1:
-                transponder.carriers = 1
-            out.append(link_request(network, link, (modcod.modulation, modcod.fec_rate), transponder, rate))
-        return out
+    def _sized_station(self, i: int) -> bool:
+        source = next(s for s in self.network.stations if s.name == self.links[i].source)
+        return source.hpa_power_w is None
 
-    # --- ModCod: the balanced one --------------------------------------------------------
+    def _budget(self, i: int, modcod: ModCod, rate: float, obo_db: float | None, split: float | None = None) -> BudgetRequest:
+        return link_request(self.network, self.links[i], (modcod.modulation, modcod.fec_rate), self._transponder(obo_db), rate, split)
 
-    def _candidates(self, network: NetworkRequest, index: int) -> list[ModCod]:
-        carrier = network.links[index].carrier
-        found = self._use_case.modcods_for(carrier.modem_id, carrier.standard)
-        return sorted(found, key=lambda m: m.spectral_efficiency)
+    def _exact(self, i: int, modcod: ModCod, rate: float, obo_db: float | None) -> BudgetResponse | None:
+        """The budget with the availability split found by the program."""
+        return self._evaluate(self._budget(i, modcod, rate, obo_db))
 
-    def _select(self, network: NetworkRequest, index: int, rate: float, obo_db: float | None, state: _State) -> ModCod:
-        """The ModCod where the bandwidth share and the power share of the carrier cross: the carrier uses both in balance."""
-        link = network.links[index]
-        if link.carrier.modulation is not None:
-            return next(
-                m
-                for m in self._candidates(network, index)
-                if (m.modulation, m.fec_rate) == (link.carrier.modulation, link.carrier.fec_rate)
-            )
-        candidates = self._candidates(network, index)
-        n = len(network.links)
-        measured: dict[int, tuple[float, float] | None] = {}
-
-        def measure(i: int) -> tuple[float, float] | None:
-            """(bandwidth %, power %) of the carrier with this ModCod; power inf when the link cannot be closed; None when impossible."""
-            if i not in measured:
-                modcod = candidates[i]
-                transponder = shared_transponder(network, n, obo_db) if n > 1 else network.satellite.transponder.model_copy(deep=True)
-                if n == 1:
-                    transponder.carriers = 1
-                request = link_request(network, link, (modcod.modulation, modcod.fec_rate), transponder, rate)
-                response = self._evaluate(request, state)
-                if response is None:
-                    measured[i] = (0.0, math.inf) if "cannot be reached" in state.last_error else None
-                else:
-                    sp = response.space_segment
-                    measured[i] = (sp.bandwidth_used_pct, sp.power_used_pct)
-            return measured[i]
-
-        def power_bound(i: int) -> bool:
-            m = measure(i)
-            return m is None or m[1] >= m[0]
-
-        lo, hi = 0, len(candidates) - 1
-        if not power_bound(hi):
-            crossing = hi + 1  # bandwidth-bound even at the highest ModCod
-        else:
-            while lo < hi:
-                mid = (lo + hi) // 2
-                if power_bound(mid):
-                    hi = mid
-                else:
-                    lo = mid + 1
-            crossing = lo
-        best: tuple[float, int] | None = None
-        for i in (crossing - 1, crossing):
-            if 0 <= i < len(candidates):
-                m = measure(i)
-                if m is not None and math.isfinite(m[1]) and m[0] <= 100.0 and m[1] <= 100.0:
-                    cost = max(m)
-                    if best is None or cost < best[0] - 1e-9 or (abs(cost - best[0]) <= 1e-9 and i > best[1]):
-                        best = (cost, i)
-        if best is None:  # the crossing has no workable neighbour: the best workable ModCod anywhere
-            for i in range(len(candidates) - 1, -1, -1):
-                m = measure(i)
-                if m is not None and math.isfinite(m[1]) and m[0] <= 100.0 and m[1] <= 100.0:
-                    best = (max(m), i)
+    def _fast(self, i: int, modcod: ModCod, rate: float, obo_db: float | None) -> BudgetResponse | None:
+        """The budget with the availability split of this direction found once (sized stations): the same split suits every ModCod."""
+        if not self._sized_station(i):
+            return self._exact(i, modcod, rate, obo_db)
+        if i not in self.splits:
+            candidates = self._candidates(i)
+            middle = len(candidates) // 2
+            for j in sorted(range(len(candidates)), key=lambda index: abs(index - middle)):
+                response = self._exact(i, candidates[j], rate, obo_db)
+                if response is not None:
+                    self.splits[i] = response.derived.uplink_availability_pct
                     break
-        if best is None:
-            raise ValueError(
-                f"No ModCod closes the direction {link.source} → {link.destination} within the transponder at this rate and availability"
+            else:
+                return None
+        return self._evaluate(self._budget(i, modcod, rate, obo_db, self.splits[i]))
+
+    # --- ModCods: the combination that uses the least ------------------------------------
+
+    def _candidates(self, i: int) -> list[ModCod]:
+        carrier = self.links[i].carrier
+        found = sorted(self.use_case.modcods_for(carrier.modem_id, carrier.standard), key=lambda m: m.spectral_efficiency)
+        if carrier.modulation is not None:
+            found = [m for m in found if (m.modulation, m.fec_rate) == (carrier.modulation, carrier.fec_rate)]
+            if not found:
+                link = self.links[i]
+                raise ValueError(f"The ModCod {carrier.modulation} {carrier.fec_rate} of {link.source} → {link.destination} is not in the catalog")
+        return found
+
+    def _table(self, i: int, rate: float, obo_db: float | None) -> _Table:
+        candidates = self._candidates(i)
+        bandwidth = [math.inf] * len(candidates)
+        peb = [math.inf] * len(candidates)
+        for j, modcod in enumerate(candidates):
+            response = self._fast(i, modcod, rate, obo_db)
+            if response is None:
+                if "cannot be reached" in self.last_error and any(math.isfinite(v) for v in peb[:j]):
+                    break  # the power needed only grows with the efficiency: no higher ModCod can close the link either
+                continue
+            bandwidth[j] = response.space_segment.allocated_bandwidth_mhz
+            peb[j] = response.space_segment.power_equivalent_bandwidth_mhz
+            if peb[j] > PRUNE * self.free_mhz:
+                break
+        return _Table(candidates, bandwidth, peb)
+
+    @staticmethod
+    def _crossing(table: _Table, indices: list[int]) -> int:
+        """The ModCod where the band and the PEB of one carrier cross: the smaller of the two larger ones."""
+        return min(indices, key=lambda j: max(table.bandwidth_mhz[j], table.peb_mhz[j]))
+
+    def _choose(self, rates: list[float], obo_db: float | None) -> list[ModCod]:
+        """The ModCods that minimise the larger of the band and the PEB the carriers take together, then their sum."""
+        tables = [self._table(i, rates[i], obo_db) for i in range(self.n)]
+        feasible = [
+            [j for j in range(len(t.candidates)) if math.isfinite(t.peb_mhz[j]) and math.isfinite(t.bandwidth_mhz[j])] for t in tables
+        ]
+        for i, indices in enumerate(feasible):
+            if not indices:
+                raise ValueError(
+                    f"No ModCod closes the direction {self.links[i].source} → {self.links[i].destination} at this rate and availability"
+                    + (f": {self.last_error}" if self.last_error else "")
+                )
+
+        def key(chosen: tuple[int, ...]) -> tuple[float, float]:
+            band = sum(tables[i].bandwidth_mhz[j] for i, j in enumerate(chosen))
+            power = sum(tables[i].peb_mhz[j] for i, j in enumerate(chosen))
+            return (round(max(band, power) / self.free_mhz, 9), (band + power) / self.free_mhz)
+
+        if math.prod(len(indices) for indices in feasible) <= EXHAUSTIVE_LIMIT:
+            best = min(itertools.product(*feasible), key=key)
+        else:  # many carriers: descend from the ModCod where the band and the power of each carrier cross
+            best = tuple(self._crossing(t, indices) for t, indices in zip(tables, feasible, strict=True))
+            improved = True
+            while improved:
+                improved = False
+                for i, indices in enumerate(feasible):
+                    for j in indices:
+                        trial = best[:i] + (j,) + best[i + 1 :]
+                        if key(trial) < key(best):
+                            best, improved = trial, True
+        chosen = [tables[i].candidates[j] for i, j in enumerate(best)]
+        band = sum(tables[i].bandwidth_mhz[j] for i, j in enumerate(best))
+        power = sum(tables[i].peb_mhz[j] for i, j in enumerate(best))
+        for link, modcod in zip(self.links, chosen, strict=True):
+            if link.carrier.modulation is None:
+                self.notes.append(f"{link.source} → {link.destination}: ModCod {modcod.modulation} {modcod.fec_rate} ({link.carrier.standard}), AUTO")
+        if any(link.carrier.modulation is None for link in self.links):
+            self.notes.append(
+                f"ModCods AUTO: the combination that uses the least of the limiting resource of the network (band {band:.2f} MHz, PEB {power:.2f} MHz "
+                f"of {self.free_mhz:g} MHz at the reference back-off)"
             )
-        chosen = candidates[best[1]]
-        state.notes.append(
-            f"{link.source} → {link.destination}: ModCod {chosen.modulation} {chosen.fec_rate} (AUTO: the one that balances bandwidth and power)"
-        )
         return chosen
 
     # --- the operating point -------------------------------------------------------------
 
     def _sized(
-        self, network: NetworkRequest, modcods: list[ModCod], rates: list[float], obo_db: float | None, state: _State
+        self, modcods: list[ModCod], rates: list[float], obo_db: float | None, exact: bool
     ) -> tuple[list[BudgetResponse], float] | None:
-        """All carriers sized at this back-off and the share of the output power they take; None when one cannot be calculated."""
+        """All carriers sized at this back-off and the share of the PEB budget they take; None when one cannot be calculated."""
         responses = []
-        for request in self._requests(network, modcods, rates, obo_db):
-            response = self._evaluate(request, state)
+        for i, (modcod, rate) in enumerate(zip(modcods, rates, strict=True)):
+            response = self._exact(i, modcod, rate, obo_db) if exact else self._fast(i, modcod, rate, obo_db)
             if response is None:
                 return None
             responses.append(response)
-        return responses, sum(r.space_segment.power_used_pct for r in responses) / 100.0
+        return responses, sum(r.space_segment.power_equivalent_bandwidth_mhz for r in responses) / self.free_mhz
 
-    def _operating_point(self, network: NetworkRequest, modcods: list[ModCod], rates: list[float], state: _State) -> _Point:
-        n = len(network.links)
-        transponder = network.satellite.transponder
-        typed = transponder.obo_total_db is not None or transponder.ibo_total_db is not None
-        if n == 1 or typed:
-            sized = self._sized(network, modcods, rates, None, state)
+    def _operating_point(self, modcods: list[ModCod], rates: list[float]) -> _Point:
+        """The back-off at which the carriers take the PEB budget (found with the fast budgets; the point is not yet exact)."""
+        if self.fixed_point:
+            sized = self._sized(modcods, rates, None, exact=False)
             if sized is None:
-                raise ValueError(state.last_error)
-            responses, _ = sized
-            kind = "given" if typed else responses[0].derived.transponder_backoff_source
-            return _Point(responses[0].derived.transponder_obo_db, responses, "given" if typed else _kind(kind), modcods)
+                raise ValueError(self.last_error)
+            responses = sized[0]
+            source = responses[0].derived.transponder_backoff_source
+            return _Point(responses[0].derived.transponder_obo_db, responses, "given" if self.typed else _kind(source), modcods)
 
-        deepest = self._sized(network, modcods, rates, PLANNED_OBO_CEILING_DB, state)
+        deepest = self._sized(modcods, rates, PLANNED_OBO_CEILING_DB, exact=False)
         if deepest is not None and deepest[1] <= 1.0 + POWER_TOLERANCE:
             kind = "balanced" if deepest[1] >= SPARE_POWER_BELOW else "spare_power"
             return _Point(PLANNED_OBO_CEILING_DB, deepest[0], kind, modcods)
-        highest_drive = self._sized(network, modcods, rates, OBO_FLOOR_DB, state)
+        highest_drive = self._sized(modcods, rates, OBO_FLOOR_DB, exact=False)
         if highest_drive is None:
-            raise ValueError(state.last_error)
+            raise ValueError(self.last_error)
         if highest_drive[1] > 1.0 + POWER_TOLERANCE:
             return _Point(OBO_FLOOR_DB, highest_drive[0], "power_limited", modcods)
         # S(OBO) grows with the back-off (less output power, the same absolute need): the root of S = 1 by the secant method in ln S
         lo, hi = OBO_FLOOR_DB, PLANNED_OBO_CEILING_DB
         f_lo = math.log(max(highest_drive[1], 1e-9))
         f_hi = math.log(deepest[1]) if deepest is not None and deepest[1] > 0 else f_lo + 1.0
-        best = highest_drive
-        best_obo = lo
+        best, best_obo = highest_drive, lo
         for _ in range(MAX_SOLVER_STEPS):
             mid = lo + (hi - lo) * (-f_lo) / (f_hi - f_lo) if f_hi > f_lo else 0.5 * (lo + hi)
             mid = min(max(mid, lo + 0.02), hi - 0.02)
-            trial = self._sized(network, modcods, rates, mid, state)
+            trial = self._sized(modcods, rates, mid, exact=False)
             if trial is None:
                 hi, f_hi = mid, math.log(2.0)
                 continue
@@ -221,93 +256,97 @@ class CalculateNetwork:
                 break
         return _Point(best_obo, best[0], "balanced", modcods)
 
+    def _exact_point(self, point: _Point, rates: list[float]) -> _Point:
+        """The same point with the budgets calculated exactly (the availability split found by the program for the chosen ModCods)."""
+        sized = self._sized(point.modcods, rates, None if self.fixed_point else point.obo_db, exact=True)
+        if sized is None:
+            raise ValueError(self.last_error)
+        return _Point(sized[0][0].derived.transponder_obo_db, sized[0], point.kind, point.modcods)
+
     # --- the plan ------------------------------------------------------------------------
 
-    def _plan(
-        self,
-        network: NetworkRequest,
-        rates: list[float],
-        state: _State,
-        modcods: list[ModCod] | None = None,
-    ) -> _Point:
-        n = len(network.links)
-        transponder = network.satellite.transponder
-        typed = transponder.obo_total_db is not None or transponder.ibo_total_db is not None
-        reference = transponder.obo_total_db if transponder.obo_total_db is not None else SHARED_TRANSPONDER_OBO_DB
-        if n == 1:
-            reference = None  # type: ignore[assignment]
-        chosen = modcods
+    def _reference_obo(self) -> float | None:
+        if not self.shared:
+            return None
+        transponder = self.network.satellite.transponder
+        return transponder.obo_total_db if transponder.obo_total_db is not None else SHARED_TRANSPONDER_OBO_DB
+
+    def plan(self, rates: list[float]) -> _Point:
+        reference = self._reference_obo()
         point: _Point | None = None
-        for attempt in range(3):
-            if modcods is None:
-                chosen = [self._select(network, i, rates[i], reference, state) for i in range(n)]
-            assert chosen is not None
-            point = self._operating_point(network, chosen, rates, state)
-            if modcods is not None or n == 1 or typed or abs(point.obo_db - (reference or 0.0)) <= 0.3:
+        for _ in range(3):
+            chosen = self._choose(rates, reference)
+            point = self._operating_point(chosen, rates)
+            if self.fixed_point or abs(point.obo_db - (reference or 0.0)) <= 0.3:
                 break
-            # the ModCods were chosen at another back-off: choose again at the one that was found (once or twice)
-            reference = point.obo_db
-            state.notes.append(f"ModCods chosen again at the operating point found (OBO {point.obo_db:.1f} dB)")
+            reference = point.obo_db  # the ModCods were chosen at another back-off: choose again at the one that was found
+            self.notes.append(f"ModCods chosen again at the operating point found (OBO {point.obo_db:.1f} dB)")
         assert point is not None
-        return point
+        return self._exact_point(point, rates)
 
-    # --- task: fill the transponder ------------------------------------------------------
+    # --- task: only the free band is given -----------------------------------------------
 
-    def _fill(self, network: NetworkRequest, state: _State) -> tuple[_Point, list[float]]:
+    def _fraction(self, responses: list[BudgetResponse]) -> tuple[float, float]:
+        band = sum(r.space_segment.allocated_bandwidth_mhz for r in responses) / self.free_mhz
+        power = sum(r.space_segment.power_equivalent_bandwidth_mhz for r in responses) / self.free_mhz
+        return band, power
+
+    def fill(self) -> tuple[_Point, list[float]]:
         """
-        The rates (in the ratio of the weights) at which one of the two resources is used up. With the ModCods fixed both the band and
-        the power the carriers need grow in proportion to the rate, so the first scale comes from one evaluation; then it is corrected.
-        The power limit is the highest drive (OBO 1 dB) unless the back-off is typed.
+        The highest rates (in the ratio of the weights) that fit the free band and its PEB budget. With the ModCods fixed, the band and the
+        power both grow in proportion to the rate: the first scale comes from one evaluation, then it is corrected. The power limit is the
+        highest drive (OBO 1 dB) unless the back-off is typed.
         """
-        weights = [link.weight for link in network.links]
-        total_weight = sum(weights)
-        transponder_mhz = network.satellite.transponder.bandwidth_mhz
-        base = [0.3 * transponder_mhz * w / total_weight for w in weights]  # a first guess, only the ModCods matter
-        first = self._plan(network, base, state)
-        modcods = first.modcods
-        typed = network.satellite.transponder.obo_total_db is not None or network.satellite.transponder.ibo_total_db is not None
-
-        def bandwidth_fraction(point: _Point) -> float:
-            return sum(r.space_segment.allocated_bandwidth_mhz for r in point.responses) / transponder_mhz
-
-        def power_fraction(rates: list[float]) -> float:
-            """Share of the output power the carriers take at the highest drive (or at the typed back-off)."""
-            n = len(network.links)
-            floor = None if (typed or n == 1) else OBO_FLOOR_DB
-            sized = self._sized(network, modcods, rates, floor, state)
-            return sized[1] if sized is not None else math.inf
-
-        scale = 0.99 * min(1.0 / bandwidth_fraction(first), 1.0 / max(power_fraction(base), 1e-9))
-        rates = [r * scale for r in base]
-        point = first
-        for _ in range(4):
-            point = self._plan(network, rates, state, modcods=modcods)
-            bw = bandwidth_fraction(point)
-            power = sum(r.space_segment.power_used_pct for r in point.responses) / 100.0
-            if point.kind == "power_limited":
-                factor = 0.99 / power
-            elif bw > 1.0:
-                factor = 0.995 / bw
-            elif bw >= 0.985 or point.obo_db <= OBO_FLOOR_DB + 0.05 or len(network.links) == 1 and power >= 0.985:
-                break
-            else:
-                factor = min(0.995 / bw, 0.995 / max(power_fraction(rates), 1e-9))
-                if factor <= 1.003:
+        weights = [link.weight for link in self.links]
+        unit = [UNIT_LOAD * self.free_mhz * w / sum(weights) for w in weights]
+        reference = self._reference_obo()
+        floor = None if self.fixed_point else OBO_FLOOR_DB
+        rates = unit
+        point: _Point | None = None
+        for _ in range(2):
+            chosen = self._choose(rates, reference)
+            at_floor = self._sized(chosen, unit, floor, exact=False)
+            point = self._operating_point(chosen, unit)
+            if at_floor is None:
+                raise ValueError(self.last_error)
+            band, _ = self._fraction(point.responses)
+            scale = 0.995 * min(1.0 / band, 1.0 / max(at_floor[1], 1e-9))
+            rates = [r * scale for r in unit]
+            for _ in range(6):
+                point = self._operating_point(chosen, rates)
+                band, power = self._fraction(point.responses)
+                if point.kind == "power_limited":
+                    factor = 0.995 / power
+                elif band > 1.0:
+                    factor = 0.9975 / band
+                elif band >= 0.995 or (power >= 0.995 and (point.obo_db <= OBO_FLOOR_DB + 0.05 or self.fixed_point)):
                     break
-            rates = [r * factor for r in rates]
-        state.notes.append(
-            "Rates found (task: fill the transponder): "
-            + ", ".join(f"{link.source} → {link.destination} {rate:.3f} Mbit/s" for link, rate in zip(network.links, rates, strict=True))
+                else:
+                    sized = self._sized(chosen, rates, floor, exact=False)
+                    factor = min(0.9975 / band, 0.9975 / max(sized[1] if sized else math.inf, 1e-9))
+                    if factor <= 1.002:
+                        break
+                rates = [r * factor for r in rates]
+            if self.fixed_point or reference is None or abs(point.obo_db - reference) <= 0.3:
+                break
+            reference = point.obo_db
+            self.notes.append(f"ModCods chosen again at the operating point found (OBO {point.obo_db:.1f} dB)")
+        assert point is not None
+        point = self._exact_point(point, rates)
+        self.notes.append(
+            "Rates found (task: fill the free band): "
+            + ", ".join(f"{link.source} → {link.destination} {rate:.3f} Mbit/s" for link, rate in zip(self.links, rates, strict=True))
         )
         return point, rates
 
     # --- the report ----------------------------------------------------------------------
 
-    def _response(self, network: NetworkRequest, point: _Point, state: _State) -> NetworkResponse:
+    def response(self, point: _Point) -> NetworkResponse:
+        network = self.network
         transponder = network.satellite.transponder
         rows: list[NetworkRow] = []
         validity: list[ValidityNoteDto] = []
-        for link, response, modcod in zip(network.links, point.responses, point.modcods, strict=True):
+        for link, response, modcod in zip(self.links, point.responses, point.modcods, strict=True):
             source = next(s for s in network.stations if s.name == link.source)
             destination = next(s for s in network.stations if s.name == link.destination)
             sp = response.space_segment
@@ -324,6 +363,7 @@ class CalculateNetwork:
                     allocated_bandwidth_mhz=sp.allocated_bandwidth_mhz,
                     peb_mhz=sp.power_equivalent_bandwidth_mhz,
                     information_rate_mbps=sp.information_rate_mbps,
+                    standard=link.carrier.standard,
                     modcod=f"{modcod.modulation} {modcod.fec_rate}",
                     roll_off=link.carrier.roll_off if link.carrier.roll_off is not None else TYPICAL_ROLL_OFF,
                     link_efficiency_bps_hz=sp.link_efficiency_bps_hz,
@@ -337,15 +377,15 @@ class CalculateNetwork:
             )
         used_bw = sum(r.space_segment.allocated_bandwidth_mhz for r in point.responses)
         used_peb = sum(r.space_segment.power_equivalent_bandwidth_mhz for r in point.responses)
-        bw_pct = used_bw / transponder.bandwidth_mhz * 100.0
-        peb_pct = sum(r.space_segment.power_used_pct for r in point.responses)
+        bw_pct = used_bw / self.free_mhz * 100.0
+        peb_pct = used_peb / self.free_mhz * 100.0
         larger = max(bw_pct, peb_pct)
         limited_by = "Balanced" if larger <= 0 or abs(bw_pct - peb_pct) <= BALANCE_TOLERANCE * larger else ("Bandwidth" if bw_pct > peb_pct else "Power")
         first = point.responses[0]
-        c_over_im = first.cases[0].downlink.interference.intermodulation_db
         totals = TransponderTotals(
             carriers=len(point.responses),
             bandwidth_mhz=transponder.bandwidth_mhz,
+            free_bandwidth_mhz=self.free_mhz,
             used_bandwidth_mhz=used_bw,
             used_bandwidth_pct=bw_pct,
             used_peb_mhz=used_peb,
@@ -353,10 +393,15 @@ class CalculateNetwork:
             limited_by=limited_by,
             ibo_db=first.derived.transponder_ibo_db,
             obo_db=first.derived.transponder_obo_db,
-            c_over_im_db=c_over_im,
+            c_over_im_db=first.cases[0].downlink.interference.intermodulation_db,
             operating_point=point.kind,
         )
-        notes = list(dict.fromkeys(state.notes))
+        notes = list(dict.fromkeys(self.notes))
+        if self.partial:
+            notes.append(
+                f"Free band {self.free_mhz:g} MHz of the transponder {transponder.bandwidth_mhz:g} MHz: the network may use {self.free_mhz:g} MHz of band and "
+                f"{self.free_mhz:g} MHz of PEB; the carriers of the others share the transponder (amplifier law of three and more carriers)."
+            )
         notes.append(_operating_point_note(totals))
         works = all(row.link_works for row in rows) and bw_pct <= 100.0 * FULL and peb_pct <= 100.0 * FULL
         return NetworkResponse(
@@ -371,15 +416,28 @@ class CalculateNetwork:
         )
 
 
+class CalculateNetwork:
+    def __init__(self, use_case: CalculateCarrierBudget) -> None:
+        self._use_case = use_case
+
+    def execute(self, request: NetworkRequest) -> NetworkResponse:
+        calculation = _Calculation(self._use_case, request)
+        if request.task == "fill_transponder":
+            point, _ = calculation.fill()
+        else:
+            point = calculation.plan([link.carrier.information_rate_mbps or 0.0 for link in request.links])
+        return calculation.response(point)
+
+
 def _kind(source: str) -> str:
     return source if source in ("balanced", "spare_power", "power_limited") else "balanced"
 
 
 def _operating_point_note(totals: TransponderTotals) -> str:
     text = {
-        "balanced": "the carriers take all the output power of the transponder",
-        "spare_power": "the carriers need less power than the transponder has at this back-off; the load is light",
-        "power_limited": "the carriers need more power than the transponder has at the highest drive",
+        "balanced": "the carriers take all the PEB budget of the network",
+        "spare_power": "the carriers need less power than the network is entitled to at this back-off; the load is light",
+        "power_limited": "the carriers need more power than the network is entitled to at the highest drive",
         "given": "back-off typed by the user",
     }[totals.operating_point]
     return f"Transponder operating point: OBO {totals.obo_db:.2f} dB, IBO {totals.ibo_db:.2f} dB: {text}."

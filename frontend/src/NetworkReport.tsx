@@ -18,8 +18,8 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
       <section className="card verdict-card">
         <h3>{response.network_works ? 'The network works' : 'The network does not work'}</h3>
         <p className="verdict-margin">
-          Transponder {num(t.bandwidth_mhz, 1)} MHz, {t.carriers} carrier{t.carriers === 1 ? '' : 's'}: bandwidth {num(t.used_bandwidth_pct, 1)} %, power{' '}
-          {num(t.used_peb_pct, 1)} % — limited by: {t.limited_by}.
+          {t.free_bandwidth_mhz < t.bandwidth_mhz ? `Free band ${num(t.free_bandwidth_mhz, 1)} MHz of the transponder ${num(t.bandwidth_mhz, 1)} MHz` : `Transponder ${num(t.bandwidth_mhz, 1)} MHz`},{' '}
+          {t.carriers} carrier{t.carriers === 1 ? '' : 's'}: bandwidth {num(t.used_bandwidth_pct, 1)} %, power (PEB) {num(t.used_peb_pct, 1)} % — limited by: {t.limited_by}.
         </p>
       </section>
 
@@ -36,6 +36,7 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
               <th className="num">BW, MHz</th>
               <th className="num">PEB, MHz</th>
               <th className="num">Info rate, Mbit/s</th>
+              <th>Standard</th>
               <th>ModCod</th>
               <th className="num">Roll-off</th>
               <th className="num">Link efficiency, bit/s/Hz</th>
@@ -53,6 +54,7 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
                 <td className="num">{num(row.allocated_bandwidth_mhz)}</td>
                 <td className="num">{num(row.peb_mhz)}</td>
                 <td className="num">{num(row.information_rate_mbps, 3)}</td>
+                <td>{row.standard}</td>
                 <td>{row.modcod}</td>
                 <td className="num">{num(row.roll_off)}</td>
                 <td className="num">{num(row.link_efficiency_bps_hz, 3)}</td>
@@ -62,7 +64,7 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
           </tbody>
           <tfoot>
             <tr>
-              <th>Transponder total</th>
+              <th>{t.free_bandwidth_mhz < t.bandwidth_mhz ? `Free band total (${num(t.free_bandwidth_mhz, 1)} MHz)` : 'Transponder total'}</th>
               <td />
               <td />
               <td />
@@ -74,7 +76,7 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
                 {num(t.used_peb_mhz)} ({num(t.used_peb_pct, 1)} %)
               </td>
               <td className="num">{num(response.rows.reduce((sum, r) => sum + r.information_rate_mbps, 0), 3)}</td>
-              <td colSpan={4}>Limited by: {t.limited_by}</td>
+              <td colSpan={5}>Limited by: {t.limited_by}</td>
             </tr>
           </tfoot>
         </table>

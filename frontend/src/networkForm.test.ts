@@ -20,12 +20,12 @@ describe('toNetworkRequest', () => {
     expect(auto.links[0].carrier.modulation).toBeUndefined()
     expect(auto.links[0].carrier.fec_rate).toBeUndefined()
     expect(auto.links[0].carrier.roll_off).toBeUndefined()
-    const chosen = toNetworkRequest(form({ links: [{ modcod: '8PSK 2/3', rate_mbps: '4', roll_off: '0.05', availability_pct: '' }, defaultNetworkForm.links[1]] }))
+    const chosen = toNetworkRequest(form({ links: [{ standard: '', modcod: '8PSK 2/3', rate_mbps: '4', roll_off: '0.05', availability_pct: '' }, defaultNetworkForm.links[1]] }))
     expect(chosen.links[0].carrier).toMatchObject({ modulation: '8PSK', fec_rate: '2/3', roll_off: 0.05 })
   })
 
   it('sends the rates for the task rates_given and the weights for the task fill_transponder', () => {
-    const fill = toNetworkRequest(form({ task: 'fill_transponder', links: [{ modcod: '', rate_mbps: '2', roll_off: '', availability_pct: '' }, { modcod: '', rate_mbps: '1', roll_off: '', availability_pct: '' }] }))
+    const fill = toNetworkRequest(form({ task: 'fill_transponder', links: [{ standard: '', modcod: '', rate_mbps: '2', roll_off: '', availability_pct: '' }, { standard: '', modcod: '', rate_mbps: '1', roll_off: '', availability_pct: '' }] }))
     expect(fill.links.map((l) => l.weight)).toEqual([2, 1])
     expect(fill.links.every((l) => l.carrier.information_rate_mbps === undefined)).toBe(true)
   })
@@ -46,14 +46,38 @@ describe('toNetworkRequest', () => {
   it('names the field that is empty or not a number', () => {
     expect(() => toNetworkRequest(form({ stations: [{ ...defaultNetworkForm.stations[0], antenna_diameter_m: '' }, defaultNetworkForm.stations[1]] }))).toThrow('Диаметр антенны (A)')
     expect(() => toNetworkRequest(form({ sfd_reference_dbw_m2: 'abc' }))).toThrow('SFD reference')
-    expect(() => toNetworkRequest(form({ links: [{ modcod: '', rate_mbps: '', roll_off: '', availability_pct: '' }, defaultNetworkForm.links[1]] }))).toThrow('Информационная скорость (A → B)')
+    expect(() => toNetworkRequest(form({ links: [{ standard: '', modcod: '', rate_mbps: '', roll_off: '', availability_pct: '' }, defaultNetworkForm.links[1]] }))).toThrow('Информационная скорость (A → B)')
   })
 
   it('refuses equal station names and a network without any availability', () => {
     expect(() => toNetworkRequest(form({ stations: [defaultNetworkForm.stations[0], { ...defaultNetworkForm.stations[1], name: 'A' }] }))).toThrow('различаться')
     expect(() => toNetworkRequest(form({ overall_availability_pct: '' }))).toThrow('доступность')
-    const own = form({ overall_availability_pct: '', links: [{ modcod: '', rate_mbps: '4', roll_off: '', availability_pct: '99.5' }, { modcod: '', rate_mbps: '2', roll_off: '', availability_pct: '99.9' }] })
+    const own = form({ overall_availability_pct: '', links: [{ standard: '', modcod: '', rate_mbps: '4', roll_off: '', availability_pct: '99.5' }, { standard: '', modcod: '', rate_mbps: '2', roll_off: '', availability_pct: '99.9' }] })
     expect(toNetworkRequest(own).links.map((l) => l.availability_pct)).toEqual([99.5, 99.9])
+  })
+})
+
+describe('the standards and the free band', () => {
+  it('a direction takes the standard of the network unless it has its own', () => {
+    const request = toNetworkRequest(form({ standard: 'DVB-S2X', links: [{ standard: '', modcod: '', rate_mbps: '4', roll_off: '', availability_pct: '' }, { standard: 'DVB-S2', modcod: '', rate_mbps: '2', roll_off: '', availability_pct: '' }] }))
+    expect(request.links.map((l) => l.carrier.standard)).toEqual(['DVB-S2X', 'DVB-S2'])
+  })
+
+  it('refuses a standard that is not DVB-S2 or DVB-S2X', () => {
+    expect(() => toNetworkRequest(form({ links: [{ standard: 'DVB-X', modcod: '', rate_mbps: '4', roll_off: '', availability_pct: '' }, defaultNetworkForm.links[1]] }))).toThrow('Стандарт (A → B)')
+  })
+
+  it('sends the free band when it is given and nothing when it is empty (the whole transponder)', () => {
+    expect(toNetworkRequest(defaultNetworkForm).free_bandwidth_mhz).toBeUndefined()
+    expect(toNetworkRequest(form({ free_bandwidth_mhz: '18' })).free_bandwidth_mhz).toBe(18)
+    expect(() => toNetworkRequest(form({ free_bandwidth_mhz: '0' }))).toThrow('больше нуля')
+    expect(() => toNetworkRequest(form({ free_bandwidth_mhz: 'abc' }))).toThrow('Свободная полоса')
+  })
+
+  it('the task of the free band sends weights, no rates', () => {
+    const request = toNetworkRequest(form({ task: 'fill_transponder', free_bandwidth_mhz: '18' }))
+    expect(request.free_bandwidth_mhz).toBe(18)
+    expect(request.links.every((l) => l.carrier.information_rate_mbps === undefined)).toBe(true)
   })
 })
 

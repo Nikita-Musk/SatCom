@@ -89,13 +89,20 @@ function LinkFields({
         value={link.rate_mbps}
         onChange={(rate_mbps) => onChange({ ...link, rate_mbps })}
       />
+      <SelectField
+        label="Стандарт"
+        value={link.standard}
+        options={STANDARDS}
+        autoLabel={`По умолчанию (${form.standard})`}
+        onChange={(standard) => onChange({ ...link, standard, modcod: '', roll_off: link.roll_off })}
+      />
       <ChoiceField
         label="ModCod"
         value={link.modcod}
         choices={choices}
         autoLabel="AUTO (balanced: bandwidth and power)"
         onChange={(modcod) => onChange({ ...link, modcod })}
-        hint="AUTO — программа берёт тот, где доля полосы и доля мощности несущей сходятся"
+        hint="AUTO — программа берёт комбинацию ModCod обоих направлений, которая занимает меньше всего лимитирующего ресурса (полосы или мощности); у одного направления может быть больше полосы, у другого — мощности"
       />
       <SelectField label="Roll-off" value={link.roll_off} options={rollOffs} autoLabel="AUTO (0.20)" onChange={(roll_off) => onChange({ ...link, roll_off })} />
       <NumberField label="Доступность направления" unit="%" hint="Пусто — общая доступность сети" value={link.availability_pct} onChange={(availability_pct) => onChange({ ...link, availability_pct })} />
@@ -106,7 +113,7 @@ function LinkFields({
 /** Сеть: топология, данные станций и направлений; программа сама подбирает балансную по полосе и мощности линию и показывает таблицу по направлениям. */
 export function NetworkPage({ form, onFormChange, response, onResponse }: NetworkPageProps) {
   const [modems, setModems] = useState<ModemInfo[]>([])
-  const [modcods, setModcods] = useState<ModCodInfo[]>([])
+  const [modcods, setModcods] = useState<Record<string, ModCodInfo[]>>({})
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -123,15 +130,17 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
     }
   }, [])
 
+  // The ModCods of both standards (with a modem both are the modem's own): each direction may have its own standard
   useEffect(() => {
     let cancelled = false
-    fetchModCods(form.modem_id === '' ? undefined : Number(form.modem_id), form.standard)
-      .then((list) => !cancelled && setModcods(list))
+    const modemId = form.modem_id === '' ? undefined : Number(form.modem_id)
+    Promise.all(STANDARDS.map((standard) => fetchModCods(modemId, standard).then((list) => [standard, list] as const)))
+      .then((lists) => !cancelled && setModcods(Object.fromEntries(lists)))
       .catch((e: Error) => !cancelled && setError(e.message))
     return () => {
       cancelled = true
     }
-  }, [form.modem_id, form.standard])
+  }, [form.modem_id])
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -159,6 +168,12 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
           <fieldset className="card">
             <legend>Топология и задача</legend>
             <ChoiceField label="Топология" required value="point_to_point" choices={TOPOLOGY_CHOICES} onChange={() => undefined} hint="Звезда, carrier-in-carrier и mesh — в разработке" />
+            <NumberField
+              label="Свободная полоса"
+              unit="МГц"
+              hint="Пусто — весь транспондер. Сеть получает ту же долю выходной мощности: её бюджет PEB в МГц равен свободной полосе; обе величины занимают несущие обоих направлений вместе"
+              {...text('free_bandwidth_mhz')}
+            />
             <ChoiceField
               label="Задача"
               required
@@ -181,7 +196,8 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
 
           <fieldset className="card">
             <legend>Стандарт, доступность</legend>
-            <SelectField label="Стандарт ModCod" required value={form.standard} options={STANDARDS} onChange={(standard) => update({ standard })} />
+            <SelectField label="Стандарт ModCod по умолчанию" required value={form.standard} options={STANDARDS} onChange={(standard) => update({ standard })} />
+            <p className="hint">У каждого направления можно выбрать свой. DVB-S2X включает все ModCod DVB-S2 и добавляет ещё 39 (EN 302 307-2).</p>
             <label className="field">
               <span className="field-label">Модем</span>
               <select value={form.modem_id} onChange={(e) => update({ modem_id: e.target.value })}>
@@ -199,8 +215,8 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
 
           <StationFields title="Станция 1" station={a} onChange={(s) => setStation(0, s)} />
           <StationFields title="Станция 2" station={b} onChange={(s) => setStation(1, s)} />
-          <LinkFields title={`Направление ${names[0]} → ${names[1]}`} link={form.links[0]} form={form} modcods={modcods} onChange={(l) => setLink(0, l)} />
-          <LinkFields title={`Направление ${names[1]} → ${names[0]}`} link={form.links[1]} form={form} modcods={modcods} onChange={(l) => setLink(1, l)} />
+          <LinkFields title={`Направление ${names[0]} → ${names[1]}`} link={form.links[0]} form={form} modcods={modcods[form.links[0].standard || form.standard] ?? []} onChange={(l) => setLink(0, l)} />
+          <LinkFields title={`Направление ${names[1]} → ${names[0]}`} link={form.links[1]} form={form} modcods={modcods[form.links[1].standard || form.standard] ?? []} onChange={(l) => setLink(1, l)} />
         </div>
         <div className="actions">
           <button type="submit" disabled={loading}>

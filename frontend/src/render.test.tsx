@@ -762,7 +762,7 @@ describe('sensitivity of the result', () => {
 describe('the network page', () => {
   it('is a form with the topology, the task, the satellite, two stations and two directions', () => {
     const html = text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))
-    for (const part of ['Топология и задача', 'Точка–точка', 'A. Rates given', 'B. Fill the transponder', 'Спутник и транспондер', 'Станция 1', 'Станция 2', 'Направление A → B', 'Направление B → A', 'Рассчитать сеть']) {
+    for (const part of ['Топология и задача', 'Точка–точка', 'A. Rates given', 'B. Free band given', 'Свободная полоса', 'Стандарт ModCod по умолчанию', 'Спутник и транспондер', 'Станция 1', 'Станция 2', 'Направление A → B', 'Направление B → A', 'Рассчитать сеть']) {
       expect(html, part).toContain(part)
     }
     expect(html).toContain('AUTO (balanced: bandwidth and power)')
@@ -781,7 +781,7 @@ describe('the network report', () => {
   const html = text(renderToString(<NetworkReport response={network} />))
 
   it('is the table of the directions in English with the arrows and the antennas Tx → Rx', () => {
-    for (const header of ['Direction', 'Antenna Tx → Rx, m', 'Overall availability, %', 'HPA power (BUC), W', 'SFD, dBW/m²', 'BW, MHz', 'PEB, MHz', 'Info rate, Mbit/s', 'ModCod', 'Roll-off', 'Link efficiency, bit/s/Hz', 'Margin, dB']) {
+    for (const header of ['Direction', 'Antenna Tx → Rx, m', 'Overall availability, %', 'HPA power (BUC), W', 'SFD, dBW/m²', 'BW, MHz', 'PEB, MHz', 'Info rate, Mbit/s', 'Standard', 'ModCod', 'Roll-off', 'Link efficiency, bit/s/Hz', 'Margin, dB']) {
       expect(html, header).toContain(header)
     }
     expect(html).toContain('A → B')
@@ -789,6 +789,14 @@ describe('the network report', () => {
     expect(html).toContain('1.2 → 0.9')
     expect(html).toContain('0.9 → 1.2')
     expect(html).toContain('QPSK 2/5')
+    expect(html).toContain('DVB-S2')
+  })
+
+  it('names the free band when the network has only a part of the transponder', () => {
+    const part = { ...network, transponder: { ...network.transponder, free_bandwidth_mhz: 18 } }
+    const text18 = text(renderToString(<NetworkReport response={part} />))
+    expect(text18).toContain('Free band 18.0 MHz of the transponder 36.0 MHz')
+    expect(text18).toContain('Free band total (18.0 MHz)')
   })
 
   it('has the totals of the transponder and says what limits the network', () => {

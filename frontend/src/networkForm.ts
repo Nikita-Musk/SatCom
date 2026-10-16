@@ -20,6 +20,7 @@ export interface NetworkStationForm {
 
 /** One direction: the carrier sent by the first station to the second one. */
 export interface NetworkLinkForm {
+  standard: string // '' = the standard of the network
   modcod: string // '' = AUTO (balanced), else "QPSK 3/4"
   rate_mbps: string // task rates_given: information rate; task fill_transponder: the weight in the ratio of the rates
   roll_off: string // '' = AUTO (0.20)
@@ -28,6 +29,7 @@ export interface NetworkLinkForm {
 
 export interface NetworkForm {
   task: NetworkTask
+  free_bandwidth_mhz: string // '' = the whole transponder
   satellite_longitude: string
   sfd_reference_dbw_m2: string
   g_over_t_uplink_db_k: string
@@ -62,6 +64,7 @@ export const emptyStation = (over: Partial<NetworkStationForm>): NetworkStationF
 
 export const defaultNetworkForm: NetworkForm = {
   task: 'rates_given',
+  free_bandwidth_mhz: '',
   satellite_longitude: '42.0E',
   sfd_reference_dbw_m2: '-85',
   g_over_t_uplink_db_k: '2.5',
@@ -78,14 +81,14 @@ export const defaultNetworkForm: NetworkForm = {
     emptyStation({ name: 'B', latitude: '6.0N', longitude: '37.0E', antenna_diameter_m: '0.9' }),
   ],
   links: [
-    { modcod: '', rate_mbps: '4', roll_off: '', availability_pct: '' },
-    { modcod: '', rate_mbps: '2', roll_off: '', availability_pct: '' },
+    { standard: '', modcod: '', rate_mbps: '4', roll_off: '', availability_pct: '' },
+    { standard: '', modcod: '', rate_mbps: '2', roll_off: '', availability_pct: '' },
   ],
 }
 
 export const TASK_CHOICES: [NetworkTask, string][] = [
   ['rates_given', 'A. Rates given: find the ModCods, powers and the least transponder resources (balanced)'],
-  ['fill_transponder', 'B. Fill the transponder: find the highest rates (in the ratio you give)'],
+  ['fill_transponder', 'B. Free band given: find the highest rates (in the ratio you give), balanced'],
 ]
 
 /** The labels of the rate field depend on the task. */
@@ -122,7 +125,9 @@ export function splitModcod(value: string): { modulation: string; fec_rate: stri
 
 function link(f: NetworkLinkForm, source: string, destination: string, form: NetworkForm): NetworkLinkParams {
   const direction = `${source} → ${destination}`
-  const standard = form.standard === 'DVB-S2X' ? 'DVB-S2X' : 'DVB-S2'
+  const chosen = f.standard === '' ? form.standard : f.standard
+  if (chosen !== 'DVB-S2' && chosen !== 'DVB-S2X') throw new Error(`Стандарт (${direction}) не распознан`)
+  const standard = chosen
   const modcod = splitModcod(f.modcod)
   const carrier: NetworkCarrierParams = {
     standard,
@@ -152,9 +157,12 @@ export function toNetworkRequest(f: NetworkForm): NetworkRequest {
     throw new Error('Укажите общую доступность или доступность каждого направления')
   }
   if (f.standard !== 'DVB-S2' && f.standard !== 'DVB-S2X') throw new Error('Поле «Стандарт ModCod» обязательно: выберите DVB-S2 или DVB-S2X')
+  const freeBand = optional(f.free_bandwidth_mhz, 'Свободная полоса')
+  if (freeBand !== undefined && freeBand <= 0) throw new Error('Свободная полоса должна быть больше нуля')
   return {
     topology: 'point_to_point',
     task: f.task,
+    free_bandwidth_mhz: freeBand,
     satellite: {
       longitude_deg: coordinate(f.satellite_longitude, 'lon', 'Долгота спутника'),
       transponder: {
