@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.application.budget_analysis import BudgetAnalysis
 from app.application.budget_sensitivity import BudgetSensitivity
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
+from app.application.calculate_network import CalculateNetwork
 from app.domain.modem import ModemRepository
 from app.domain.scenario import ScenarioRepository
 from app.domain.carrier_budget import BudgetPropagation
@@ -49,6 +50,12 @@ def get_analysis(
     use_case: CalculateCarrierBudget = Depends(get_carrier_budget_use_case),
 ) -> BudgetAnalysis:
     return BudgetAnalysis(use_case)
+
+
+def get_network(
+    use_case: CalculateCarrierBudget = Depends(get_carrier_budget_use_case),
+) -> CalculateNetwork:
+    return CalculateNetwork(use_case)
 
 
 def get_sensitivity(
