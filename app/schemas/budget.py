@@ -258,9 +258,9 @@ class BudgetRequest(BaseModel):
     band: Literal["C", "Ku"] | None = Field(
         None,
         description=(
-            "Band of the calculation. It picks the typical values (antenna gain table, mispointing table, LNB noise "
-            "figure, cross-polar/co-channel density, spillover noise) and every frequency must lie in it "
-            "(C 3.4–7.1 GHz, Ku 10.7–14.8 GHz). AUTO: the band of each station frequency"
+            "Optional, the UI does not send it: the band is taken from the frequency of each station (the two legs may be in different "
+            "bands). The band picks the typical values (antenna gain table, mispointing table, LNB noise figure, cross-polar/co-channel "
+            "density, spillover noise). When it is given, every frequency must lie in it (C 3.4–7.1 GHz, Ku 10.7–14.8 GHz)"
         ),
     )
     uplink: UplinkParams

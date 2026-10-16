@@ -4,9 +4,8 @@ import { useState } from 'react'
 import { CheckboxField, ChoiceField, CoordinateField, NumberField, RadioField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
-  BAND_CHOICES,
   TRANSPONDER_TYPES,
-  withBand,
+  bandHint,
   applySatelliteProfile,
   profileFromForm,
   ANTENNA_PATTERNS,
@@ -152,7 +151,7 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
       <PlacePicker onPick={(latitude, longitude) => onChange({ ...site, latitude, longitude })} />
       <CoordinateField label="Широта" axis="lat" required {...text('latitude')} />
       <CoordinateField label="Долгота" axis="lon" required {...text('longitude')} />
-      <NumberField label="Частота" unit="ГГц" required {...text('frequency_ghz')} />
+      <NumberField label="Частота" unit="ГГц" required hint={bandHint(site.frequency_ghz)} {...text('frequency_ghz')} />
       <NumberField label="Диаметр антенны" unit="м" required {...text('antenna_diameter_m')} />
       <ChoiceField
         label="Тип станции"
@@ -545,23 +544,6 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
   )
 }
 
-/** Диапазон расчёта — первым делом: от него зависят все типовые значения (усиление и наведение антенн, LNB, помехи). */
-function BandFields({ form, update }: BaseProps) {
-  return (
-    <fieldset className="card">
-      <legend>Диапазон</legend>
-      <RadioField
-        label="Диапазон расчёта"
-        required
-        value={form.band}
-        choices={BAND_CHOICES}
-        onChange={(band) => update(withBand(form, band as BudgetForm['band']))}
-        hint="По нему подставляются типовые значения: таблицы усиления и ошибки наведения антенн, шум-фактор LNB, помехи, шум перелива. Частоты станций должны лежать в диапазоне (C 3.4–7.1 ГГц, Ku 10.7–14.8 ГГц); при смене диапазона неподходящие частоты заменяются типовыми."
-      />
-    </fieldset>
-  )
-}
-
 /** Отладка на время сверки с SatMaster: то, что обычно выбирается автоматически. */
 function DebugFields(props: BaseProps & { quick: boolean }) {
   const { form, update, quick } = props
@@ -595,7 +577,6 @@ export function QuickInputs(props: BaseProps & { modems: ModemInfo[]; modcods: M
     <div>
       <RequiredLegend />
       <div className="grid">
-        <BandFields {...props} />
         <fieldset className="card">
           <legend>Uplink</legend>
           <SiteFields site={form.uplink} onChange={(uplink) => update({ uplink })} full={false} />
@@ -674,7 +655,6 @@ export function BudgetGeneralInputs(props: BaseProps & { modems: ModemInfo[]; mo
     <div>
       <RequiredLegend />
       <div className="grid">
-        <BandFields {...props} />
         <TaskFields {...props} />
         <SatelliteFields {...props} full />
         <CarrierFields {...props} full />

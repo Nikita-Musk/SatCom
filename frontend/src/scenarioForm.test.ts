@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applySatelliteProfile, bandOfFrequency, neighbourFromCandidate, defaultBudgetForm, ebToEs, esToEb, STATION_TYPE_CHOICES, withThresholdMode, profileFromForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, withBand, type BudgetForm } from './budgetForm'
+import { applySatelliteProfile, bandHint, bandOfFrequency, neighbourFromCandidate, defaultBudgetForm, ebToEs, esToEb, STATION_TYPE_CHOICES, withThresholdMode, profileFromForm, emptyNeighbour, fromBudgetRequest, missingRequired, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetRequest } from './budgetTypes'
 import { bestIndex, COMPARISON_METRICS } from './compare'
 import budgetResponse from './fixtures/budget-response.json'
@@ -288,49 +288,39 @@ describe('the choice of the transponder operating point', () => {
   })
 })
 
-describe('the band of the calculation', () => {
-  it('is Ku by default and travels with the request', () => {
-    expect(defaultBudgetForm.band).toBe('Ku')
-    expect(toBudgetRequest(defaultBudgetForm).band).toBe('Ku')
-    expect(toBudgetRequest({ ...defaultBudgetForm, band: 'C' }).band).toBe('C')
+describe('the band of the calculation follows the frequency', () => {
+  it('is not sent: the server takes the band of each station from its frequency', () => {
+    expect(toBudgetRequest(defaultBudgetForm).band).toBeUndefined()
+    const c = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, frequency_ghz: '6.2' }, downlink: { ...defaultBudgetForm.downlink, frequency_ghz: '3.8' } }
+    expect(toBudgetRequest(c).band).toBeUndefined()
+    expect(toBudgetRequest(c).uplink.site.frequency_ghz).toBe(6.2)
   })
 
-  it('is read back from a saved scenario and, for an old one without it, from the uplink frequency', () => {
-    const request = toBudgetRequest({ ...defaultBudgetForm, band: 'C' })
-    expect(fromBudgetRequest(request).band).toBe('C')
-    const old = { ...request, band: undefined }
-    expect(fromBudgetRequest(old).band).toBe('Ku') // 14.2 ГГц
-    const oldC = { ...old, uplink: { ...old.uplink, site: { ...old.uplink.site, frequency_ghz: 6.2 } } }
-    expect(fromBudgetRequest(oldC).band).toBe('C')
+  it('a saved scenario with a chosen band opens in the form without the choice, the frequencies stay', () => {
+    const saved = { ...toBudgetRequest(defaultBudgetForm), band: 'C' as const }
+    const form = fromBudgetRequest(saved)
+    expect('band' in form).toBe(false)
+    expect(form.uplink.frequency_ghz).toBe('14.2')
   })
 
-  it('knows the band of a frequency', () => {
+  it('knows the band of a frequency as the server does', () => {
     expect(bandOfFrequency('6.2')).toBe('C')
     expect(bandOfFrequency('3,8')).toBe('C')
     expect(bandOfFrequency('14.25')).toBe('Ku')
     expect(bandOfFrequency('11.5')).toBe('Ku')
-    expect(bandOfFrequency('')).toBe('Ku')
+    expect(bandOfFrequency('20')).toBe('Ka')
+    expect(bandOfFrequency('7.5')).toBe('X')
+    expect(bandOfFrequency('9')).toBe('')
+    expect(bandOfFrequency('')).toBe('')
+    expect(bandOfFrequency('abc')).toBe('')
   })
 
-  it('swaps the frequencies that do not fit the new band and keeps those that do', () => {
-    const toC = withBand(defaultBudgetForm, 'C')
-    expect(toC.band).toBe('C')
-    expect(toC.uplink?.frequency_ghz).toBe('6.2')
-    expect(toC.downlink?.frequency_ghz).toBe('3.8')
-    const typed = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, frequency_ghz: '6,425' }, downlink: { ...defaultBudgetForm.downlink, frequency_ghz: '4.0' } }
-    const stays = withBand(typed, 'C')
-    expect(stays.uplink?.frequency_ghz).toBe('6,425')
-    expect(stays.downlink?.frequency_ghz).toBe('4.0')
-    const back = withBand({ ...defaultBudgetForm, ...toC } as BudgetForm, 'Ku')
-    expect(back.uplink?.frequency_ghz).toBe('14.2')
-    expect(back.downlink?.frequency_ghz).toBe('11.5')
-  })
-
-  it('does not touch the other fields of the stations', () => {
-    const form = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, antenna_diameter_m: '4.5', station_type: 'HUB' as const } }
-    const changed = withBand(form, 'C')
-    expect(changed.uplink?.antenna_diameter_m).toBe('4.5')
-    expect(changed.uplink?.station_type).toBe('HUB')
+  it('tells what was decided: a checked band, a band without tables, a gap, nothing for an empty field', () => {
+    expect(bandHint('14.25')).toContain('Диапазон Ku определён по частоте')
+    expect(bandHint('3.8')).toContain('Диапазон C определён по частоте')
+    expect(bandHint('29.5')).toContain('Диапазон Ka: типовых таблиц нет')
+    expect(bandHint('9')).toContain('между диапазонами')
+    expect(bandHint('')).toBe('')
   })
 })
 

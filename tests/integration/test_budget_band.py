@@ -1,4 +1,4 @@
-"""The band (C or Ku) the user chooses first: it picks the typical values and every frequency must lie in it."""
+"""The band (C, Ku) follows the frequency of each station and picks the typical values; a band given in the request must agree with the frequencies."""
 import copy
 
 import pytest
@@ -88,6 +88,20 @@ class TestAutomaticBand:
         note = assumptions(post(client, ku))["band"]
         assert note["value"].startswith("Ku") and note["source"] == "computed"
         assert assumptions(post(client, c_band))["band"]["value"].startswith("C")
+
+    def test_the_two_legs_may_be_in_different_bands_each_gets_the_values_of_its_own(self, client, ku):
+        ku["uplink"]["site"]["frequency_ghz"] = 6.2  # C-band uplink, Ku-band downlink
+        body = post(client, ku)
+        found = assumptions(body)
+        assert found["band"]["value"] == "C / Ku (по частоте)" and body["derived"]["band"] == "C / Ku"
+        assert found["downlink.lnb_noise_figure_db"]["value"] == 1.0  # the downlink is Ku
+        assert found["uplink.interference.co_channel"]["value"] == 96.0  # the uplink is C
+
+    def test_a_frequency_between_the_bands_does_not_stop_the_calculation(self, client, ku):
+        ku["uplink"]["site"]["frequency_ghz"] = 9.0
+        body = post(client, ku)
+        assert "band" in assumptions(body)  # the downlink still names its band
+        assert any(n["code"] == "uplink.frequency" for n in body["validity"])  # outside the checked ranges: said in the notes
 
     def test_a_chosen_band_is_not_an_automatic_choice(self, client, ku):
         ku["band"] = "Ku"

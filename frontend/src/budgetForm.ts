@@ -1,5 +1,5 @@
 import { formatCoordinate, parseCoordinate, type Axis } from './coordinates'
-import type { AntennaPattern, Band, BudgetRequest, NeighbourCandidate, BudgetSite, InterferenceDensities, SatelliteProfileData, SolveFor } from './budgetTypes'
+import type { AntennaPattern, BudgetRequest, NeighbourCandidate, BudgetSite, InterferenceDensities, SatelliteProfileData, SolveFor } from './budgetTypes'
 
 export type PowerMode = 'sized' | 'eirp' | 'hpa_power'
 export type RateKind = 'information_rate' | 'symbol_rate' | 'occupied_bandwidth'
@@ -119,7 +119,6 @@ export interface BudgetForm {
   overall_availability_pct: string // число — жёсткое требование (ровно столько); пусто — AUTO: максимальная при заданной мощности
   uplink_availability_pct: string // AUTO: подбирается
   rainfall_map: string
-  band: Band // диапазон расчёта: C или Ku, по нему подставляются типовые значения
 
   neighbours: NeighbourForm[]
   antenna_pattern: string // AUTO: ITU-R S.580-6
@@ -180,40 +179,29 @@ export const ROLL_OFFS: Record<string, string[]> = {
   'DVB-S2X': ['0.20', '0.25', '0.35', '0.15', '0.10', '0.05'],
 }
 
-export const BAND_CHOICES: [Band, string][] = [
-  ['C', 'C-диапазон'],
-  ['Ku', 'Ku-диапазон'],
+/** Диапазоны спутниковой связи, ГГц (как на сервере: `_BANDS` в station_losses.py). */
+const BANDS: [number, number, string][] = [
+  [3.4, 7.1, 'C'],
+  [7.1, 8.5, 'X'],
+  [10.7, 14.8, 'Ku'],
+  [17.3, 31.0, 'Ka'],
 ]
 
-/** Границы диапазонов, ГГц (как на сервере: `BAND_RANGES_GHZ`). */
-export const BAND_RANGES: Record<Band, [number, number]> = { C: [3.4, 7.1], Ku: [10.7, 14.8] }
-
-/** Частоты, которые подставляются при смене диапазона, если введённые не подходят: линия вверх / вниз, ГГц. */
-export const BAND_FREQUENCIES: Record<Band, { uplink: string; downlink: string }> = {
-  C: { uplink: '6.2', downlink: '3.8' },
-  Ku: { uplink: '14.2', downlink: '11.5' },
-}
-
-const inBand = (frequency: string, band: Band) => {
+/** Диапазон, которому принадлежит частота; пусто — частота не введена или вне диапазонов связи. Выбирается автоматически, так же как на сервере. */
+export function bandOfFrequency(frequency: string): string {
   const value = Number(frequency.replace(',', '.'))
-  return Number.isFinite(value) && frequency.trim() !== '' && value >= BAND_RANGES[band][0] && value <= BAND_RANGES[band][1]
+  if (frequency.trim() === '' || !Number.isFinite(value)) return ''
+  return BANDS.find(([low, high]) => value >= low && value <= high)?.[2] ?? ''
 }
 
-/** Диапазон, которому принадлежит частота (для сценариев, сохранённых без выбора диапазона). */
-export function bandOfFrequency(frequency: string): Band {
-  return inBand(frequency, 'C') ? 'C' : 'Ku'
-}
-
-/**
- * Смена диапазона: частота, которая в новый диапазон не попадает, заменяется типовой; введённая подходящая остаётся.
- */
-export function withBand(form: BudgetForm, band: Band): Partial<BudgetForm> {
-  const typical = BAND_FREQUENCIES[band]
-  return {
-    band,
-    uplink: inBand(form.uplink.frequency_ghz, band) ? form.uplink : { ...form.uplink, frequency_ghz: typical.uplink },
-    downlink: inBand(form.downlink.frequency_ghz, band) ? form.downlink : { ...form.downlink, frequency_ghz: typical.downlink },
-  }
+/** Подсказка под полем частоты: какой диапазон определён и что от него зависит. */
+export function bandHint(frequency: string): string {
+  const band = bandOfFrequency(frequency)
+  if (band === 'C' || band === 'Ku')
+    return `Диапазон ${band} определён по частоте: от него зависят типовые значения (усиление и ошибка наведения антенн, шум-фактор LNB, помехи).`
+  if (band !== '') return `Диапазон ${band}: типовых таблиц нет (они проверены только для C и Ku), поэтому типовые значения приближённые.`
+  if (frequency.trim() === '') return ''
+  return 'Частота между диапазонами связи: типовые значения приближённые, распространение по ITU-R считается.'
 }
 
 export const AMPLIFIER_TYPES = ['TWTA', 'SSPA']
@@ -297,7 +285,6 @@ export const defaultBudgetForm: BudgetForm = {
   overall_availability_pct: '99.5',
   uplink_availability_pct: '',
   rainfall_map: 'ITU-R P.837-7',
-  band: 'Ku',
 
   neighbours: [],
   antenna_pattern: '',
@@ -542,7 +529,6 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         }
       : undefined,
     rainfall_map: f.rainfall_map,
-    band: f.band,
     solve_for: f.solve_for === 'none' || f.solve_for === 'availability' ? undefined : f.solve_for, // AUTO-доступность сервер понимает сам
   }
 }
@@ -647,7 +633,6 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     overall_availability_pct: r.solve_for === 'availability' ? '' : text(r.availability.overall_pct),
     uplink_availability_pct: text(r.availability.uplink_pct),
     rainfall_map: r.rainfall_map,
-    band: r.band ?? bandOfFrequency(text(r.uplink.site.frequency_ghz)),
 
     neighbours: (r.adjacent_satellites ?? []).map((n) => ({
       longitude: formatCoordinate(n.longitude_deg, 'lon'),
