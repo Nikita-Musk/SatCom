@@ -771,8 +771,13 @@ describe('the network page', () => {
 
   it('has the BUC power limit of a station and says that it only steers the choice', () => {
     const html = text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))
-    expect(html).toContain('Лимит мощности BUC')
+    expect(html).toContain('Максимальный BUC (лимит мощности)')
     expect(html).toContain('Влияет только на подбор')
+    // the field is in plain sight of each station, not inside the collapsed block of the additional values
+    const station1 = html.slice(html.indexOf('Станция 1'), html.indexOf('Станция 2'))
+    expect(station1.indexOf('Максимальный BUC (лимит мощности)')).toBeGreaterThan(-1)
+    expect(station1.indexOf('Максимальный BUC (лимит мощности)')).toBeLessThan(station1.indexOf('<details'))
+    expect(html.split('Максимальный BUC (лимит мощности)').length - 1).toBe(2)
   })
 
   it('shows the rate for the first task and the weight for the second', () => {

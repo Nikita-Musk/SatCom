@@ -90,7 +90,7 @@ describe('the BUC power limit', () => {
   })
 
   it('names the field when it is not a number', () => {
-    expect(() => toNetworkRequest(form({ stations: [{ ...defaultNetworkForm.stations[0], max_hpa_power_w: 'x' }, defaultNetworkForm.stations[1]] }))).toThrow('Лимит мощности BUC (A)')
+    expect(() => toNetworkRequest(form({ stations: [{ ...defaultNetworkForm.stations[0], max_hpa_power_w: 'x' }, defaultNetworkForm.stations[1]] }))).toThrow('Максимальный BUC (A)')
   })
 })
 

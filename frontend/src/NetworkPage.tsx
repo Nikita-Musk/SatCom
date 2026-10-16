@@ -48,21 +48,16 @@ function StationFields({
       <NumberField label="Диаметр антенны" unit="м" required {...text('antenna_diameter_m')} />
       <NumberField label="Частота передачи (uplink)" unit="ГГц" required {...text('tx_frequency_ghz')} />
       <NumberField label="Частота приёма (downlink)" unit="ГГц" required {...text('rx_frequency_ghz')} />
+      <NumberField
+        label="Максимальный BUC (лимит мощности)"
+        unit="Вт"
+        hint="Пусто — без лимита. Влияет только на подбор: ModCod и скорости выбираются так, чтобы станция не требовала больше; на сам расчёт не влияет (заданные ModCod и мощность считаются как есть, превышение — предупреждение). Нужная мощность и самый большой BUC сети — в итогах"
+        {...text('max_hpa_power_w')}
+      />
       <details className="debug-block">
         <summary>Дополнительно (иначе AUTO)</summary>
         <ChoiceField label="Тип станции" value={station.station_type} choices={STATION_TYPE_CHOICES} autoLabel="AUTO (VSAT)" onChange={(v) => onChange({ ...station, station_type: v })} />
         <NumberField label="Мощность HPA (BUC)" unit="Вт" hint="Пусто — мощность подбирается минимальной; задана — считается запас" {...text('hpa_power_w')} />
-        <NumberField
-          label="Лимит мощности BUC"
-          unit="Вт"
-          hint="Влияет только на подбор: ModCod и скорости выбираются так, чтобы станция не требовала больше; на сам расчёт не влияет (заданные ModCod и мощность считаются как есть, превышение — предупреждение). Пусто — без лимита"
-          {...text('max_hpa_power_w')}
-        />
-        <NumberField label="КПД антенны" hint="0…1" {...text('antenna_efficiency')} />
-        <NumberField label="Coupling loss" unit="дБ" {...text('coupling_loss_db')} />
-        <NumberField label="Antenna mispoint" unit="дБ" {...text('mispoint_loss_db')} />
-        <NumberField label="Шум антенны (ясное небо)" unit="К" {...text('antenna_noise_temperature_k')} />
-        <NumberField label="Шум-фактор LNB" unit="дБ" {...text('lnb_noise_figure_db')} />
       </details>
     </fieldset>
   )

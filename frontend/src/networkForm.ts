@@ -112,7 +112,7 @@ function station(f: NetworkStationForm, index: number): NetworkStationParams {
     station_type: type === '' ? undefined : type,
     antenna_efficiency: optional(f.antenna_efficiency, label('КПД антенны')),
     hpa_power_w: optional(f.hpa_power_w, label('Мощность HPA')),
-    max_hpa_power_w: optional(f.max_hpa_power_w, label('Лимит мощности BUC')),
+    max_hpa_power_w: optional(f.max_hpa_power_w, label('Максимальный BUC')),
     coupling_loss_db: optional(f.coupling_loss_db, label('Coupling loss')),
     mispoint_loss_db: optional(f.mispoint_loss_db, label('Antenna mispoint')),
     antenna_noise_temperature_k: optional(f.antenna_noise_temperature_k, label('Шум антенны')),
