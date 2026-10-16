@@ -443,3 +443,23 @@ class TestTheBucLimit:
         data["stations"][0].update(hpa_power_w=60.0, max_hpa_power_w=40.0)
         result = calculate(network, data)
         assert result.rows[0].hpa_power_w == pytest.approx(60.0, rel=1e-6)
+
+
+class TestTheBucSummary:
+    """The result of choosing the BUC: what each station needs and the largest BUC of the network."""
+
+    def test_every_sending_station_has_its_power_and_the_largest_is_named(self, auto):
+        buc = auto.buc
+        assert [b.station for b in buc.stations] == ["A", "B"]
+        assert [b.power_w for b in buc.stations] == [r.hpa_power_w for r in auto.rows]
+        assert [b.antenna_diameter_m for b in buc.stations] == [1.2, 0.9]
+        assert buc.max_power_w == max(r.hpa_power_w for r in auto.rows)
+        assert buc.max_station == max(auto.rows, key=lambda r: r.hpa_power_w).source
+        assert any(note.startswith("BUC: the largest in the network") for note in auto.notes)
+
+    def test_a_station_with_a_limit_shows_the_share_of_it(self, network):
+        data = TestTheBucLimit.fill_data(limit_b=100.0)
+        buc = calculate(network, data).buc
+        b = next(x for x in buc.stations if x.station == "B")
+        assert b.limit_w == 100.0 and 95.0 <= b.share_of_limit_pct <= 100.6
+        assert next(x for x in buc.stations if x.station == "A").share_of_limit_pct is None

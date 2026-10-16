@@ -86,6 +86,37 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
       </section>
 
       <section className="card">
+        <h3>BUC power</h3>
+        <p className="verdict-margin">
+          The largest BUC in the network: {num(response.buc.max_power_w, 1)} W ({response.buc.max_station}).
+        </p>
+        <table className="report-table">
+          <thead>
+            <tr>
+              <th>Station</th>
+              <th className="num">Antenna, m</th>
+              <th className="num">Carriers sent</th>
+              <th className="num">BUC power needed, W</th>
+              <th className="num">BUC limit, W</th>
+              <th className="num">Share of the limit, %</th>
+            </tr>
+          </thead>
+          <tbody>
+            {response.buc.stations.map((b) => (
+              <tr key={b.station}>
+                <td>{b.station}</td>
+                <td className="num">{b.antenna_diameter_m}</td>
+                <td className="num">{b.carriers}</td>
+                <td className="num">{num(b.power_w, 1)}</td>
+                <td className="num">{b.limit_w === null ? '—' : num(b.limit_w, 0)}</td>
+                <td className="num">{b.share_of_limit_pct === null ? '—' : num(b.share_of_limit_pct, 1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="card">
         <h3>Transponder operating point</h3>
         <table className="report-table">
           <tbody>

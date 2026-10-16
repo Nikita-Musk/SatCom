@@ -209,11 +209,31 @@ class TransponderTotals(BaseModel):
     )
 
 
+class StationBuc(BaseModel):
+    """The BUC (HPA) a station needs: the largest power of the carriers it sends."""
+
+    station: str
+    antenna_diameter_m: float
+    carriers: int = Field(description="How many carriers the station sends")
+    power_w: float
+    limit_w: float | None = Field(None, description="The BUC limit of the station, if it has one")
+    share_of_limit_pct: float | None = Field(None, description="Power as a share of the limit")
+
+
+class BucSummary(BaseModel):
+    """The result of the choice of the BUC: what every station needs and the largest BUC of the network."""
+
+    stations: list[StationBuc]
+    max_power_w: float = Field(description="The largest BUC power in the network")
+    max_station: str = Field(description="The station that needs it")
+
+
 class NetworkResponse(BaseModel):
     topology: Topology
     task: Task
     rows: list[NetworkRow]
     transponder: TransponderTotals
+    buc: BucSummary
     links: list[BudgetResponse] = Field(description="The full budget of every carrier, in the order of the rows")
     notes: list[str] = Field(default_factory=list, description="What the program decided (ModCods, operating point, scaling of the rates)")
     validity: list[ValidityNoteDto] = Field(default_factory=list)

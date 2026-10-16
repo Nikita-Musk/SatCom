@@ -55,6 +55,28 @@
   "c_over_im_db": 19.15,
   "operating_point": "balanced"
  },
+ "buc": {
+  "stations": [
+   {
+    "station": "A",
+    "antenna_diameter_m": 1.2,
+    "carriers": 1,
+    "power_w": 85.495,
+    "limit_w": null,
+    "share_of_limit_pct": null
+   },
+   {
+    "station": "B",
+    "antenna_diameter_m": 0.9,
+    "carriers": 1,
+    "power_w": 92.2129,
+    "limit_w": null,
+    "share_of_limit_pct": null
+   }
+  ],
+  "max_power_w": 92.2129,
+  "max_station": "B"
+ },
  "links": [
   {
    "mode": "sized",
@@ -1253,6 +1275,7 @@
  ],
  "notes": [
   "ModCods chosen again at the operating point found (OBO 5.5 dB)",
+  "BUC: the largest in the network is 92.2 W (B).",
   "Transponder operating point: OBO 5.47 dB, IBO 11.11 dB: the carriers take all the PEB budget of the network."
  ],
  "validity": [

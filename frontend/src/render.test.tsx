@@ -819,6 +819,13 @@ describe('the network report', () => {
     expect(html).toContain('balanced: the carriers take all the output power')
   })
 
+  it('names the largest BUC of the network and lists what each station needs', () => {
+    expect(html).toContain('BUC power')
+    expect(html).toContain('The largest BUC in the network')
+    for (const header of ['Station', 'Carriers sent', 'BUC power needed, W', 'BUC limit, W', 'Share of the limit, %']) expect(html, header).toContain(header)
+    expect(html).toContain(`(${network.buc.max_station})`)
+  })
+
   it('opens the full budget of every carrier', () => {
     expect(html).toContain('Full budget: A → B')
     expect(html).toContain('Full budget: B → A')

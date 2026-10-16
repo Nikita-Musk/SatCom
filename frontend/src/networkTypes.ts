@@ -94,11 +94,27 @@ export interface TransponderTotals {
   operating_point: 'balanced' | 'spare_power' | 'power_limited' | 'given'
 }
 
+export interface StationBuc {
+  station: string
+  antenna_diameter_m: number
+  carriers: number
+  power_w: number
+  limit_w: number | null
+  share_of_limit_pct: number | null
+}
+
+export interface BucSummary {
+  stations: StationBuc[]
+  max_power_w: number
+  max_station: string
+}
+
 export interface NetworkResponse {
   topology: Topology
   task: NetworkTask
   rows: NetworkRow[]
   transponder: TransponderTotals
+  buc: BucSummary
   links: BudgetResponse[]
   notes: string[]
   validity: ValidityNote[]

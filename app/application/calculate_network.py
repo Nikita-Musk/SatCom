@@ -25,7 +25,7 @@ from app.application.network_links import link_request
 from app.calculations.multi_carrier import PLANNED_OBO_CEILING_DB, SHARED_TRANSPONDER_OBO_DB
 from app.domain.waveform import ModCod
 from app.schemas.budget import BudgetRequest, BudgetResponse, TransponderParams, ValidityNoteDto
-from app.schemas.network import NetworkRequest, NetworkResponse, NetworkRow, NetworkStationParams, TransponderTotals
+from app.schemas.network import BucSummary, NetworkRequest, NetworkResponse, NetworkRow, NetworkStationParams, StationBuc, TransponderTotals
 
 OBO_FLOOR_DB = 1.0  # the highest drive of a shared transponder (the amplifier law is measured from OBO 1 dB)
 POWER_TOLERANCE = 0.01  # the carriers take the PEB budget within 1 %
@@ -461,7 +461,26 @@ class _Calculation:
             c_over_im_db=first.cases[0].downlink.interference.intermodulation_db,
             operating_point=point.kind,
         )
+        stations: list[StationBuc] = []
+        for station in network.stations:
+            sent = [row for row in rows if row.source == station.name]
+            if not sent:
+                continue
+            power = max(row.hpa_power_w for row in sent)
+            stations.append(
+                StationBuc(
+                    station=station.name,
+                    antenna_diameter_m=station.antenna_diameter_m,
+                    carriers=len(sent),
+                    power_w=power,
+                    limit_w=station.max_hpa_power_w,
+                    share_of_limit_pct=power / station.max_hpa_power_w * 100.0 if station.max_hpa_power_w is not None else None,
+                )
+            )
+        largest = max(stations, key=lambda b: b.power_w)
+        buc = BucSummary(stations=stations, max_power_w=largest.power_w, max_station=largest.station)
         notes = list(dict.fromkeys(self.notes))
+        notes.append(f"BUC: the largest in the network is {largest.power_w:.1f} W ({largest.station}).")
         if self.partial:
             notes.append(
                 f"Free band {self.free_mhz:g} MHz of the transponder {transponder.bandwidth_mhz:g} MHz: the network may use {self.free_mhz:g} MHz of band and "
@@ -474,6 +493,7 @@ class _Calculation:
             task=network.task,
             rows=rows,
             transponder=totals,
+            buc=buc,
             links=point.responses,
             notes=notes,
             validity=validity,
