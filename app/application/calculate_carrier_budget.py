@@ -410,8 +410,8 @@ class CalculateCarrierBudget:
         kind = tp.type or TYPICAL_TRANSPONDER_TYPE
         # C/IM по закону SatMaster — у несущей, которая делит транспондер. У единственной несущей интермодуляции других нет, а её
         # собственную нелинейность уже учитывает предел ModCod по IBO (замеры EBU); SatMaster печатает конечное C/IM и для одной
-        # несущей (19.2 дБ при OBO 3 дБ у LTWTA), здесь его можно задать вручную
-        with_im = not lone
+        # несущей (19.2 дБ при OBO 3 дБ у LTWTA): оно включается опцией `c_over_im_for_lone_carrier` или задаётся вручную
+        with_im = not lone or bool(tp.c_over_im_for_lone_carrier)  # опция владельца: у одной несущей C/IM как у SatMaster
         given = tp.ibo_total_db is not None or tp.obo_total_db is not None
         if given:
             ibo, obo = tp.ibo_total_db, tp.obo_total_db

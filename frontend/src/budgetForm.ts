@@ -98,6 +98,7 @@ export interface BudgetForm {
   carriers: string // AUTO: 1
   balanced: boolean // true (AUTO): точка транспондера подбирается по линии; false: фиксированная точка методики
   c_over_im_falls_with_fade: boolean // false (AUTO, как у SatMaster): C/IM постоянен в дожде на uplink; true: падает вместе с замиранием несущей
+  c_over_im_for_lone_carrier: boolean // false (AUTO): у одной несущей C/IM нет; true: как у SatMaster — C/IM по закону усилителя и IBO
 
   modem_id: string // AUTO: стандарт ниже
   standard: string // обязательно: DVB-S2 или DVB-S2X
@@ -275,6 +276,7 @@ export const defaultBudgetForm: BudgetForm = {
   carriers: '',
   balanced: true,
   c_over_im_falls_with_fade: false,
+  c_over_im_for_lone_carrier: false,
 
   modem_id: '',
   standard: 'DVB-S2',
@@ -508,6 +510,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         carriers: optional(f.carriers, 'Несущих в транспондере'),
         balanced: f.balanced ? undefined : false,
         c_over_im_falls_with_fade: f.c_over_im_falls_with_fade ? true : undefined,
+        c_over_im_for_lone_carrier: f.c_over_im_for_lone_carrier ? true : undefined,
       },
     },
     carrier: {
@@ -622,6 +625,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     carriers: text(t.carriers),
     balanced: t.balanced !== false,
     c_over_im_falls_with_fade: t.c_over_im_falls_with_fade === true,
+    c_over_im_for_lone_carrier: t.c_over_im_for_lone_carrier === true,
 
     modem_id: text(c.modem_id),
     standard: c.standard ?? 'DVB-S2',

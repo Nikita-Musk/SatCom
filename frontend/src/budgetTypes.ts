@@ -87,6 +87,7 @@ export interface BudgetRequest {
       obo_total_db?: number
       c_over_im_db?: number
       c_over_im_falls_with_fade?: boolean
+      c_over_im_for_lone_carrier?: boolean
       carriers?: number
       balanced?: boolean
     }

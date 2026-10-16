@@ -171,6 +171,14 @@ class TransponderParams(BaseModel):
     c_over_im_db: float | None = Field(
         None, description="Transponder C/IM at the operating point, dB; omit for a single carrier (no intermodulation)"
     )
+    c_over_im_for_lone_carrier: bool | None = Field(
+        None,
+        description=(
+            "AUTO: false — a lone carrier has no intermodulation (its own non-linearity is the ModCod limit of the back-off). "
+            "true — as SatMaster: the C/IM of the amplifier law (type and input back-off) is applied to a lone carrier too, "
+            "unless a C/IM is typed"
+        ),
+    )
     c_over_im_falls_with_fade: bool | None = Field(
         None,
         description=(

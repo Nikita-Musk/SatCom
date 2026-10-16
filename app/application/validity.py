@@ -13,6 +13,7 @@ from typing import Literal
 from app.application.auto_inputs import Assumption
 from app.calculations.cn import combine_cn_db
 from app.calculations.constants import C_OVER_IM_BY_IBO, GROUND_NOISE_AT_ZERO_EFFICIENCY_K
+from app.calculations.multi_carrier import c_over_im_at_ibo_db
 from app.domain.carrier_budget import BudgetResult, CarrierBudget
 
 Severity = Literal["info", "warning"]
@@ -28,6 +29,9 @@ CO_CHANNEL_RAIN_ELEVATION_DEG = 30.0
 # Разница между C/IM транспондера, постоянным в дожде на uplink (SatMaster), и падающим вместе с несущей (ETSI TR 102 376-1, пример 7.2.5)
 IM_RAIN_EFFECT_NOTE_DB = 0.3
 IM_RAIN_EFFECT_WARNING_DB = 1.0
+# То же для одной несущей: SatMaster считает ей конечное C/IM по закону усилителя, здесь его нет (если не включена опция)
+LONE_CARRIER_IM_EFFECT_NOTE_DB = 0.3
+LONE_CARRIER_IM_EFFECT_WARNING_DB = 1.0
 
 
 @dataclass(frozen=True)
@@ -170,6 +174,23 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
                     "это верно, если все несущие транспондера замирают вместе. Если остальные несущие приходят с других станций и не замирают, "
                     f"C/IM падает вместе с вашей несущей, и запас в случае Rain Up ниже примерно на {effect_db:.1f} дБ (так считает, например, "
                     "пример ETSI TR 102 376-1, п. 7.2.5). Включите «C/IM падает с замиранием на uplink», чтобы считать так.",
+                )
+            )
+
+    # --- одна несущая: C/IM как у SatMaster или без него ---
+    transponder = budget.transponder
+    clear = result.case("Clear").end_to_end
+    if transponder.carrier_count <= 1 and transponder.c_over_im_db is None and not transponder.c_over_im_follows_back_off:
+        law_db = c_over_im_at_ibo_db(backoff.ibo_db, transponder.kind.upper())
+        effect_db = clear.c_over_ni_db - combine_cn_db(clear.c_over_ni_db, law_db)
+        if effect_db >= LONE_CARRIER_IM_EFFECT_NOTE_DB:
+            notes.append(
+                ValidityNote(
+                    "transponder.lone_carrier_im",
+                    "warning" if effect_db >= LONE_CARRIER_IM_EFFECT_WARNING_DB else "info",
+                    "Одна несущая в транспондере: интермодуляции других несущих нет, её собственную нелинейность учитывает предел ModCod по IBO "
+                    f"(замеры EBU). SatMaster считает и ей конечное C/IM по закону усилителя ({law_db:.1f} дБ при IBO {backoff.ibo_db:.1f} дБ) — "
+                    f"у него запас в ясную погоду ниже примерно на {effect_db:.1f} дБ. Включите «C/IM одной несущей как у SatMaster», чтобы считать так.",
                 )
             )
 

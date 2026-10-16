@@ -534,6 +534,11 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
             checked={form.c_over_im_falls_with_fade}
             onChange={(c_over_im_falls_with_fade) => update({ c_over_im_falls_with_fade })}
           />
+          <CheckboxField
+            label="C/IM одной несущей как у SatMaster: и у единственной несущей считать конечное C/IM по закону усилителя (тип и IBO; LTWTA: 19.2 дБ при OBO 3, TWTA: 13.65 при OBO 1). Снято — у одной несущей C/IM нет: её собственную нелинейность учитывает предел ModCod по замерам EBU"
+            checked={form.c_over_im_for_lone_carrier}
+            onChange={(c_over_im_for_lone_carrier) => update({ c_over_im_for_lone_carrier })}
+          />
         </>
       )}
     </fieldset>

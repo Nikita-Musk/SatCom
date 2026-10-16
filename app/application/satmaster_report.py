@@ -307,6 +307,8 @@ def request_from_report(
     else:  # печатная точка: подставляем то, что SatMaster вычислил сам
         transponder["ibo_total_db"] = report.number(UPLINK, "Transponder input back-off (total)")
         transponder["c_over_im_db"] = report.number(SATELLITE, "C/IM")
+    # SatMaster печатает конечное C/IM и для одной несущей: у импортируемого отчёта оно считается по тому же закону
+    transponder["c_over_im_for_lone_carrier"] = True
     if not report.is_auto(SATELLITE, "Carriers per transponder"):
         transponder["carriers"] = int(report.number(SATELLITE, "Carriers per transponder"))
     else:

@@ -118,6 +118,14 @@ describe('toBudgetRequest', () => {
     expect(fromBudgetRequest(toBudgetRequest(defaultBudgetForm)).c_over_im_falls_with_fade).toBe(false)
   })
 
+  it('sends the option "C/IM of a lone carrier as in SatMaster" only when it is on, and takes it back from a request', () => {
+    expect(toBudgetRequest(defaultBudgetForm).satellite.transponder.c_over_im_for_lone_carrier).toBeUndefined()
+    const on = toBudgetRequest({ ...defaultBudgetForm, c_over_im_for_lone_carrier: true })
+    expect(on.satellite.transponder.c_over_im_for_lone_carrier).toBe(true)
+    expect(fromBudgetRequest(on).c_over_im_for_lone_carrier).toBe(true)
+    expect(fromBudgetRequest(toBudgetRequest(defaultBudgetForm)).c_over_im_for_lone_carrier).toBe(false)
+  })
+
   it('rejects a back-off that is not a number', () => {
     expect(() => toBudgetRequest({ ...defaultBudgetForm, obo_total_db: 'abc' })).toThrow(/OBO total/)
     expect(() => toBudgetRequest({ ...defaultBudgetForm, hpa_output_backoff_db: 'x' })).toThrow(/HPA output back-off/)
