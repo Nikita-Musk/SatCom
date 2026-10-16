@@ -148,6 +148,17 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
                     "а не паспорт вашего транспондера. Для точного расчёта задайте IBO, OBO и C/IM по данным оператора.",
                 )
             )
+    if backoff.source == "balanced":
+        notes.append(
+            ValidityNote(
+                "transponder.balanced",
+                "info",
+                "PEB равен BW по построению: рабочая точка транспондера не задана, а подобрана так, чтобы доля мощности несущей равнялась доле её полосы "
+                "(у одной несущей она берёт всю мощность транспондера), поэтому от антенн, скорости и ModCod PEB не зависит. В отчётах SatMaster PEB "
+                "зависит от введённых IBO и OBO. Чтобы считать как он, снимите «Подбирать рабочую точку транспондера по линии» (тогда OBO 3 дБ и IBO по "
+                "характеристике усилителя) или задайте IBO/OBO.",
+            )
+        )
     im = keys.get("transponder.c_over_im_db")
     if im is not None and im.value is not None and im.source in ("typical", "computed"):
         ibos = sorted(C_OVER_IM_BY_IBO.get(kind, {}))

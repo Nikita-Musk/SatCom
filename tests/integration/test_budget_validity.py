@@ -41,6 +41,26 @@ class TestValidityNotes:
         assert found["transponder.curve"]["severity"] == "info"
         assert "SatMaster" in found["transponder.curve"]["message"] and "IBO, OBO и C/IM" in found["transponder.curve"]["message"]
 
+    @pytest.fixture
+    def balanced(self, automatic):
+        """A link that needs neither the whole power nor leaves much of it spare: the point follows the link (PEB = BW)."""
+        automatic["downlink"]["site"]["antenna_diameter_m"] = 1.8
+        automatic["carrier"] |= {"modulation": "8PSK", "fec_rate": "3/4"}
+        return automatic
+
+    def test_peb_equal_to_bw_in_the_balanced_mode_is_explained(self, client, balanced):
+        body = post(client, balanced)
+        assert body["derived"]["transponder_backoff_source"] == "balanced"
+        found = notes(body)
+        assert "transponder.balanced" in found and "PEB равен BW по построению" in found["transponder.balanced"]["message"]
+
+    def test_the_explanation_is_not_given_when_the_point_is_fixed_or_typed(self, client, balanced):
+        balanced["satellite"]["transponder"]["balanced"] = False
+        assert "transponder.balanced" not in notes(post(client, balanced))
+        balanced["satellite"]["transponder"].pop("balanced")
+        balanced["satellite"]["transponder"]["obo_total_db"] = 3.0
+        assert "transponder.balanced" not in notes(post(client, balanced))
+
     def test_a_given_output_back_off_beyond_the_measured_range_is_a_warning(self, client, automatic):
         automatic["satellite"]["transponder"]["obo_total_db"] = 8.0
         found = notes(post(client, automatic))
