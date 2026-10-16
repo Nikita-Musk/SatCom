@@ -34,6 +34,13 @@ LONE_CARRIER_IM_EFFECT_NOTE_DB = 0.3
 LONE_CARRIER_IM_EFFECT_WARNING_DB = 1.0
 
 
+# Код пояснения «требуемый Es/No недостижим ни при какой мощности uplink»: по нему сеть отсеивает такой ModCod
+UNREACHABLE_NOTE_CODE = "link.unreachable"
+
+# Сколько главных слагаемых шума называть в пояснении, почему требуемый Es/No недостижим
+UNREACHABLE_TERMS_SHOWN = 3
+
+
 @dataclass(frozen=True)
 class ValidityNote:
     code: str
@@ -45,10 +52,44 @@ def _outside(value: float, low: float, high: float) -> bool:
     return value < low or value > high
 
 
+def _unreachable_note(result: BudgetResult) -> ValidityNote:
+    """Why no uplink power reaches the required Es/No: the noise terms of the worst rain situation, largest first."""
+    case = min((result.case("Rain Up"), result.case("Rain Dn")), key=lambda c: c.end_to_end.excess_margin_db)
+    end = case.end_to_end
+    interference = end.interference
+    terms = (
+        ("тепловой шум uplink (C/N)", case.uplink.c_over_n_db),
+        ("тепловой шум downlink (C/N)", case.downlink.c_over_n_db),
+        ("интермодуляция транспондера (C/IM)", interference.intermodulation_db),
+        ("соседние спутники (C/ASI)", interference.adjacent_satellite_db),
+        ("совместно-канальная помеха (C/CCI)", interference.co_channel_db),
+        ("соседние каналы (C/ACI)", interference.adjacent_channel_db),
+        ("кросс-поляризация (C/XPI)", interference.cross_polar_db),
+    )
+    weights = [(name, value, 10 ** (-value / 10)) for name, value in terms if math.isfinite(value)]
+    total = sum(w for _, _, w in weights)
+    largest = sorted(weights, key=lambda t: t[2], reverse=True)[:UNREACHABLE_TERMS_SHOWN]
+    shown = "; ".join(f"{name} {value:.1f} дБ ({weight / total * 100:.0f} % шума)" for name, value, weight in largest)
+    needed = end.required_es_over_nio_db + end.implementation_loss_db + end.system_margin_db
+    return ValidityNote(
+        UNREACHABLE_NOTE_CODE,
+        "warning",
+        f"Требуемое C/(N+I) {needed:.2f} дБ (Es/No {end.required_es_over_nio_db:.2f} + запас системы {end.system_margin_db:.1f} "
+        f"+ потери реализации {end.implementation_loss_db:.1f}) при этой доступности не достигается ни при какой мощности uplink: "
+        f"в худшем случае ({case.name}) сквозное C/(N+I) не выше {end.c_over_ni_db:.2f} дБ, помехи без теплового шума дают "
+        f"{end.c_over_i_db:.2f} дБ. Больше всего шума: {shown}. Показан результат на мощности, дальше которой запас почти не растёт "
+        "(или которую даёт транспондер); как в SatMaster, запас отрицателен. Что менять: ModCod ниже, глубже back-off транспондера "
+        "(C/IM лучше; задайте IBO/OBO), антенну побольше, доступность ниже.",
+    )
+
+
 def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tuple[Assumption, ...]) -> list[ValidityNote]:
     """The notes about the limits of the result, most important first."""
     notes: list[ValidityNote] = []
     keys = {a.key: a for a in assumptions}
+
+    if result.sizing_unreachable:
+        notes.append(_unreachable_note(result))
 
     # --- частоты и углы места ---
     for leg, site, geometry in (

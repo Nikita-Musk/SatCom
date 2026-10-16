@@ -145,7 +145,8 @@ class TransponderPoint(NamedTuple):
     balanced_share: float | None = None  # режим balanced: доля полосы несущей
     c_over_im_follows: bool = False  # C/IM по OBO в режиме balanced
     is_typical: bool = False  # IBO/OBO — типовая точка по умолчанию
-    floor_at_modcod: bool = False  # balanced: не ближе к насыщению, чем точка для ModCod
+    floor_at_modcod: bool = False  # balanced: не ближе к насыщению, чем точка для ModCod (одна несущая)
+    floor_obo_db: float | None = None  # balanced: не ближе к насыщению, чем этот OBO (общий транспондер)
     obo_ceiling_db: float | None = None  # balanced: не глубже этого OBO
     carrier_count: int = 4  # число несущих в транспондере: от него зависит связь IBO ↔ OBO
 
@@ -383,7 +384,7 @@ class CalculateCarrierBudget:
             carrier's EIRP and the link closes at one point — this is how a balanced link is tuned in SatMaster;
           * not deeper than OBO 6 dB (the upper end of the typical range of a multi-carrier TWTA): a link that needs less power leaves the rest of
             the transponder power unused (PEB below BW);
-          * not closer to saturation than the ModCod allows (EBU Tech. Review 2007): a link that needs more power does
+          * not closer to saturation than the ModCod allows for a lone carrier (EBU Tech. Review 2007) or than the fixed point of the methodology for a shared transponder: a link that needs more power does
             not fit (PEB above BW) — the calculation is impossible;
           * the C/IM of a shared transponder follows the output back-off (third-order products); a lone carrier has none.
         `balanced: false` switches the choice off: the fixed point of the methodology (a shared transponder OBO 3 dB with
@@ -455,7 +456,8 @@ class CalculateCarrierBudget:
                 if lone
                 else f"доля мощности несущей = доле полосы ({share * 100:.1f} %)"
             )
-            + f"; точка следует за EIRP, не глубже OBO {PLANNED_OBO_CEILING_DB:g} дБ и не ближе к насыщению, чем допускает ModCod",
+            + f"; точка следует за EIRP, не глубже OBO {PLANNED_OBO_CEILING_DB:g} дБ и не ближе к насыщению, чем "
+            + ("допускает ModCod" if lone else f"фиксированная точка методики (OBO {SHARED_TRANSPONDER_OBO_DB:g} дБ)"),
             "",
             "computed",
         )
@@ -473,7 +475,10 @@ class CalculateCarrierBudget:
             tp.c_over_im_db,
             share,
             follows,
-            floor_at_modcod=True,
+            # Одна несущая — не ближе к насыщению, чем допускает её ModCod (замеры EBU); общий транспондер — не ближе
+            # фиксированной точки методики: у нескольких несущих нелинейность уже в законе C/IM
+            floor_at_modcod=lone,
+            floor_obo_db=None if lone else SHARED_TRANSPONDER_OBO_DB,
             obo_ceiling_db=PLANNED_OBO_CEILING_DB,
             carrier_count=count,
         )
@@ -756,6 +761,7 @@ class CalculateCarrierBudget:
                 c_over_im_falls_with_fade=bool(tp.c_over_im_falls_with_fade),
                 backoff_is_typical=point.is_typical,
                 balanced_floor_at_modcod=point.floor_at_modcod,
+                balanced_floor_obo_db=point.floor_obo_db,
                 balanced_obo_ceiling_db=point.obo_ceiling_db,
                 carrier_count=point.carrier_count,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),

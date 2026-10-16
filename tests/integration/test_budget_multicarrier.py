@@ -130,12 +130,14 @@ class TestMultiCarrierTransponder:
         assert body["mode"] == "hpa_power" and body["derived"]["transponder_backoff_source"] == "balanced"
         assert ss["power_used_pct"] == pytest.approx(ss["bandwidth_used_pct"], abs=0.05)
 
-    def test_a_much_larger_power_runs_the_transponder_as_close_to_saturation_as_the_modcod_allows(self, client, automatic):
+    def test_a_much_larger_power_runs_the_transponder_as_close_to_saturation_as_the_methodology_allows(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 3
         automatic["uplink"]["eirp_dbw"] = 95.0
         body = post(client, automatic)
-        # ближе точки ModCod (QPSK: IBO 2.5 / OBO 1 дБ) не идём; доля мощности несущей уже не следует за полосой — перегруз
-        assert body["derived"]["transponder_ibo_db"] == pytest.approx(2.5, abs=0.01)
+        # ближе фиксированной точки методики (OBO 3 дБ, у TWTA с тремя несущими IBO 6.29 дБ) общий транспондер не идёт: точка ModCod
+        # (QPSK: IBO 2.5 / OBO 1 дБ) — замер для одной несущей, у нескольких нелинейность уже в C/IM; доля мощности несущей
+        # уже не следует за полосой — перегруз
+        assert body["derived"]["transponder_ibo_db"] == pytest.approx(calculate_ibo_from_obo(3.0, "TWTA", 3), abs=0.01)
         assert body["derived"]["transponder_backoff_source"] == "power_limited"
         assert body["space_segment"]["power_used_pct"] > 100.0 and body["link_works"] is False
 

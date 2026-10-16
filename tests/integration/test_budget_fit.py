@@ -4,6 +4,7 @@ import copy
 import pytest
 from fastapi.testclient import TestClient
 
+from app.calculations.transmitter import calculate_ibo_from_obo
 from app.infrastructure.db.session import get_session
 from app.main import app
 
@@ -185,12 +186,25 @@ class TestSharedCarrier:
         assert ss["power_equivalent_bandwidth_mhz"] == pytest.approx(ss["allocated_bandwidth_mhz"], abs=0.02)
 
     def test_the_operating_point_does_not_depend_on_the_rate(self, client, demanding):
-        # В сбалансированной линии важна спектральная плотность мощности, а не ширина несущей
+        # В сбалансированной линии важна спектральная плотность мощности, а не ширина несущей (при одном числе несущих:
+        # от него зависит связь IBO ↔ OBO). Антенна 1.2 м уже упирается в нижнюю границу — точку методики, она от скорости не зависит
+        demanding["satellite"]["transponder"]["carriers"] = 4
+        demanding["downlink"]["site"]["antenna_diameter_m"] = 1.8
         ibo = {}
         for rate in (10.0, 20.0, 40.0):
             demanding["carrier"]["information_rate_mbps"] = rate
-            ibo[rate] = post(client, demanding)["derived"]["transponder_ibo_db"]
+            body = post(client, demanding)
+            assert body["derived"]["transponder_backoff_source"] == "balanced"
+            ibo[rate] = body["derived"]["transponder_ibo_db"]
         assert max(ibo.values()) - min(ibo.values()) < 0.05
+
+    def test_a_heavy_link_stops_at_the_methodology_point_whatever_the_rate(self, client, demanding):
+        demanding["satellite"]["transponder"]["carriers"] = 4
+        for rate in (10.0, 20.0, 40.0):
+            demanding["carrier"]["information_rate_mbps"] = rate
+            derived = post(client, demanding)["derived"]
+            assert derived["transponder_backoff_source"] == "power_limited"
+            assert derived["transponder_ibo_db"] == pytest.approx(calculate_ibo_from_obo(3.0, "TWTA", 4), abs=0.01)
 
     def test_a_weaker_downlink_antenna_moves_the_point_closer_to_saturation(self, client, automatic):
         # QPSK 3/4: большая антенна — запас мощности (предел OBO 6 дБ), меньшая — баланс, ещё меньше — глубже в насыщение

@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from app.application.auto_inputs import TYPICAL_ROLL_OFF
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
 from app.application.network_links import link_request
+from app.application.validity import UNREACHABLE_NOTE_CODE
 from app.calculations.multi_carrier import PLANNED_OBO_CEILING_DB, SHARED_TRANSPONDER_OBO_DB
 from app.domain.waveform import ModCod
 from app.schemas.budget import BudgetRequest, BudgetResponse, TransponderParams, ValidityNoteDto
@@ -37,6 +38,16 @@ EXHAUSTIVE_LIMIT = 400_000  # combinations of ModCods examined one by one
 UNIT_LOAD = 0.3  # task fill: first guess of the load, share of the free band (only the ModCods and the scale follow from it)
 LIMIT_TOLERANCE = 1.005  # the fast budgets are a little above the exact ones: the limit is applied with this margin
 PRUNE = 5.0  # a ModCod that needs more than this many times the PEB budget for one carrier is out, and every higher one with it
+
+
+def _unreachable_text(response: BudgetResponse) -> str:
+    """Why no uplink power closes the direction: the best C/(N+I) of its worst rain situation against the one it needs."""
+    worst = min((c for c in response.cases if c.name != "Clear"), key=lambda c: c.end_to_end.excess_margin_db).end_to_end
+    needed = worst.required_es_over_nio_db + worst.implementation_loss_db + worst.system_margin_db
+    return (
+        f"The required C/(N+I) of {needed:.1f} dB cannot be reached with any uplink power: at most {worst.c_over_ni_db:.1f} dB is "
+        "possible, interference, intermodulation or the downlink limit the link"
+    )
 
 
 @dataclass
@@ -66,6 +77,7 @@ class _Calculation:
     cache: dict[str, BudgetResponse | None] = field(default_factory=dict)
     splits: dict[int, float] = field(default_factory=dict)
     last_error: str = ""
+    last_unreachable: bool = False  # the last failure: the requirement is out of reach for any uplink power (a higher ModCod is, too)
 
     def __post_init__(self) -> None:
         transponder = self.network.satellite.transponder
@@ -96,13 +108,19 @@ class _Calculation:
         return transponder
 
     def _evaluate(self, budget: BudgetRequest) -> BudgetResponse | None:
+        """The budget, or None when it cannot be calculated or when no uplink power reaches the required Es/No (the ModCod is out)."""
         key = budget.model_dump_json()
         if key not in self.cache:
             try:
-                self.cache[key] = self.use_case.execute(budget)
+                response: BudgetResponse | None = self.use_case.execute(budget)
             except ValueError as exc:
-                self.last_error = str(exc)
-                self.cache[key] = None
+                self.last_error, self.last_unreachable = str(exc), False
+                response = None
+            else:
+                if response is not None and any(note.code == UNREACHABLE_NOTE_CODE for note in response.validity):
+                    self.last_error, self.last_unreachable = _unreachable_text(response), True
+                    response = None
+            self.cache[key] = response
         return self.cache[key]
 
     def _source(self, i: int) -> NetworkStationParams:
@@ -153,7 +171,7 @@ class _Calculation:
         for j, modcod in enumerate(candidates):
             response = self._fast(i, modcod, rate, obo_db)
             if response is None:
-                if "cannot be reached" in self.last_error and any(math.isfinite(v) for v in peb[:j]):
+                if self.last_unreachable and any(math.isfinite(v) for v in peb[:j]):
                     break  # the power needed only grows with the efficiency: no higher ModCod can close the link either
                 continue
             hpa = response.station_power.hpa_power_w

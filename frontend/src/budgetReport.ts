@@ -425,6 +425,11 @@ const ru = (value: number, digits: number) =>
  * Почему несущая не помещается в транспондер (пустой список — помещается).
  * Полоса транспондера в ответе отдельно не приходит, поэтому она восстанавливается из выделенной полосы несущей.
  */
+/** Подбор не нашёл мощности uplink, при которой достигается требуемый Es/No (помехи, интермодуляция или downlink не пускают): показан лучший результат. */
+export function isUnreachable(response: BudgetResponse): boolean {
+  return !response.link_works && (response.validity ?? []).some((note) => note.code === 'link.unreachable')
+}
+
 /** Подбор мощности упёрся в потолок транспондера: несущая занимает 100 % его мощности, а запас всё равно отрицателен. */
 export function isCappedByTransponder(response: BudgetResponse): boolean {
   return response.mode === 'sized' && !response.link_works && response.space_segment.power_used_pct >= 99.99
@@ -432,7 +437,7 @@ export function isCappedByTransponder(response: BudgetResponse): boolean {
 
 export function transponderFitProblems(response: BudgetResponse): string[] {
   const ss = response.space_segment
-  if (ss.fits_transponder && isCappedByTransponder(response)) {
+  if (ss.fits_transponder && isCappedByTransponder(response) && !isUnreachable(response)) {
     return [
       `Подбор мощности остановился там, где несущая занимает 100 % мощности транспондера (больше он дать не может), ` +
         `но запас всё равно отрицателен. Увеличьте приёмную антенну, выберите менее требовательный ModCod, уменьшите скорость или снизьте доступность.`,

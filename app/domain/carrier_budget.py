@@ -78,6 +78,11 @@ _UNSET = object()  # ещё не вычислено
 # Допуск на «ровно 100 %»: сбалансированная точка даёт долю мощности 100 % с точностью до округления
 FIT_TOLERANCE_PCT = 0.01
 
+# Диапазон поиска мощности uplink (EIRP несущей, дБВт) и допуск, с которым «дальше мощность уже не помогает»
+SIZING_EIRP_FLOOR_DBW = 20.0
+SIZING_EIRP_CEILING_DBW = 120.0
+UNREACHABLE_TOLERANCE_DB = 0.05
+
 # --- inputs ------------------------------------------------------------------------------
 
 
@@ -237,6 +242,10 @@ class TransponderSpec:
     backoff_is_typical: bool = False  # IBO/OBO выбраны автоматически (типовая точка), а не заданы пользователем
     # В режиме balanced: не заходить ближе к насыщению, чем рабочая точка для ModCod
     balanced_floor_at_modcod: bool = False
+    # В режиме balanced: не ближе к насыщению, чем это OBO (IBO по кривой усилителя для числа несущих). Так задаётся нижняя
+    # граница общего транспондера — фиксированная точка методики (OBO 3 дБ): точка ModCod из замеров EBU относится к одной
+    # несущей, а у нескольких несущих нелинейность уже учтена законом C/IM, и ближе к насыщению он только ухудшает бюджет
+    balanced_floor_obo_db: float | None = None
     # В режиме balanced: не глубже этого OBO (типовая точка транспондера): если линии нужно меньше мощности, остаток
     # остаётся у транспондера (PEB меньше полосы), а не уводит его в глубокий back-off
     balanced_obo_ceiling_db: float | None = None
@@ -589,6 +598,8 @@ class BudgetResult:
     cases: tuple[CaseResult, ...]
     station_power: StationPower
     space_segment: SpaceSegment
+    # Sizing found no uplink power that reaches the required Es/No at this availability (the result shows the best effort)
+    sizing_unreachable: bool = False
 
     def case(self, name: str) -> CaseResult:
         return next(c for c in self.cases if c.name == name)
@@ -711,7 +722,8 @@ class CarrierBudget:
           * not deeper than the typical point (`balanced_obo_ceiling_db`): a link that needs less power leaves the rest
             of the transponder power unused (power share below the bandwidth share) instead of moving the whole
             transponder into a deep back-off that no operator would plan;
-          * not closer to saturation than the ModCod allows (`balanced_floor_at_modcod`): a link that needs more
+          * not closer to saturation than the ModCod allows for a lone carrier (`balanced_floor_at_modcod`) or than the
+            fixed point of the methodology for a shared transponder (`balanced_floor_obo_db`): a link that needs more
             drive does not fit (power share above 100 %).
         """
         tp = self.transponder
@@ -720,7 +732,12 @@ class CarrierBudget:
             return self.transponder_backoff, tp.c_over_im_db
         ibo_carrier = self.uplink_eirp_for_saturation_dbw - eirp_up_dbw
         ibo_balanced = ibo_carrier + 10 * math.log10(share)
-        floor = self.transponder_backoff.ibo_db if tp.balanced_floor_at_modcod else 0.0
+        if tp.balanced_floor_obo_db is not None:
+            floor = calculate_ibo_from_obo(tp.balanced_floor_obo_db, tp.kind, tp.carrier_count)
+        elif tp.balanced_floor_at_modcod:
+            floor = self.transponder_backoff.ibo_db
+        else:
+            floor = 0.0
         deepest = (
             max(floor, calculate_ibo_from_obo(tp.balanced_obo_ceiling_db, tp.kind, tp.carrier_count))
             if tp.balanced_obo_ceiling_db is not None
@@ -1154,13 +1171,17 @@ class CarrierBudget:
         return eirp_up_dbw if cap is None else min(eirp_up_dbw, cap)
 
     def _required_eirp_for_split(self, uplink_unavailability_pct: float) -> float:
-        """Smallest clear-sky EIRP for which both rain situations keep a non-negative margin."""
-        low, high = 20.0, 120.0
-        if self._worst_excess(high, uplink_unavailability_pct) < 0:
-            raise ValueError(
-                "The required Es/No cannot be reached at this availability even with a very powerful "
-                "uplink: the link is limited by interference, intermodulation or the downlink."
-            )
+        """
+        Smallest clear-sky EIRP for which both rain situations keep a non-negative margin. When even a very powerful
+        uplink (`SIZING_EIRP_CEILING_DBW`) leaves the margin negative — the link is limited by interference,
+        intermodulation or the downlink, more uplink power does not help — the result is the ceiling plus the deficit in
+        dB: above the ceiling means "not reachable", and the larger, the farther from reachable (the search for the
+        split minimises this).
+        """
+        low, high = SIZING_EIRP_FLOOR_DBW, SIZING_EIRP_CEILING_DBW
+        at_ceiling = self._worst_excess(high, uplink_unavailability_pct)
+        if at_ceiling < 0:
+            return high - at_ceiling
         if self._worst_excess(low, uplink_unavailability_pct) >= 0:
             return low
         for _ in range(60):
@@ -1171,32 +1192,54 @@ class CarrierBudget:
                 low = mid
         return high
 
+    def _saturating_eirp(self, uplink_unavailability_pct: float) -> float:
+        """The EIRP beyond which more power no longer improves the worst margin (within 0.05 dB of its value at the ceiling)."""
+        low, high = SIZING_EIRP_FLOOR_DBW, SIZING_EIRP_CEILING_DBW
+        target = self._worst_excess(high, uplink_unavailability_pct) - UNREACHABLE_TOLERANCE_DB
+        if self._worst_excess(low, uplink_unavailability_pct) >= target:
+            return low
+        for _ in range(60):
+            mid = (low + high) / 2
+            if self._worst_excess(mid, uplink_unavailability_pct) >= target:
+                high = mid
+            else:
+                low = mid
+        return high
+
+    def _size(self) -> tuple[float, float, bool]:
+        """(EIRP, uplink unavailability, reachable): the sizing; when the requirement is not reachable, the EIRP that gets closest."""
+        if self.availability.uplink_pct is not None:
+            best = 100.0 - self.availability.uplink_pct
+        else:
+            lo, hi = self.split_bounds()
+            golden = (math.sqrt(5) - 1) / 2
+            a, b = lo, hi
+            c, d = b - golden * (b - a), a + golden * (b - a)
+            fc, fd = self._required_eirp_for_split(c), self._required_eirp_for_split(d)
+            for _ in range(40):
+                if fc < fd:
+                    b, d, fd = d, c, fc
+                    c = b - golden * (b - a)
+                    fc = self._required_eirp_for_split(c)
+                else:
+                    a, c, fc = c, d, fd
+                    d = a + golden * (b - a)
+                    fd = self._required_eirp_for_split(d)
+            best = (a + b) / 2
+        # Разбиение ищется по мощности, которая нужна для нулевого запаса, а уже потом она ограничивается транспондером
+        needed = self._required_eirp_for_split(best)
+        if needed <= SIZING_EIRP_CEILING_DBW:
+            return self._bounded_by_transponder(needed), best, True
+        return self._bounded_by_transponder(self._saturating_eirp(best)), best, False
+
     def size_uplink_eirp(self) -> tuple[float, float]:
         """
         The minimal carrier EIRP and the uplink/downlink split of the unavailability that reach the
-        required Es/No in both rain situations. Returns (eirp_dbw, uplink_unavailability_pct).
+        required Es/No in both rain situations. Returns (eirp_dbw, uplink_unavailability_pct). When the requirement
+        cannot be reached with any uplink power, the EIRP is the one beyond which power no longer helps (see `sized`).
         """
-        if self.availability.uplink_pct is not None:
-            p_up = 100.0 - self.availability.uplink_pct
-            return self._bounded_by_transponder(self._required_eirp_for_split(p_up)), p_up
-
-        lo, hi = self.split_bounds()
-        golden = (math.sqrt(5) - 1) / 2
-        a, b = lo, hi
-        c, d = b - golden * (b - a), a + golden * (b - a)
-        fc, fd = self._required_eirp_for_split(c), self._required_eirp_for_split(d)
-        for _ in range(40):
-            if fc < fd:
-                b, d, fd = d, c, fc
-                c = b - golden * (b - a)
-                fc = self._required_eirp_for_split(c)
-            else:
-                a, c, fc = c, d, fd
-                d = a + golden * (b - a)
-                fd = self._required_eirp_for_split(d)
-        best = (a + b) / 2
-        # Разбиение ищется по мощности, которая нужна для нулевого запаса, а уже потом она ограничивается транспондером
-        return self._bounded_by_transponder(self._required_eirp_for_split(best)), best
+        eirp, p_up, _ = self._size()
+        return eirp, p_up
 
     def eirp_for_hpa_power_w(self, hpa_power_w: float) -> float:
         """Clear-sky carrier EIRP that an HPA of the given power delivers (inverse of the station power chain)."""
@@ -1236,7 +1279,12 @@ class CarrierBudget:
         return (low + high) / 2
 
     def sized(self) -> BudgetResult:
-        """Budget at the minimal EIRP (the "MIN" HPA power of the report)."""
-        eirp, p_up = self.size_uplink_eirp()
-        return self.evaluate(eirp, p_up)
+        """
+        Budget at the minimal EIRP (the "MIN" HPA power of the report). A requirement that no uplink power can reach is not
+        an error: like SatMaster the program prints what is reachable (the margin stays negative) and marks the result
+        `sizing_unreachable`, the validity notes say which terms limit it.
+        """
+        eirp, p_up, reachable = self._size()
+        result = self.evaluate(eirp, p_up)
+        return result if reachable else replace(result, sizing_unreachable=True)
 

@@ -575,6 +575,25 @@ describe('verdict for a carrier that does not fit into the transponder', () => {
   })
 })
 
+describe('verdict for a requirement that no power reaches', () => {
+  const unreachable: BudgetResponse = {
+    ...response,
+    link_works: false,
+    validity: [{ code: 'link.unreachable', severity: 'warning', message: 'Требуемое C/(N+I) 11.21 дБ не достигается ни при какой мощности uplink' }],
+  }
+
+  it('says that the Es/No cannot be reached with any power and shows the explanation', () => {
+    const html = text(renderToString(<BudgetReportView response={unreachable} />))
+    expect(html).toContain('Связь не обеспечивается: требуемый Es/No недостижим ни при какой мощности')
+    expect(html).toContain('не достигается ни при какой мощности uplink')
+  })
+
+  it('does not say it for a link that works', () => {
+    const html = text(renderToString(<BudgetReportView response={{ ...unreachable, link_works: true }} />))
+    expect(html).not.toContain('недостижим ни при какой мощности')
+  })
+})
+
 describe('the band follows the frequency', () => {
   it('there is no band to choose in the quick form or in the full one', () => {
     for (const html of [

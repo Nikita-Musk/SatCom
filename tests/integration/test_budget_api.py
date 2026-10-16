@@ -166,10 +166,12 @@ class TestValidation:
         del budget_data["satellite"]
         assert client.post("/api/v1/budget", json=budget_data).status_code == 422
 
-    def test_unreachable_requirement(self, client, budget_data):
+    def test_unreachable_requirement_is_a_result_not_an_error(self, client, budget_data):
         budget_data["satellite"]["transponder"]["c_over_im_db"] = 0.0
         response = client.post("/api/v1/budget", json=budget_data)
-        assert response.status_code == 422 and "cannot be reached" in response.json()["detail"]
+        assert response.status_code == 200
+        body = response.json()
+        assert body["link_works"] is False and any(n["code"] == "link.unreachable" for n in body["validity"])
 
     def test_unknown_rainfall_map(self, client, budget_data):
         budget_data["rainfall_map"] = "P.837-5"

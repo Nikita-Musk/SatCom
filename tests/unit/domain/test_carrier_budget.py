@@ -471,7 +471,7 @@ class TestSizing:
         hard = make_budget(availability=AvailabilityTarget(99.9)).size_uplink_eirp()[0]
         assert hard > easy
 
-    def test_unreachable_requirement_is_reported(self):
+    def test_unreachable_requirement_gives_the_best_effort_result_marked_so(self):
         # C/IM транспондера 0 дБ ограничивает C/I сверху: нужный Es/No недостижим при любой мощности
         up_site = StationSite(LOCATION, Frequency.from_ghz(14), Antenna(Distance(3.0)))
         down_site = StationSite(LOCATION, Frequency.from_ghz(12), Antenna(Distance(1.8)))
@@ -484,8 +484,15 @@ class TestSizing:
             AvailabilityTarget(99.5),
             StepPropagation(),
         )
-        with pytest.raises(ValueError, match="cannot be reached"):
-            b.sized()
+        result = b.sized()
+        assert result.sizing_unreachable and result.worst_excess_margin_db < 0
+        # мощность — там, где запас перестаёт расти или где несущая занимает всю мощность транспондера, а не потолок поиска
+        eirp, p_up = b.size_uplink_eirp()
+        assert eirp < 120.0 and result.space_segment.power_used_pct <= 100.0 + 1e-6
+        assert b.evaluate(120.0, p_up).worst_excess_margin_db - result.worst_excess_margin_db < 0.5
+
+    def test_a_reachable_requirement_is_not_marked(self):
+        assert not make_budget().sized().sizing_unreachable
 
 
 class TestGeometryChecks:

@@ -502,8 +502,8 @@ class TestRealReports:
                 compare(report, "itu")
             return
         if link_is_hopeless(report):
-            with pytest.raises(ValueError, match="cannot be reached"):
-                compare(report, "itu")
+            hopeless = compare(report, "itu")  # like SatMaster the program prints the best it can: a negative margin, not an error
+            assert not hopeless.response.link_works and any(n.code == "link.unreachable" for n in hopeless.response.validity)
             return
         comparison = compare(report, "itu")
         if is_loading_plan(report):
@@ -524,8 +524,8 @@ class TestRealReports:
                 compare(report, "sized")
             return
         if link_is_hopeless(report):
-            with pytest.raises(ValueError, match="cannot be reached"):
-                compare(report, "sized")
+            hopeless = compare(report, "sized")  # like SatMaster the program prints the best it can: a negative margin, not an error
+            assert not hopeless.response.link_works and any(n.code == "link.unreachable" for n in hopeless.response.validity)
             return
         comparison = compare(report, "sized")
         assert self.hpa_difference_db(report, comparison) == pytest.approx(0.0, abs=0.12)
