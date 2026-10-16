@@ -462,13 +462,16 @@ describe('rainfall map choice', () => {
 })
 
 describe('roll-off in the quick view', () => {
-  it('is a choice of the values the standard allows, AUTO being 0.20', () => {
+  it('is a choice of 5 / 10 / 15 / 20 / 25 / 35 % for both standards, AUTO being 0.20', () => {
     const s2 = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
     expect(s2).toContain('AUTO (0.20)')
-    for (const v of ['0.20', '0.25', '0.35']) expect(s2).toContain(`<option value="${v}">${v}</option>`)
-    expect(s2).not.toContain('<option value="0.05">')
+    for (const v of ['0.05', '0.10', '0.15', '0.20', '0.25', '0.35']) expect(s2).toContain(`<option value="${v}">${v}</option>`)
     const s2x = text(renderToString(<QuickInputs form={{ ...defaultBudgetForm, standard: 'DVB-S2X' }} update={noop} modems={[]} modcods={[]} />))
-    for (const v of ['0.15', '0.10', '0.05']) expect(s2x).toContain(`<option value="${v}">${v}</option>`)
+    for (const v of ['0.05', '0.10', '0.15', '0.20', '0.25', '0.35']) expect(s2x).toContain(`<option value="${v}">${v}</option>`)
+  })
+
+  it('the chosen small roll-off goes into the request', () => {
+    for (const v of ['0.05', '0.10', '0.15']) expect(toBudgetRequest({ ...defaultBudgetForm, roll_off: v }).carrier.roll_off).toBe(Number(v))
   })
 
   it('shows a roll-off typed in the full form even if it is not a standard one', () => {

@@ -173,10 +173,14 @@ export function withThresholdMode(
   if (hasTyped) es = form.threshold_mode === 'es_n0' ? typed : ebToEs(typed, modcod.spectral_efficiency)
   return { threshold_mode: mode, threshold_value: round2(mode === 'es_n0' ? es : esToEb(es, modcod.spectral_efficiency)) }
 }
-/** Roll-off, которые допускает стандарт: DVB-S2 — 0.35 / 0.25 / 0.20, DVB-S2X ещё 0.15 / 0.10 / 0.05. */
+/**
+ * Roll-off: 0.35 / 0.25 / 0.20 — DVB-S2, 0.15 / 0.10 / 0.05 добавляет DVB-S2X; многие модемы (Comtech, Newtec) дают их и в режиме DVB-S2,
+ * поэтому выбор один для обоих стандартов (владелец, 2026-10-16: «добавить выбор roll-off 5, 10, 15 %»).
+ */
+const ALL_ROLL_OFFS = ['0.05', '0.10', '0.15', '0.20', '0.25', '0.35']
 export const ROLL_OFFS: Record<string, string[]> = {
-  'DVB-S2': ['0.20', '0.25', '0.35'],
-  'DVB-S2X': ['0.20', '0.25', '0.35', '0.15', '0.10', '0.05'],
+  'DVB-S2': ALL_ROLL_OFFS,
+  'DVB-S2X': ALL_ROLL_OFFS,
 }
 
 /** Диапазоны спутниковой связи, ГГц (как на сервере: `_BANDS` в station_losses.py). */
