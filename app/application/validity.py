@@ -149,7 +149,7 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
     unfaded, faded = result.case("Clear"), result.case("Rain Up")
     intermodulation = faded.end_to_end.interference.intermodulation_db
     fade_db = faded.uplink.attenuation.total_db - unfaded.uplink.attenuation.total_db
-    if math.isfinite(intermodulation) and fade_db > 0:
+    if math.isfinite(intermodulation) and fade_db > 0 and not budget.transponder.c_over_im_falls_with_fade:
         end = faded.end_to_end
         interference = end.interference
         falling = combine_cn_db(
@@ -169,7 +169,7 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
                     f"В дождь на uplink (замирание {fade_db:.1f} дБ) C/IM транспондера принят постоянным ({intermodulation:.1f} дБ), как у SatMaster: "
                     "это верно, если все несущие транспондера замирают вместе. Если остальные несущие приходят с других станций и не замирают, "
                     f"C/IM падает вместе с вашей несущей, и запас в случае Rain Up ниже примерно на {effect_db:.1f} дБ (так считает, например, "
-                    "пример ETSI TR 102 376-1, п. 7.2.5).",
+                    "пример ETSI TR 102 376-1, п. 7.2.5). Включите «C/IM падает с замиранием на uplink», чтобы считать так.",
                 )
             )
 

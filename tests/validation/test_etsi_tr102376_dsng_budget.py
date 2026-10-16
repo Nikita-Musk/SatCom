@@ -8,7 +8,8 @@ budget: geometry, free-space loss, EIRP, G/T, C/N of both legs, the interference
 Result: every row of the clear sky and every row of both legs agrees to 0.02 dB. Two differences remain and both are conventions
 of the ETSI spreadsheet, not errors of either side; they are pinned here with their size:
   * the intermodulation of the transponder: the figure lowers its C/I one for one with the uplink fade (the other carriers do
-    not fade), the program keeps it constant as SatMaster does (reports of the owner: C/IM constant in all three cases);
+    not fade), the program keeps it constant as SatMaster does (reports of the owner: C/IM constant in all three cases) unless the
+    option `c_over_im_falls_with_fade` is on, then the figure is reproduced;
   * the sky noise in rain: the figure adds the rain noise to the whole antenna noise; the program attenuates the sky part. The
     figure corresponds to a rain radiating temperature of about 315 K, the program takes 286 K from the climate of the station.
 The rain attenuations of the figure (7.60 and 9.81 dB) are not those of ITU-R P.618 for the percentages printed beside them
@@ -45,7 +46,7 @@ ROW_TOLERANCE_DB = 0.02
 TOTAL_TOLERANCE_DB = 0.04  # a total combines a dozen printed values, each rounded to 0.01 dB
 
 
-def etsi_request(rain_temperature_k: float | None = None) -> BudgetRequest:
+def etsi_request(rain_temperature_k: float | None = None, im_falls_with_fade: bool = False) -> BudgetRequest:
     """Figure 33 as the request of the program; the interference is typed as the densities that give the printed C/I values."""
 
     def density(c_over_i_db: float, back_off_db: float) -> float:
@@ -99,6 +100,7 @@ def etsi_request(rain_temperature_k: float | None = None) -> BudgetRequest:
                     "eirp_saturation_dbw": 50.0, "bandwidth_mhz": 36.0, "carriers": 4,
                     # the figure: total IBO 8 dB, total OBO 3.4 dB (14.05 and 9.45 dB per carrier)
                     "ibo_total_db": 8.03, "obo_total_db": 3.43, "c_over_im_db": TRANSPONDER_C_OVER_IM_DB,
+                    "c_over_im_falls_with_fade": im_falls_with_fade,
                 },
             },
             "carrier": {
@@ -164,17 +166,17 @@ class TestRain:
 
 
 class TestKnownDifferences:
-    def test_in_uplink_rain_the_figure_lowers_the_intermodulation_with_the_fade_the_program_keeps_it(self, response):
+    def test_in_uplink_rain_the_figure_lowers_the_intermodulation_with_the_fade_the_program_keeps_it_unless_asked(self, response):
         rain = case(response, "Rain Up")
         end = rain.end_to_end
-        fade_db = UPLINK_RAIN_DB
         assert rain.downlink.interference.intermodulation_db == pytest.approx(TRANSPONDER_C_OVER_IM_DB)  # constant, as in SatMaster
-        others = [v for v in (end.interference.adjacent_channel_db, end.interference.adjacent_satellite_db, end.interference.co_channel_db) if v is not None]
-        etsi_style_total = combine_db(end.c_over_n_db, *others, TRANSPONDER_C_OVER_IM_DB - fade_db)
-        # with the figure's rule for the intermodulation the program reproduces the printed total ...
-        assert etsi_style_total == pytest.approx(RAIN_UP["total"], abs=TOTAL_TOLERANCE_DB)
-        # ... and without it the result is better than the figure by the size of that rule (1.24 dB here)
+        # by default the result is better than the figure by the size of that rule (1.24 dB here) ...
         assert end.c_over_ni_db - RAIN_UP["total"] == pytest.approx(1.24, abs=0.03)
+        # ... and with the option "C/IM falls with the fade" the program reproduces the printed total and margin
+        falling = case(run_budget(etsi_request(im_falls_with_fade=True), etsi_weather()), "Rain Up")
+        assert falling.downlink.interference.intermodulation_db == pytest.approx(TRANSPONDER_C_OVER_IM_DB - UPLINK_RAIN_DB, abs=0.02)
+        assert falling.end_to_end.c_over_ni_db == pytest.approx(RAIN_UP["total"], abs=TOTAL_TOLERANCE_DB)
+        assert falling.end_to_end.excess_margin_db == pytest.approx(RAIN_UP["margin"], abs=TOTAL_TOLERANCE_DB)
 
     def test_in_downlink_rain_the_figure_has_more_sky_noise_it_corresponds_to_a_rain_temperature_of_315_k(self, response):
         own = case(response, "Rain Dn").downlink

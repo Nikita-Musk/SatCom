@@ -529,6 +529,11 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
             {...flat(props, 'carriers')}
           />
           <NumberField label="C/IM транспондера" unit="дБ" hint="AUTO: у одной несущей интермодуляции нет; у нескольких — по IBO и типу усилителя (LTWTA: 10.6 дБ при IBO 0, 16.3 при 4.5, 22.6 при 7.6). Задайте по данным спутника, если они есть" {...flat(props, 'c_over_im_db')} />
+          <CheckboxField
+            label="C/IM падает с замиранием на uplink (консервативно: остальные несущие не замирают, шум интермодуляции прежний, как в примере ETSI TR 102 376-1). Снято — как у SatMaster: C/IM постоянен во всех случаях (верно, когда все несущие замирают вместе)"
+            checked={form.c_over_im_falls_with_fade}
+            onChange={(c_over_im_falls_with_fade) => update({ c_over_im_falls_with_fade })}
+          />
         </>
       )}
     </fieldset>

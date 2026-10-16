@@ -171,6 +171,14 @@ class TransponderParams(BaseModel):
     c_over_im_db: float | None = Field(
         None, description="Transponder C/IM at the operating point, dB; omit for a single carrier (no intermodulation)"
     )
+    c_over_im_falls_with_fade: bool | None = Field(
+        None,
+        description=(
+            "AUTO: false — the C/IM stays constant in uplink rain, as in SatMaster (right when all carriers of the transponder fade "
+            "together). true — it falls with the fade of the carrier (the other carriers do not fade, the intermodulation noise stays), "
+            "the conservative reading of ETSI TR 102 376-1"
+        ),
+    )
 
 
 class SatelliteBudgetParams(BaseModel):

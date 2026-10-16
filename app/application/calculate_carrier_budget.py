@@ -753,6 +753,7 @@ class CalculateCarrierBudget:
                 ibo_total_db=point.ibo_db,
                 balanced_bandwidth_share=point.balanced_share,
                 c_over_im_follows_back_off=point.c_over_im_follows,
+                c_over_im_falls_with_fade=bool(tp.c_over_im_falls_with_fade),
                 backoff_is_typical=point.is_typical,
                 balanced_floor_at_modcod=point.floor_at_modcod,
                 balanced_obo_ceiling_db=point.obo_ceiling_db,

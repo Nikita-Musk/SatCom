@@ -97,6 +97,7 @@ export interface BudgetForm {
   c_over_im_db: string // AUTO: нет интермодуляции (одна несущая) или по рабочей точке (несколько)
   carriers: string // AUTO: 1
   balanced: boolean // true (AUTO): точка транспондера подбирается по линии; false: фиксированная точка методики
+  c_over_im_falls_with_fade: boolean // false (AUTO, как у SatMaster): C/IM постоянен в дожде на uplink; true: падает вместе с замиранием несущей
 
   modem_id: string // AUTO: стандарт ниже
   standard: string // обязательно: DVB-S2 или DVB-S2X
@@ -273,6 +274,7 @@ export const defaultBudgetForm: BudgetForm = {
   c_over_im_db: '',
   carriers: '',
   balanced: true,
+  c_over_im_falls_with_fade: false,
 
   modem_id: '',
   standard: 'DVB-S2',
@@ -505,6 +507,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         c_over_im_db: optional(f.c_over_im_db, 'C/IM транспондера'),
         carriers: optional(f.carriers, 'Несущих в транспондере'),
         balanced: f.balanced ? undefined : false,
+        c_over_im_falls_with_fade: f.c_over_im_falls_with_fade ? true : undefined,
       },
     },
     carrier: {
@@ -618,6 +621,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     c_over_im_db: text(t.c_over_im_db),
     carriers: text(t.carriers),
     balanced: t.balanced !== false,
+    c_over_im_falls_with_fade: t.c_over_im_falls_with_fade === true,
 
     modem_id: text(c.modem_id),
     standard: c.standard ?? 'DVB-S2',

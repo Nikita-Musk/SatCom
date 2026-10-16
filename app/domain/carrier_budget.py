@@ -231,6 +231,9 @@ class TransponderSpec:
     balanced_bandwidth_share: float | None = None
     # В режиме balanced C/IM, если не задан, берётся по OBO: типовая точка и закон третьего порядка (+2 дБ на дБ)
     c_over_im_follows_back_off: bool = False
+    # C/IM транспондера в дожде на uplink: False — постоянный, как у SatMaster (так верно, когда все несущие замирают вместе);
+    # True — падает вместе с несущей (остальные несущие не замирают, шум интермодуляции прежний), как в примере ETSI TR 102 376-1
+    c_over_im_falls_with_fade: bool = False
     backoff_is_typical: bool = False  # IBO/OBO выбраны автоматически (типовая точка), а не заданы пользователем
     # В режиме balanced: не заходить ближе к насыщению, чем рабочая точка для ModCod
     balanced_floor_at_modcod: bool = False
@@ -908,6 +911,9 @@ class CarrierBudget:
         # --- transponder ---
         obo_pc = obo_total + (ibo_pc - ibo_total)
         eirp_pc = tp.eirp_saturation_dbw - obo_pc
+        if tp.c_over_im_falls_with_fade and c_over_im is not None:
+            # несущая ослабла на (замирание − компенсация), остальные несущие и шум интермодуляции прежние
+            c_over_im -= max(0.0, ibo_pc - ibo_pc_clear)
 
         # --- downlink ---
         t_sys = self._system_noise_k(att_down.noise_producing_db, surface_k)
