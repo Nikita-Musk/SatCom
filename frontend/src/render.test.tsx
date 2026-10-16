@@ -5,6 +5,11 @@ import App from './App'
 import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetPage } from './BudgetPage'
 import { SensitivityView } from './SensitivityView'
+import { NetworkPage } from './NetworkPage'
+import { NetworkReport } from './NetworkReport'
+import { defaultNetworkForm } from './networkForm'
+import type { NetworkResponse } from './networkTypes'
+import networkResponse from './fixtures/network-response.json'
 import { BudgetReportView } from './BudgetReportView'
 import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse, SatmasterCompareResult } from './budgetTypes'
@@ -751,5 +756,58 @@ describe('sensitivity of the result', () => {
 
   it('says so when the budget does not close at one end', () => {
     expect(text(renderToString(<SensitivityView result={result} />))).toContain('не сходится')
+  })
+})
+
+describe('the network page', () => {
+  it('is a form with the topology, the task, the satellite, two stations and two directions', () => {
+    const html = text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))
+    for (const part of ['Топология и задача', 'Точка–точка', 'A. Rates given', 'B. Fill the transponder', 'Спутник и транспондер', 'Станция 1', 'Станция 2', 'Направление A → B', 'Направление B → A', 'Рассчитать сеть']) {
+      expect(html, part).toContain(part)
+    }
+    expect(html).toContain('AUTO (balanced: bandwidth and power)')
+    expect(html).toContain('<option value="0.05">0.05</option>')
+  })
+
+  it('shows the rate for the first task and the weight for the second', () => {
+    expect(text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))).toContain('Информационная скорость')
+    const fill = text(renderToString(<NetworkPage form={{ ...defaultNetworkForm, task: 'fill_transponder' }} onFormChange={noop} response={null} onResponse={noop} />))
+    expect(fill).toContain('Вес (доля скорости)')
+  })
+})
+
+describe('the network report', () => {
+  const network = networkResponse as NetworkResponse
+  const html = text(renderToString(<NetworkReport response={network} />))
+
+  it('is the table of the directions in English with the arrows and the antennas Tx → Rx', () => {
+    for (const header of ['Direction', 'Antenna Tx → Rx, m', 'Overall availability, %', 'HPA power (BUC), W', 'SFD, dBW/m²', 'BW, MHz', 'PEB, MHz', 'Info rate, Mbit/s', 'ModCod', 'Roll-off', 'Link efficiency, bit/s/Hz', 'Margin, dB']) {
+      expect(html, header).toContain(header)
+    }
+    expect(html).toContain('A → B')
+    expect(html).toContain('B → A')
+    expect(html).toContain('1.2 → 0.9')
+    expect(html).toContain('0.9 → 1.2')
+    expect(html).toContain('QPSK 2/5')
+  })
+
+  it('has the totals of the transponder and says what limits the network', () => {
+    expect(html).toContain('Transponder total')
+    expect(html).toContain('Limited by: Balanced')
+    expect(html).toContain('The network works')
+    expect(html).toContain('Output back-off total, dB')
+    expect(html).toContain('balanced: the carriers take all the output power')
+  })
+
+  it('opens the full budget of every carrier', () => {
+    expect(html).toContain('Full budget: A → B')
+    expect(html).toContain('Full budget: B → A')
+  })
+
+  it('says so when the network does not work', () => {
+    const broken = { ...network, network_works: false, transponder: { ...network.transponder, operating_point: 'power_limited' as const } }
+    const bad = text(renderToString(<NetworkReport response={broken} />))
+    expect(bad).toContain('The network does not work')
+    expect(bad).toContain('power limited')
   })
 })

@@ -15,6 +15,7 @@ import type {
   SweepParameterInfo,
   SweepResult,
 } from './budgetTypes'
+import type { NetworkRequest, NetworkResponse } from './networkTypes'
 import type { ModCodInfo, ModemInfo } from './types'
 
 interface FieldError {
@@ -89,6 +90,11 @@ export const calculateBudget = (request: BudgetRequest) =>
 /** Как далеко результат может уйти из-за значений, которые программа выбрала сама. */
 export const analyseSensitivity = (request: BudgetRequest) =>
   call<SensitivityResult>('/api/v1/analysis/sensitivity', { method: 'POST', body: request })
+
+// --- сеть: несколько несущих в одном транспондере -------------------------------------------
+
+export const calculateNetwork = (request: NetworkRequest) =>
+  call<NetworkResponse>('/api/v1/network/calculate', { method: 'POST', body: request })
 
 // --- справочники: спутники и места станций -----------------------------------------------
 

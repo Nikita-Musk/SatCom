@@ -1,0 +1,219 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { calculateNetwork, fetchModCods, fetchModems } from './api'
+import { RAINFALL_CHOICES, ROLL_OFFS, STANDARDS, STATION_TYPE_CHOICES, TRANSPONDER_TYPES } from './budgetForm'
+import { ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
+import {
+  TASK_CHOICES,
+  defaultNetworkForm,
+  rateLabel,
+  toNetworkRequest,
+  type NetworkForm,
+  type NetworkLinkForm,
+  type NetworkStationForm,
+} from './networkForm'
+import { NetworkReport } from './NetworkReport'
+import type { NetworkResponse } from './networkTypes'
+import type { ModCodInfo, ModemInfo } from './types'
+
+interface NetworkPageProps {
+  form: NetworkForm
+  onFormChange: (form: NetworkForm) => void
+  response: NetworkResponse | null
+  onResponse: (response: NetworkResponse | null) => void
+}
+
+const TOPOLOGY_CHOICES: [string, string][] = [['point_to_point', 'Точка–точка (дуплекс через один транспондер)']]
+
+function StationFields({
+  title,
+  station,
+  onChange,
+}: {
+  title: string
+  station: NetworkStationForm
+  onChange: (station: NetworkStationForm) => void
+}) {
+  const text = (key: keyof NetworkStationForm) => ({ value: station[key], onChange: (value: string) => onChange({ ...station, [key]: value }) })
+  return (
+    <fieldset className="card">
+      <legend>{title}</legend>
+      <label className="field">
+        <span className="field-label">
+          Название<span className="required"> *</span>
+        </span>
+        <input type="text" value={station.name} onChange={(e) => onChange({ ...station, name: e.target.value })} />
+      </label>
+      <CoordinateField label="Широта" axis="lat" required {...text('latitude')} />
+      <CoordinateField label="Долгота" axis="lon" required {...text('longitude')} />
+      <NumberField label="Диаметр антенны" unit="м" required {...text('antenna_diameter_m')} />
+      <NumberField label="Частота передачи (uplink)" unit="ГГц" required {...text('tx_frequency_ghz')} />
+      <NumberField label="Частота приёма (downlink)" unit="ГГц" required {...text('rx_frequency_ghz')} />
+      <details className="debug-block">
+        <summary>Дополнительно (иначе AUTO)</summary>
+        <ChoiceField label="Тип станции" value={station.station_type} choices={STATION_TYPE_CHOICES} autoLabel="AUTO (VSAT)" onChange={(v) => onChange({ ...station, station_type: v })} />
+        <NumberField label="Мощность HPA (BUC)" unit="Вт" hint="Пусто — мощность подбирается минимальной; задана — считается запас" {...text('hpa_power_w')} />
+        <NumberField label="КПД антенны" hint="0…1" {...text('antenna_efficiency')} />
+        <NumberField label="Coupling loss" unit="дБ" {...text('coupling_loss_db')} />
+        <NumberField label="Antenna mispoint" unit="дБ" {...text('mispoint_loss_db')} />
+        <NumberField label="Шум антенны (ясное небо)" unit="К" {...text('antenna_noise_temperature_k')} />
+        <NumberField label="Шум-фактор LNB" unit="дБ" {...text('lnb_noise_figure_db')} />
+      </details>
+    </fieldset>
+  )
+}
+
+function LinkFields({
+  title,
+  link,
+  form,
+  modcods,
+  onChange,
+}: {
+  title: string
+  link: NetworkLinkForm
+  form: NetworkForm
+  modcods: ModCodInfo[]
+  onChange: (link: NetworkLinkForm) => void
+}) {
+  const choices: [string, string][] = modcods.map((m) => [`${m.modulation} ${m.fec_rate}`, `${m.modulation} ${m.fec_rate} (η ${m.spectral_efficiency.toFixed(3)})`])
+  if (link.modcod !== '' && !choices.some(([value]) => value === link.modcod)) choices.push([link.modcod, link.modcod])
+  const rollOffs = ROLL_OFFS[form.standard] ?? ROLL_OFFS['DVB-S2']
+  return (
+    <fieldset className="card">
+      <legend>{title}</legend>
+      <NumberField
+        label={rateLabel(form.task)}
+        unit={form.task === 'rates_given' ? 'Мбит/с' : undefined}
+        required
+        hint={form.task === 'fill_transponder' ? 'Скорости найдёт программа; здесь только их соотношение (например 2 и 1)' : undefined}
+        value={link.rate_mbps}
+        onChange={(rate_mbps) => onChange({ ...link, rate_mbps })}
+      />
+      <ChoiceField
+        label="ModCod"
+        value={link.modcod}
+        choices={choices}
+        autoLabel="AUTO (balanced: bandwidth and power)"
+        onChange={(modcod) => onChange({ ...link, modcod })}
+        hint="AUTO — программа берёт тот, где доля полосы и доля мощности несущей сходятся"
+      />
+      <SelectField label="Roll-off" value={link.roll_off} options={rollOffs} autoLabel="AUTO (0.20)" onChange={(roll_off) => onChange({ ...link, roll_off })} />
+      <NumberField label="Доступность направления" unit="%" hint="Пусто — общая доступность сети" value={link.availability_pct} onChange={(availability_pct) => onChange({ ...link, availability_pct })} />
+    </fieldset>
+  )
+}
+
+/** Сеть: топология, данные станций и направлений; программа сама подбирает балансную по полосе и мощности линию и показывает таблицу по направлениям. */
+export function NetworkPage({ form, onFormChange, response, onResponse }: NetworkPageProps) {
+  const [modems, setModems] = useState<ModemInfo[]>([])
+  const [modcods, setModcods] = useState<ModCodInfo[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const update = (change: Partial<NetworkForm>) => onFormChange({ ...form, ...change })
+  const text = (key: keyof NetworkForm) => ({ value: String(form[key]), onChange: (value: string) => update({ [key]: value } as Partial<NetworkForm>) })
+
+  useEffect(() => {
+    let cancelled = false
+    fetchModems()
+      .then((list) => !cancelled && setModems(list))
+      .catch((e: Error) => !cancelled && setError(e.message))
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    fetchModCods(form.modem_id === '' ? undefined : Number(form.modem_id), form.standard)
+      .then((list) => !cancelled && setModcods(list))
+      .catch((e: Error) => !cancelled && setError(e.message))
+    return () => {
+      cancelled = true
+    }
+  }, [form.modem_id, form.standard])
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    setError(null)
+    setLoading(true)
+    try {
+      onResponse(await calculateNetwork(toNetworkRequest(form)))
+    } catch (e) {
+      onResponse(null)
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const [a, b] = form.stations
+  const names = [a.name.trim() || 'A', b.name.trim() || 'B']
+  const setStation = (index: 0 | 1, station: NetworkStationForm) => update({ stations: index === 0 ? [station, b] : [a, station] })
+  const setLink = (index: 0 | 1, link: NetworkLinkForm) => update({ links: index === 0 ? [link, form.links[1]] : [form.links[0], link] })
+
+  return (
+    <div>
+      <form onSubmit={onSubmit} className="no-print">
+        <div className="grid">
+          <fieldset className="card">
+            <legend>Топология и задача</legend>
+            <ChoiceField label="Топология" required value="point_to_point" choices={TOPOLOGY_CHOICES} onChange={() => undefined} hint="Звезда, carrier-in-carrier и mesh — в разработке" />
+            <ChoiceField
+              label="Задача"
+              required
+              value={form.task}
+              choices={TASK_CHOICES}
+              onChange={(task) => update({ task: task === 'fill_transponder' ? 'fill_transponder' : 'rates_given' })}
+            />
+          </fieldset>
+
+          <fieldset className="card">
+            <legend>Спутник и транспондер</legend>
+            <CoordinateField label="Долгота спутника" axis="lon" required {...text('satellite_longitude')} />
+            <NumberField label="SFD reference" unit="дБВт/м²" required {...text('sfd_reference_dbw_m2')} />
+            <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" required {...text('g_over_t_uplink_db_k')} />
+            <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" required {...text('eirp_saturation_dbw')} />
+            <NumberField label="Полоса транспондера" unit="МГц" required {...text('bandwidth_mhz')} />
+            <SelectField label="Усилитель транспондера" value={form.transponder_type} options={TRANSPONDER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
+            <NumberField label="Output back-off total" unit="дБ" hint="AUTO: рабочая точка находится так, чтобы несущие заняли всю выходную мощность транспондера (OBO 1…6 дБ); заданная — используется как есть" {...text('obo_total_db')} />
+          </fieldset>
+
+          <fieldset className="card">
+            <legend>Стандарт, доступность</legend>
+            <SelectField label="Стандарт ModCod" required value={form.standard} options={STANDARDS} onChange={(standard) => update({ standard })} />
+            <label className="field">
+              <span className="field-label">Модем</span>
+              <select value={form.modem_id} onChange={(e) => update({ modem_id: e.target.value })}>
+                <option value="">По умолчанию: стандарт (идеальные пороги ETSI)</option>
+                {modems.map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    {m.manufacturer} {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <NumberField label="Общая доступность (средний год)" unit="%" hint="95 – 99.99; погода из карт ITU-R по координатам станций" value={form.overall_availability_pct} onChange={(overall_availability_pct) => update({ overall_availability_pct })} />
+            <ChoiceField label="Версия карты дождя (R0.01)" value={form.rainfall_map} choices={RAINFALL_CHOICES} onChange={(rainfall_map) => update({ rainfall_map })} />
+          </fieldset>
+
+          <StationFields title="Станция 1" station={a} onChange={(s) => setStation(0, s)} />
+          <StationFields title="Станция 2" station={b} onChange={(s) => setStation(1, s)} />
+          <LinkFields title={`Направление ${names[0]} → ${names[1]}`} link={form.links[0]} form={form} modcods={modcods} onChange={(l) => setLink(0, l)} />
+          <LinkFields title={`Направление ${names[1]} → ${names[0]}`} link={form.links[1]} form={form} modcods={modcods} onChange={(l) => setLink(1, l)} />
+        </div>
+        <div className="actions">
+          <button type="submit" disabled={loading}>
+            {loading ? 'Считаю… (до 30 с)' : 'Рассчитать сеть'}
+          </button>
+          <button type="button" className="secondary" onClick={() => { onFormChange(defaultNetworkForm); onResponse(null) }}>
+            Сбросить
+          </button>
+        </div>
+      </form>
+
+      {error && <pre className="error no-print">{error}</pre>}
+      {response && <NetworkReport response={response} />}
+    </div>
+  )
+}

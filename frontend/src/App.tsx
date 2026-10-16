@@ -3,11 +3,14 @@ import { Analysis } from './Analysis'
 import { BudgetPage } from './BudgetPage'
 import { defaultBudgetForm, fromBudgetRequest, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse, ScenarioSummary } from './budgetTypes'
+import { defaultNetworkForm, type NetworkForm } from './networkForm'
+import { NetworkPage } from './NetworkPage'
+import type { NetworkResponse } from './networkTypes'
 import { SatmasterCompare } from './SatmasterCompare'
 import { Scenarios } from './Scenarios'
 import { Tabs } from './Tabs'
 
-const SECTIONS = ['Быстрый расчёт', 'Бюджет линии', 'Анализ', 'Сценарии', 'Сверка SatMaster'] as const
+const SECTIONS = ['Быстрый расчёт', 'Бюджет линии', 'Сеть', 'Анализ', 'Сценарии', 'Сверка SatMaster'] as const
 type Section = (typeof SECTIONS)[number]
 
 export default function App() {
@@ -17,6 +20,8 @@ export default function App() {
   const [form, setForm] = useState<BudgetForm>(defaultBudgetForm)
   const [response, setResponse] = useState<BudgetResponse | null>(null)
   const [activeScenario, setActiveScenario] = useState<ScenarioSummary | null>(null)
+  const [networkForm, setNetworkForm] = useState<NetworkForm>(defaultNetworkForm)
+  const [networkResponse, setNetworkResponse] = useState<NetworkResponse | null>(null)
 
   const buildRequest = () => toBudgetRequest(form)
 
@@ -40,6 +45,7 @@ export default function App() {
           onResponse={setResponse}
         />
       )}
+      {section === 'Сеть' && <NetworkPage form={networkForm} onFormChange={setNetworkForm} response={networkResponse} onResponse={setNetworkResponse} />}
       {section === 'Анализ' && <Analysis buildRequest={buildRequest} />}
       {section === 'Сверка SatMaster' && (
         <SatmasterCompare

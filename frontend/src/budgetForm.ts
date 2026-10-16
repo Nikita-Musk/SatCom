@@ -305,24 +305,24 @@ const RATE_LABELS: Record<RateKind, string> = {
   occupied_bandwidth: 'Занимаемая полоса',
 }
 
-function parse(value: string, label: string): number {
+export function parse(value: string, label: string): number {
   const parsed = Number(value.trim().replace(',', '.'))
   if (!Number.isFinite(parsed)) throw new Error(`Поле «${label}» должно быть числом`)
   return parsed
 }
 
 /** Обязательное число: пустое значение — ошибка с названием поля. */
-function required(value: string, label: string): number {
+export function required(value: string, label: string): number {
   if (value.trim() === '') throw new Error(`Поле «${label}» обязательно для заполнения`)
   return parse(value, label)
 }
 
 /** Необязательное число: пусто — AUTO, в запрос не попадает. */
-function optional(value: string, label: string): number | undefined {
+export function optional(value: string, label: string): number | undefined {
   return value.trim() === '' ? undefined : parse(value, label)
 }
 
-function coordinate(value: string, axis: Axis, label: string): number {
+export function coordinate(value: string, axis: Axis, label: string): number {
   if (value.trim() === '') throw new Error(`Поле «${label}» обязательно для заполнения`)
   const result = parseCoordinate(value, axis)
   if (!result.ok) throw new Error(`Поле «${label}»: ${result.error}`)
