@@ -158,10 +158,11 @@ class TransponderParams(BaseModel):
     balanced: bool | None = Field(
         None,
         description=(
-            "No IBO/OBO given. AUTO (true): the operating point follows the link: the carrier's power share equals its "
-            "bandwidth share (a lone carrier owns all of the power), within the typical point (not deeper than OBO 3 dB) "
-            "and the point the ModCod allows (not closer to saturation). false: the fixed point of the methodology "
-            "(shared transponder IBO 5 dB / OBO 3 dB, lone carrier the point of its ModCod)"
+            "No IBO/OBO given. AUTO (false): the fixed point of the methodology, as SatMaster does with its AUTO IBO (shared "
+            "transponder OBO 3 dB with the input back-off of the amplifier characteristic, lone carrier the point of its ModCod); "
+            "PEB then follows from the link. true: the operating point follows the link: the carrier's power share equals its "
+            "bandwidth share (PEB = BW; a lone carrier owns all of the power), within the typical point (not deeper than "
+            "OBO 6 dB) and the floor (the point of the ModCod for a lone carrier, OBO 3 dB for a shared transponder)"
         ),
     )
     ibo_total_db: float | None = Field(None, ge=0, description="Total input back-off; derived if omitted")
@@ -271,6 +272,14 @@ class BudgetRequest(BaseModel):
     adjacent_satellites: list[AdjacentSatelliteParams] = Field(
         default_factory=list,
         description="Neighbouring satellites: their interference is calculated from the station antenna patterns",
+    )
+    typical_neighbours: bool | None = Field(
+        None,
+        description=(
+            "AUTO (false): with no listed neighbours and no typed density the adjacent-satellite Csat/ASIo is 100 dB·Hz, "
+            "the typical value of SatMaster Pro. true: two typical neighbours at ±2° of the same class are assumed and "
+            "their Csat/ASIo is calculated per leg from the station antenna pattern and the bandwidth"
+        ),
     )
     antenna_pattern: Literal["ITU-R S.580-6", "ITU-R S.465-6"] | None = Field(
         None, description="Station antenna sidelobe envelope used for the neighbours; AUTO: ITU-R S.580-6"

@@ -77,7 +77,7 @@ export const defaultNetworkForm: NetworkForm = {
   standard: 'DVB-S2',
   modem_id: '',
   overall_availability_pct: '99.5',
-  rainfall_map: 'ITU-R P.837-7',
+  rainfall_map: 'ITU-R P.837-6',
   stations: [
     emptyStation({ name: 'A', latitude: '5.0N', longitude: '35.0E', antenna_diameter_m: '1.2' }),
     emptyStation({ name: 'B', latitude: '6.0N', longitude: '37.0E', antenna_diameter_m: '0.9' }),

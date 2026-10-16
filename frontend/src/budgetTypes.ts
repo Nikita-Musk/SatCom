@@ -112,6 +112,7 @@ export interface BudgetRequest {
   }
   availability: { overall_pct?: number; uplink_pct?: number }
   adjacent_satellites?: AdjacentSatelliteParams[]
+  typical_neighbours?: boolean
   antenna_pattern?: AntennaPattern
   frequency_reuse?: FrequencyReuseParams
   rainfall_map: string

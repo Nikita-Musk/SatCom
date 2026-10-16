@@ -46,6 +46,7 @@ class TestValidityNotes:
         """A link that needs neither the whole power nor leaves much of it spare: the point follows the link (PEB = BW)."""
         automatic["downlink"]["site"]["antenna_diameter_m"] = 1.8
         automatic["carrier"] |= {"modulation": "8PSK", "fec_rate": "3/4"}
+        automatic["satellite"]["transponder"]["balanced"] = True
         return automatic
 
     def test_peb_equal_to_bw_in_the_balanced_mode_is_explained(self, client, balanced):
@@ -57,7 +58,7 @@ class TestValidityNotes:
     def test_the_explanation_is_not_given_when_the_point_is_fixed_or_typed(self, client, balanced):
         balanced["satellite"]["transponder"]["balanced"] = False
         assert "transponder.balanced" not in notes(post(client, balanced))
-        balanced["satellite"]["transponder"].pop("balanced")
+        balanced["satellite"]["transponder"]["balanced"] = True
         balanced["satellite"]["transponder"]["obo_total_db"] = 3.0
         assert "transponder.balanced" not in notes(post(client, balanced))
 

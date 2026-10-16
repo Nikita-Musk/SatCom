@@ -264,20 +264,24 @@ describe('station type and the switch for typical interference', () => {
 })
 
 describe('the choice of the transponder operating point', () => {
-  it('follows the link by default and then nothing is sent', () => {
-    expect(defaultBudgetForm.balanced).toBe(true)
+  it('is the fixed point of the methodology by default, as in SatMaster, and then nothing is sent', () => {
+    expect(defaultBudgetForm.balanced).toBe(false)
     expect(toBudgetRequest(defaultBudgetForm).satellite.transponder.balanced).toBeUndefined()
   })
 
-  it('the fixed point of the methodology is sent when the choice is switched off, and read back', () => {
-    const request = toBudgetRequest({ ...defaultBudgetForm, balanced: false })
-    expect(request.satellite.transponder.balanced).toBe(false)
-    expect(fromBudgetRequest(request).balanced).toBe(false)
-    expect(fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm))).balanced).toBe(true)
+  it('the choice by the link is sent when it is switched on, and read back', () => {
+    const request = toBudgetRequest({ ...defaultBudgetForm, balanced: true })
+    expect(request.satellite.transponder.balanced).toBe(true)
+    expect(fromBudgetRequest(request).balanced).toBe(true)
+    expect(fromBudgetRequest(asServerJson(toBudgetRequest(defaultBudgetForm))).balanced).toBe(false)
   })
 
-  it('a scenario saved with the old explicit option still reads as the choice by the link', () => {
-    expect(fromBudgetRequest(asServerJson({ ...toBudgetRequest(defaultBudgetForm), satellite: { ...toBudgetRequest(defaultBudgetForm).satellite, transponder: { ...toBudgetRequest(defaultBudgetForm).satellite.transponder, balanced: true } } })).balanced).toBe(true)
+  it('the typical neighbours are off by default and travel with a scenario when switched on', () => {
+    expect(defaultBudgetForm.typical_neighbours).toBe(false)
+    expect(toBudgetRequest(defaultBudgetForm).typical_neighbours).toBeUndefined()
+    const request = toBudgetRequest({ ...defaultBudgetForm, typical_neighbours: true })
+    expect(request.typical_neighbours).toBe(true)
+    expect(fromBudgetRequest(request).typical_neighbours).toBe(true)
   })
 
   it('the hidden station fields still travel with a saved scenario', () => {

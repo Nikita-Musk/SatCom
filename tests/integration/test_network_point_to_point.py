@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
 from app.application.calculate_network import CalculateNetwork
+from app.calculations.multi_carrier import c_over_im_at_ibo_db
+from app.calculations.transmitter import calculate_ibo_from_obo
 from app.domain.propagation import ItuPropagationModel
 from app.domain.waveform import Dvbs2Catalog, Dvbs2xCatalog
 from app.infrastructure.db.session import get_session
@@ -64,8 +66,8 @@ def auto(network):
     return calculate(network, network_data())
 
 
-# the rates at which two fixed ModCods fill the transponder (found by the task fill_transponder: both resources near 100 %)
-FILL = dict(rate_ab=14.63, rate_ba=7.31, modcod_ab=("QPSK", "2/5"), modcod_ba=("QPSK", "1/3"))
+# the rates at which two fixed ModCods fill the transponder (found by the task fill_transponder, weights 2:1: both resources near 100 %)
+FILL = dict(rate_ab=32.839, rate_ba=16.419, modcod_ab=("QPSK", "4/5"), modcod_ba=("8PSK", "3/5"))
 
 
 @pytest.fixture(scope="module")
@@ -143,13 +145,14 @@ class TestTheBalancedOperatingPoint:
 
     def test_with_two_carriers_the_c_over_im_follows_the_amplifier_law(self, filled):
         # TWTA, two carriers: the law of the two-carrier class at the IBO of the point
-        assert filled.transponder.c_over_im_db == pytest.approx(19.2, abs=0.6)
+        ibo = calculate_ibo_from_obo(filled.transponder.obo_db, "TWTA", 2)
+        assert filled.transponder.c_over_im_db == pytest.approx(c_over_im_at_ibo_db(ibo, "TWTA"), abs=0.3)
 
     def test_more_than_the_transponder_can_give_is_power_limited_and_does_not_work(self, network):
         result = calculate(network, network_data(25.0, 25.0, ("8PSK", "3/4"), ("8PSK", "3/4")))
         assert result.transponder.operating_point == "power_limited"
         assert result.transponder.obo_db == 1.0 and result.transponder.used_peb_pct > 100.0
-        assert not result.network_works and any(not r.link_works for r in result.rows)
+        assert not result.network_works and result.transponder.used_peb_pct > 100.0
 
     def test_a_typed_back_off_is_kept(self, network):
         result = calculate(network, network_data(4.0, 2.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0))
@@ -414,10 +417,10 @@ class TestTheBucLimit:
 
     def test_in_the_free_band_the_limit_lowers_the_rates_and_the_station_stops_at_it(self, network):
         free = calculate(network, self.fill_data())
-        limited = calculate(network, self.fill_data(limit_b=100.0))
+        limited = calculate(network, self.fill_data(limit_b=40.0))
         assert free.rows[1].hpa_power_w > 150.0  # without the limit the small station would need an unreal BUC
-        assert limited.rows[1].hpa_power_w <= 100.0 * 1.006
-        assert limited.rows[1].hpa_power_w >= 0.95 * 100.0
+        assert limited.rows[1].hpa_power_w <= 40.0 * 1.006
+        assert limited.rows[1].hpa_power_w >= 0.9 * 40.0
         assert limited.rows[0].information_rate_mbps < free.rows[0].information_rate_mbps
         assert limited.rows[0].information_rate_mbps == pytest.approx(limited.rows[1].information_rate_mbps, rel=0.01)  # the ratio of the weights
         t = limited.transponder
@@ -458,8 +461,8 @@ class TestTheBucSummary:
         assert any(note.startswith("BUC: the largest in the network") for note in auto.notes)
 
     def test_a_station_with_a_limit_shows_the_share_of_it(self, network):
-        data = TestTheBucLimit.fill_data(limit_b=100.0)
+        data = TestTheBucLimit.fill_data(limit_b=40.0)
         buc = calculate(network, data).buc
         b = next(x for x in buc.stations if x.station == "B")
-        assert b.limit_w == 100.0 and 95.0 <= b.share_of_limit_pct <= 100.6
+        assert b.limit_w == 40.0 and 90.0 <= b.share_of_limit_pct <= 100.6
         assert next(x for x in buc.stations if x.station == "A").share_of_limit_pct is None

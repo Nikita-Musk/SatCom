@@ -201,6 +201,7 @@ class TestAutomaticBackoff:
         t = budget_data["satellite"]["transponder"]
         del t["ibo_total_db"], t["obo_total_db"], t["c_over_im_db"]
         t["carriers"] = 1  # одна несущая: рабочая точка по ModCod, без интермодуляции
+        t["balanced"] = True  # точка, идущая за линией (по умолчанию — фиксированная точка методики)
         return budget_data
 
     def test_everything_can_be_left_to_the_program(self, client, automatic):
@@ -223,16 +224,23 @@ class TestAutomaticBackoff:
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
         apsk = post(client, automatic)
         assert apsk["derived"]["transponder_ibo_db"] >= 4.0 and qpsk["derived"]["transponder_ibo_db"] >= 2.5
-        assert qpsk["derived"]["hpa_obo_db"] == 0.0  # по методике: одна несущая на HPA, QPSK → 0 дБ
-        assert apsk["derived"]["hpa_obo_db"] == 1.6  # 16APSK: добавляется измеренный OBO одной несущей (EBU Technical Review 2007)
-        assert apsk["station_power"]["hpa_output_backoff_db"] == 1.6
+        # HPA станции: по методике и у SatMaster для любого ModCod 0 дБ при одной несущей; измеренное для 16APSK (EBU) — только в примечании
+        assert qpsk["derived"]["hpa_obo_db"] == apsk["derived"]["hpa_obo_db"] == 0.0
+        assert apsk["station_power"]["hpa_output_backoff_db"] == 0.0
+        codes = lambda body: {n["code"]: n for n in body["validity"]}  # noqa: E731
+        assert "uplink.hpa_backoff_modcod" not in codes(qpsk)
+        note = codes(apsk)["uplink.hpa_backoff_modcod"]
+        assert note["severity"] == "info" and "1.6 дБ" in note["message"] and "Вт вместо" in note["message"]
+        automatic["uplink"]["hpa_output_backoff_db"] = 1.6
+        assert "uplink.hpa_backoff_modcod" not in codes(post(client, automatic))  # введено вручную — сказать нечего
 
     def test_the_amplifier_type_changes_the_input_back_off_not_the_typical_output_back_off(self, client, automatic):
         automatic["carrier"].update(modulation="16APSK", fec_rate="3/4")
+        automatic["uplink"]["hpa_output_backoff_db"] = 3.0  # при нулевом OBO входной back-off тоже нулевой у любого типа
         sspa = post(client, automatic)["derived"]  # по умолчанию BUC — твердотельный
         automatic["uplink"]["hpa_type"] = "TWTA"
         twta = post(client, automatic)["derived"]
-        assert twta["hpa_obo_db"] == sspa["hpa_obo_db"] == 1.6
+        assert twta["hpa_obo_db"] == sspa["hpa_obo_db"] == 3.0
         assert twta["hpa_ibo_db"] != sspa["hpa_ibo_db"]
 
     def test_several_carriers_per_hpa_add_one_decibel(self, client, automatic):

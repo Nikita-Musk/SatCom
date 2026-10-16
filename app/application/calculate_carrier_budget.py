@@ -28,6 +28,7 @@ from app.calculations.multi_carrier import (
 )
 from app.calculations.station_typical import (
     TYPICAL_ADJACENT_CHANNEL_DBHZ,
+    TYPICAL_ADJACENT_SATELLITE_DBHZ,
     TYPICAL_HPA_C_OVER_IMO_DBHZ,
     direction_of,
     methodology_mispointing_loss_db,
@@ -193,8 +194,6 @@ class CalculateCarrierBudget:
         if tp.carriers is None or up.eirp_dbw is not None or up.hpa_power_w is not None or request.availability.overall_pct is not None:
             return request, None
         planned = request.model_copy(deep=True)
-        if tp.ibo_total_db is None and tp.obo_total_db is None and tp.balanced is None:
-            planned.satellite.transponder.balanced = False  # план загрузки — фиксированная точка, а не точка, идущая за EIRP
         draft = planned.model_copy(deep=True)
         draft.uplink.eirp_dbw = 0.0
         draft.availability.overall_pct = 99.0
@@ -378,7 +377,9 @@ class CalculateCarrierBudget:
         Back-off and C/IM of the transponder.
 
         A given IBO or OBO fixes the point (the other one follows from the amplifier characteristic).
-        Otherwise the operating point is chosen from the loading of the transponder:
+        Otherwise (AUTO) it is the fixed point of the methodology, as SatMaster does with its AUTO IBO: a shared transponder OBO 3 dB
+        with the input back-off of the amplifier characteristic, a lone carrier the point of its ModCod. With `balanced: true` the
+        operating point is chosen from the loading of the transponder instead:
           * the carrier's power share equals its bandwidth share (a transponder that is neither short of power nor
             of bandwidth; a lone carrier owns all of the power: share 100 %), so the transponder's IBO follows the
             carrier's EIRP and the link closes at one point — this is how a balanced link is tuned in SatMaster;
@@ -387,9 +388,6 @@ class CalculateCarrierBudget:
           * not closer to saturation than the ModCod allows for a lone carrier (EBU Tech. Review 2007) or than the fixed point of the methodology for a shared transponder: a link that needs more power does
             not fit (PEB above BW) — the calculation is impossible;
           * the C/IM of a shared transponder follows the output back-off (third-order products); a lone carrier has none.
-        `balanced: false` switches the choice off: the fixed point of the methodology (a shared transponder OBO 3 dB with
-        the input back-off of the amplifier characteristic, as SatMaster does with its AUTO IBO; a lone carrier the
-        point of its ModCod).
         Without the number of carriers it follows from the band: a carrier that takes the whole transponder is
         alone in it, a narrower one shares the transponder (while the rate itself is being searched for, one).
         """
@@ -424,7 +422,7 @@ class CalculateCarrierBudget:
                 )
             return TransponderPoint(ibo, obo, c_over_im, carrier_count=count)
 
-        if tp.balanced is False:  # фиксированная точка методики вместо подбора по линии
+        if not tp.balanced:  # по умолчанию — фиксированная точка методики, как у SatMaster; подбор по линии включается явно
             if lone:
                 # Одна несущая: точка её ModCod (IBO/OBO ищет сам бюджет); C/IM — по IBO этой точки, если он не задан
                 c_over_im = tp.c_over_im_db
@@ -511,8 +509,9 @@ class CalculateCarrierBudget:
         """
         Interference densities. What is not given is the typical value of the methodology (adjacent channel 142 dB·Hz;
         cross-polar / co-channel 106 in Ku-band, 96 in C-band — not when the cross-polar reuse is modelled
-        explicitly); adjacent satellites come from the listed neighbours, else from a typed density, else from the two
-        typical neighbours at ±2° calculated with the antenna pattern (`interference.none` leaves those out).
+        explicitly); adjacent satellites come from the listed neighbours, else from a typed density, else (on request, `typical_neighbours`)
+        from the two typical neighbours at ±2° calculated with the antenna pattern, else the typical 100 dB·Hz of SatMaster Pro
+        (`interference.none` leaves those out).
         """
         given_adjacent_channel = None if p is None else p.adjacent_channel_dbhz
         given_co_channel = None if p is None else p.co_channel_dbhz
@@ -540,20 +539,27 @@ class CalculateCarrierBudget:
         else:
             auto.note(f"{leg}.interference.co_channel", None, "дБ·Гц", "not_accounted")
         typical_neighbours: list[float] = []
+        typical_density: list[float] = []
         if manual is None and not neighbours_dbhz:
-            typical_neighbours = [d for d in nominal_dbhz or [] if math.isfinite(d)]
-            if typical_neighbours:
-                auto.note(
-                    f"{leg}.interference.adjacent_satellite",
-                    round(combined_density_dbhz(typical_neighbours), 2),
-                    "дБ·Гц",
-                    "computed",
-                )
-            else:
-                auto.note(f"{leg}.interference.adjacent_satellite", None, "дБ·Гц", "not_accounted")
+            if nominal_dbhz is None:  # типовое значение методики и SatMaster Pro
+                typical_density = [auto.pick(f"{leg}.interference.adjacent_satellite", None, TYPICAL_ADJACENT_SATELLITE_DBHZ, "дБ·Гц")]
+            else:  # два типовых соседа по диаграмме антенны (по запросу)
+                typical_neighbours = [d for d in nominal_dbhz if math.isfinite(d)]
+                if typical_neighbours:
+                    auto.note(
+                        f"{leg}.interference.adjacent_satellite",
+                        round(combined_density_dbhz(typical_neighbours), 2),
+                        "дБ·Гц",
+                        "computed",
+                    )
+                else:
+                    auto.note(f"{leg}.interference.adjacent_satellite", None, "дБ·Гц", "not_accounted")
         # Соседние спутники из списка (или типовые) и введённая вручную плотность складываются как независимые помехи
         satellites = combined_density_dbhz(
-            ([] if manual is None else [manual]) + [d for d in neighbours_dbhz or [] if math.isfinite(d)] + typical_neighbours
+            ([] if manual is None else [manual])
+            + [d for d in neighbours_dbhz or [] if math.isfinite(d)]
+            + typical_neighbours
+            + typical_density
         )
         return InterferenceDensities(adjacent_channel, satellites, co_channel)
 
@@ -698,7 +704,9 @@ class CalculateCarrierBudget:
         adjacent = self._adjacent_satellites(request, uplink_site, downlink_site, auto)
         nominal = (
             self._nominal_neighbours(request, uplink_site, downlink_site, auto)
-            if not adjacent and (self._needs_typical_neighbours(up.interference) or self._needs_typical_neighbours(down.interference))
+            if request.typical_neighbours
+            and not adjacent
+            and (self._needs_typical_neighbours(up.interference) or self._needs_typical_neighbours(down.interference))
             else ()
         )
         lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto, band_down)
@@ -723,7 +731,7 @@ class CalculateCarrierBudget:
                 site=uplink_site,
                 interference=self._densities(
                     up.interference, "uplink", auto, [a.uplink.density_dbhz for a in adjacent], up.site.frequency_ghz, request.frequency_reuse is not None, band_up,
-                    [a.uplink.density_dbhz for a in nominal],
+                    [a.uplink.density_dbhz for a in nominal] if request.typical_neighbours else None,
                 ),
                 hpa_c_over_imo_dbhz=hpa_c_over_imo,
                 hpa_output_backoff_db=hpa_output_backoff,
@@ -736,7 +744,7 @@ class CalculateCarrierBudget:
                 site=downlink_site,
                 interference=self._densities(
                     down.interference, "downlink", auto, [a.downlink.density_dbhz for a in adjacent], down.site.frequency_ghz, request.frequency_reuse is not None, band_down,
-                    [a.downlink.density_dbhz for a in nominal],
+                    [a.downlink.density_dbhz for a in nominal] if request.typical_neighbours else None,
                 ),
                 antenna_noise_temperature_k=down.antenna_noise_temperature_k,
                 lnb_noise_figure_db=lnb_noise_figure_db,

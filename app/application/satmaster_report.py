@@ -302,8 +302,15 @@ def request_from_report(
     if not report.is_auto(SATELLITE, "Input back off total"):
         transponder["ibo_total_db"] = report.number(SATELLITE, "Input back off total")
         transponder["c_over_im_db"] = report.number(SATELLITE, "C/IM")
-    elif own_backoff:
+    elif own_backoff and modulation == "QPSK":
         notes.append("IBO и C/IM у SatMaster AUTO: считаются по нашей характеристике усилителя и закону C/IM")
+    elif own_backoff:
+        # Закон C/IM снят по отчётам с QPSK; у 8PSK (отчёты 3–16, 44–46, 67–83) и 16APSK (отчёт 84) при том же IBO SatMaster печатает
+        # C/IM на 1.2–1.6 дБ выше. Введено ли оно вручную или посчитано самим SatMaster, отчёт не говорит: берётся напечатанное
+        transponder["c_over_im_db"] = report.number(SATELLITE, "C/IM")
+        notes.append(
+            f"IBO у SatMaster AUTO: по нашей характеристике; C/IM у {modulation} выше закона по QPSK — взято напечатанное значение отчёта"
+        )
     else:  # печатная точка: подставляем то, что SatMaster вычислил сам
         transponder["ibo_total_db"] = report.number(UPLINK, "Transponder input back-off (total)")
         transponder["c_over_im_db"] = report.number(SATELLITE, "C/IM")

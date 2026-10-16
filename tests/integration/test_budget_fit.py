@@ -26,6 +26,7 @@ def post(client, data, expected=200):
 def automatic(budget_data):
     for key in ("ibo_total_db", "obo_total_db", "c_over_im_db"):
         budget_data["satellite"]["transponder"].pop(key)
+    budget_data["satellite"]["transponder"]["balanced"] = True  # these tests are about the point that follows the link (not the default)
     return budget_data
 
 

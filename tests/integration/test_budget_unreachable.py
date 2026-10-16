@@ -88,7 +88,7 @@ class TestSharedTransponderFloor:
         transponder = budget_data["satellite"]["transponder"]
         for key in ("ibo_total_db", "obo_total_db", "c_over_im_db"):
             transponder.pop(key)
-        transponder.update(type="TWTA", carriers=4)
+        transponder.update(type="TWTA", carriers=4, balanced=True)
         budget_data["carrier"].update(modulation="16APSK", fec_rate="3/4", information_rate_mbps=4.0)
         budget_data["availability"]["overall_pct"] = 99.0
         return budget_data
@@ -110,7 +110,7 @@ class TestSharedTransponderFloor:
         transponder = budget_data["satellite"]["transponder"]
         for key in ("ibo_total_db", "obo_total_db", "c_over_im_db"):
             transponder.pop(key)
-        transponder.update(type="TWTA", carriers=1)
+        transponder.update(type="TWTA", carriers=1, balanced=True)
         budget_data["carrier"].update(modulation="16APSK", fec_rate="3/4", information_rate_mbps=10.0)
         budget_data["availability"]["overall_pct"] = 99.0
         derived = budget(client, budget_data)["derived"]

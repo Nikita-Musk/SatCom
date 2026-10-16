@@ -177,10 +177,14 @@ def typical_lnb_noise_figure_db(frequency_ghz: float, band: str | None = None) -
 
 def typical_hpa_output_backoff_db(carriers_per_hpa: int, modulation: str, fec_rate: str) -> float:
     """
-    0 dB for one carrier per HPA, 1 dB for several; 16APSK and higher need more (the increase is the single-carrier
-    back-off measured on a TWTA).
+    0 dB for one carrier per HPA, 1 dB for several — for every ModCod, as the methodology and SatMaster Pro take it. What a
+    16APSK or higher carrier needs on a TWTA in addition is `measured_hpa_output_backoff_db`: it is only reported, not added.
     """
-    base = 0.0 if carriers_per_hpa <= 1 else 1.0
+    return 0.0 if carriers_per_hpa <= 1 else 1.0
+
+
+def measured_hpa_output_backoff_db(modulation: str, fec_rate: str) -> float:
+    """The single-carrier output back-off measured on a TWTA (EBU Technical Review 2007) for 16APSK and higher; 0 below."""
     if modulation in ("QPSK", "8PSK", "8APSK"):
-        return base
-    return base + (single_carrier_twta_raw_obo_db(modulation, fec_rate) or 0.0)
+        return 0.0
+    return single_carrier_twta_raw_obo_db(modulation, fec_rate) or 0.0

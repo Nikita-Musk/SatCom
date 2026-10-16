@@ -649,6 +649,7 @@ class CarrierBudget:
         self.uplink = uplink
         self.downlink = downlink
         self.transponder = transponder
+        self.satellite_longitude_deg = satellite_longitude_deg
         self.carrier = carrier
         self.availability = availability
         self.propagation = propagation

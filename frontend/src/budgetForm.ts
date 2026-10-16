@@ -96,7 +96,8 @@ export interface BudgetForm {
   obo_total_db: string // AUTO
   c_over_im_db: string // AUTO: нет интермодуляции (одна несущая) или по рабочей точке (несколько)
   carriers: string // AUTO: 1
-  balanced: boolean // true (AUTO): точка транспондера подбирается по линии; false: фиксированная точка методики
+  balanced: boolean // false (AUTO): фиксированная точка методики, как у SatMaster; true: точка транспондера подбирается по линии (PEB = BW)
+  typical_neighbours: boolean // false (AUTO): Csat/ASIo 100 дБ·Гц, как у SatMaster; true: два типовых соседа ±2° по диаграмме антенны
   c_over_im_falls_with_fade: boolean // false (AUTO, как у SatMaster): C/IM постоянен в дожде на uplink; true: падает вместе с замиранием несущей
   c_over_im_for_lone_carrier: boolean // false (AUTO): у одной несущей C/IM нет; true: как у SatMaster — C/IM по закону усилителя и IBO
 
@@ -266,7 +267,8 @@ export const defaultBudgetForm: BudgetForm = {
   obo_total_db: '',
   c_over_im_db: '',
   carriers: '',
-  balanced: true,
+  balanced: false,
+  typical_neighbours: false,
   c_over_im_falls_with_fade: false,
   c_over_im_for_lone_carrier: false,
 
@@ -288,7 +290,7 @@ export const defaultBudgetForm: BudgetForm = {
 
   overall_availability_pct: '99.5',
   uplink_availability_pct: '',
-  rainfall_map: 'ITU-R P.837-7',
+  rainfall_map: 'ITU-R P.837-6',
 
   neighbours: [],
   antenna_pattern: '',
@@ -499,7 +501,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         obo_total_db: optional(f.obo_total_db, 'OBO total'),
         c_over_im_db: optional(f.c_over_im_db, 'C/IM транспондера'),
         carriers: optional(f.carriers, 'Несущих в транспондере'),
-        balanced: f.balanced ? undefined : false,
+        balanced: f.balanced ? true : undefined,
         c_over_im_falls_with_fade: f.c_over_im_falls_with_fade ? true : undefined,
         c_over_im_for_lone_carrier: f.c_over_im_for_lone_carrier ? true : undefined,
       },
@@ -525,6 +527,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       uplink_pct: optional(f.uplink_availability_pct, 'Доступность uplink'),
     },
     adjacent_satellites: f.neighbours.length === 0 ? undefined : f.neighbours.map(neighbour),
+    typical_neighbours: f.typical_neighbours ? true : undefined,
     antenna_pattern: f.neighbours.length === 0 || f.antenna_pattern === '' ? undefined : (f.antenna_pattern as AntennaPattern),
     frequency_reuse: f.reuse
       ? {
@@ -613,7 +616,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     obo_total_db: text(t.obo_total_db),
     c_over_im_db: text(t.c_over_im_db),
     carriers: text(t.carriers),
-    balanced: t.balanced !== false,
+    balanced: t.balanced === true,
     c_over_im_falls_with_fade: t.c_over_im_falls_with_fade === true,
     c_over_im_for_lone_carrier: t.c_over_im_for_lone_carrier === true,
 
@@ -637,6 +640,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     overall_availability_pct: r.solve_for === 'availability' ? '' : text(r.availability.overall_pct),
     uplink_availability_pct: text(r.availability.uplink_pct),
     rainfall_map: r.rainfall_map,
+    typical_neighbours: r.typical_neighbours === true,
 
     neighbours: (r.adjacent_satellites ?? []).map((n) => ({
       longitude: formatCoordinate(n.longitude_deg, 'lon'),

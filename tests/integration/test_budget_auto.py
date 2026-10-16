@@ -120,20 +120,20 @@ class TestAssumptions:
 
     def test_effects_that_are_left_out_are_marked_as_not_accounted(self, client):
         found = assumptions(post(client, minimal()))
-        # соседние спутники без списка и без введённой плотности: два типовых соседа на ±2°, плотность считается по антенне станции
+        # соседние спутники без списка и без введённой плотности: типовое значение методики и SatMaster Pro, 100 дБ·Гц
         for key in ("uplink.interference.adjacent_satellite", "downlink.interference.adjacent_satellite"):
-            assert found[key]["source"] == "computed" and 80.0 < found[key]["value"] < 120.0, key
-        assert found["adjacent_satellites.typical"]["source"] == "typical"
+            assert found[key]["source"] == "typical" and found[key]["value"] == 100.0, key
+        assert "adjacent_satellites.typical" not in found
         # остальное — типовые значения методики
         assert found["uplink.interference.adjacent_channel"]["value"] == 142.0
         assert found["uplink.interference.co_channel"]["value"] == 106.0  # Ku
         assert found["uplink.hpa_c_over_imo_dbhz"]["value"] == 140.0 and found["uplink.hpa_c_over_imo_dbhz"]["source"] == "typical"
         # carrier 10 Мбит/с занимает малую часть транспондера 36 МГц → в нём есть другие несущие, интермодуляция считается
         assert found["transponder.carriers"]["source"] == "computed"
-        # рабочая точка подбирается по линии (не глубже OBO 6 дБ), поэтому IBO/OBO как отдельные допущения не записываются
-        assert "доля мощности несущей = доле полосы" in found["transponder.operating_point"]["value"]
-        assert "transponder.ibo_total_db" not in found and "transponder.obo_total_db" not in found
-        assert found["transponder.c_over_im_db"]["source"] == "typical"
+        # рабочая точка по умолчанию — фиксированная точка методики, как у SatMaster: OBO 3 дБ и IBO по кривой усилителя
+        assert found["transponder.obo_total_db"]["value"] == 3.0 and found["transponder.ibo_total_db"]["source"] == "computed"
+        assert "transponder.operating_point" not in found
+        assert found["transponder.c_over_im_db"]["source"] == "computed"  # по закону усилителя для IBO фиксированной точки
         alone = assumptions(post(client, single_carrier(minimal())))
         assert alone["transponder.c_over_im_db"]["source"] == "not_accounted" and alone["transponder.c_over_im_db"]["value"] is None
 
@@ -549,42 +549,21 @@ class TestLtwta:
 
 
 class TestAdjacentSatelliteDefault:
-    """Without neighbours two typical ones at ±2° (the standard orbital spacing) are assumed: their interference follows from the antenna."""
+    """Without neighbours and a typed density the adjacent-satellite Csat/ASIo is 100 dB·Hz, the typical value of SatMaster Pro."""
 
-    def test_two_typical_neighbours_are_listed_in_the_report(self, client):
+    def test_the_default_is_100_dbhz_on_both_legs_and_no_neighbour_is_listed(self, client):
         body = post(client, minimal())
-        names = [n["name"] for n in body["adjacent_satellites"]]
-        assert names == ["−2° (типовой сосед)", "+2° (типовой сосед)"]
-        assert all(n["nominal"] for n in body["adjacent_satellites"])
-        longitudes = sorted(n["longitude_deg"] for n in body["adjacent_satellites"])
-        assert longitudes == [pytest.approx(40.0), pytest.approx(44.0)]  # спутник на 42°E
-
-    def test_the_typical_density_follows_the_carrier_like_the_others(self, client):
-        body = post(client, single_carrier(minimal()))
-        clear = body["cases"][0]
-        nb = 10 * math.log10(body["space_segment"]["symbol_rate_msps"] * 1e6)
         found = assumptions(body)
-        up, down = found["uplink.interference.adjacent_satellite"]["value"], found["downlink.interference.adjacent_satellite"]["value"]
-        assert clear["uplink"]["interference"]["adjacent_satellite_db"] == pytest.approx(up - nb - clear["uplink"]["ibo_per_carrier_db"], abs=0.02)
-        assert clear["downlink"]["interference"]["adjacent_satellite_db"] == pytest.approx(down - nb - clear["downlink"]["obo_per_carrier_db"], abs=0.02)
+        for key in ("uplink.interference.adjacent_satellite", "downlink.interference.adjacent_satellite"):
+            assert found[key]["value"] == 100.0 and found[key]["source"] == "typical"
+        assert body["adjacent_satellites"] == []
 
-    def test_a_small_dish_discriminates_less_than_a_large_one(self, client):
-        values = {}
-        for dish in (0.6, 1.2, 2.4, 3.7):
+    def test_it_does_not_depend_on_the_dish_or_the_transponder(self, client):
+        for dish in (0.6, 3.7):
             data = minimal()
             data["downlink"]["site"]["antenna_diameter_m"] = dish
-            values[dish] = assumptions(post(client, data))["downlink.interference.adjacent_satellite"]["value"]
-        assert values[0.6] < values[1.2] < values[2.4] < values[3.7]
-        assert values[3.7] - values[0.6] > 10.0
-
-    def test_a_wider_transponder_means_a_lower_density_per_hertz(self, client):
-        # плотность Csat/ASIo = 10·lg(полоса соседа) + подавление: вдвое шире транспондер — на 3 дБ выше (и помеха на Гц слабее)
-        narrow, wide = minimal(), minimal()
-        narrow["satellite"]["transponder"]["bandwidth_mhz"] = 36.0
-        wide["satellite"]["transponder"]["bandwidth_mhz"] = 72.0
-        a = assumptions(post(client, narrow))["uplink.interference.adjacent_satellite"]["value"]
-        b = assumptions(post(client, wide))["uplink.interference.adjacent_satellite"]["value"]
-        assert b - a == pytest.approx(3.0, abs=0.05)
+            data["satellite"]["transponder"]["bandwidth_mhz"] = 72.0
+            assert assumptions(post(client, data))["downlink.interference.adjacent_satellite"]["value"] == 100.0
 
     def test_it_costs_power(self, client):
         with_asi = post(client, minimal())["station_power"]["hpa_power_w"]
@@ -598,15 +577,9 @@ class TestAdjacentSatelliteDefault:
         data["uplink"]["interference"] = {"adjacent_satellite_dbhz": 108.0}
         found = assumptions(post(client, data))
         assert "uplink.interference.adjacent_satellite" not in found  # введено пользователем
-        assert found["downlink.interference.adjacent_satellite"]["source"] == "computed"  # у другого участка — типовые соседи
+        assert found["downlink.interference.adjacent_satellite"]["value"] == 100.0  # у другого участка — типовое
 
-    def test_nothing_is_assumed_when_both_densities_are_typed(self, client):
-        data = minimal()
-        data["uplink"]["interference"] = data["downlink"]["interference"] = {"adjacent_satellite_dbhz": 105.0}
-        body = post(client, data)
-        assert body["adjacent_satellites"] == [] and "adjacent_satellites.typical" not in assumptions(body)
-
-    def test_listed_neighbours_replace_them(self, client):
+    def test_listed_neighbours_replace_it(self, client):
         data = minimal()
         data["adjacent_satellites"] = [{"longitude_deg": 45.0}]
         body = post(client, data)
@@ -614,15 +587,78 @@ class TestAdjacentSatelliteDefault:
         assert "uplink.interference.adjacent_satellite" not in found and "adjacent_satellites.typical" not in found
         assert [n["nominal"] for n in body["adjacent_satellites"]] == [False]
 
-    def test_none_switches_them_off(self, client):
+    def test_none_switches_it_off(self, client):
         data = minimal()
         data["uplink"]["interference"] = data["downlink"]["interference"] = {"none": True}
         body = post(client, data)
         assert body["cases"][0]["downlink"]["interference"]["adjacent_satellite_db"] is None
         assert body["adjacent_satellites"] == [] and assumptions(body)["downlink.interference"]["source"] == "not_accounted"
 
+
+class TestTypicalNeighboursOnRequest:
+    """`typical_neighbours: true`: two typical neighbours at ±2° (the standard orbital spacing); their interference follows from the antenna."""
+
+    @staticmethod
+    def requested():
+        return minimal() | {"typical_neighbours": True}
+
+    def test_two_typical_neighbours_are_listed_in_the_report(self, client):
+        body = post(client, self.requested())
+        names = [n["name"] for n in body["adjacent_satellites"]]
+        assert names == ["−2° (типовой сосед)", "+2° (типовой сосед)"]
+        assert all(n["nominal"] for n in body["adjacent_satellites"])
+        longitudes = sorted(n["longitude_deg"] for n in body["adjacent_satellites"])
+        assert longitudes == [pytest.approx(40.0), pytest.approx(44.0)]  # спутник на 42°E
+
+    def test_the_typical_density_follows_the_carrier_like_the_others(self, client):
+        body = post(client, single_carrier(self.requested()))
+        clear = body["cases"][0]
+        nb = 10 * math.log10(body["space_segment"]["symbol_rate_msps"] * 1e6)
+        found = assumptions(body)
+        up, down = found["uplink.interference.adjacent_satellite"]["value"], found["downlink.interference.adjacent_satellite"]["value"]
+        assert clear["uplink"]["interference"]["adjacent_satellite_db"] == pytest.approx(up - nb - clear["uplink"]["ibo_per_carrier_db"], abs=0.02)
+        assert clear["downlink"]["interference"]["adjacent_satellite_db"] == pytest.approx(down - nb - clear["downlink"]["obo_per_carrier_db"], abs=0.02)
+
+    def test_a_small_dish_discriminates_less_than_a_large_one(self, client):
+        values = {}
+        for dish in (0.6, 1.2, 2.4, 3.7):
+            data = self.requested()
+            data["downlink"]["site"]["antenna_diameter_m"] = dish
+            values[dish] = assumptions(post(client, data))["downlink.interference.adjacent_satellite"]["value"]
+        assert values[0.6] < values[1.2] < values[2.4] < values[3.7]
+        assert values[3.7] - values[0.6] > 10.0
+
+    def test_a_wider_transponder_means_a_lower_density_per_hertz(self, client):
+        # плотность Csat/ASIo = 10·lg(полоса соседа) + подавление: вдвое шире транспондер — на 3 дБ выше (и помеха на Гц слабее)
+        narrow, wide = self.requested(), self.requested()
+        narrow["satellite"]["transponder"]["bandwidth_mhz"] = 36.0
+        wide["satellite"]["transponder"]["bandwidth_mhz"] = 72.0
+        a = assumptions(post(client, narrow))["uplink.interference.adjacent_satellite"]["value"]
+        b = assumptions(post(client, wide))["uplink.interference.adjacent_satellite"]["value"]
+        assert b - a == pytest.approx(3.0, abs=0.05)
+
+    def test_a_typed_density_replaces_it_on_that_leg_only(self, client):
+        data = self.requested()
+        data["uplink"]["interference"] = {"adjacent_satellite_dbhz": 108.0}
+        found = assumptions(post(client, data))
+        assert "uplink.interference.adjacent_satellite" not in found  # введено пользователем
+        assert found["downlink.interference.adjacent_satellite"]["source"] == "computed"  # у другого участка — типовые соседи
+
+    def test_nothing_is_assumed_when_both_densities_are_typed(self, client):
+        data = self.requested()
+        data["uplink"]["interference"] = data["downlink"]["interference"] = {"adjacent_satellite_dbhz": 105.0}
+        body = post(client, data)
+        assert body["adjacent_satellites"] == [] and "adjacent_satellites.typical" not in assumptions(body)
+
+    def test_listed_neighbours_replace_them(self, client):
+        data = self.requested()
+        data["adjacent_satellites"] = [{"longitude_deg": 45.0}]
+        body = post(client, data)
+        assert "adjacent_satellites.typical" not in assumptions(body)
+        assert [n["nominal"] for n in body["adjacent_satellites"]] == [False]
+
     def test_the_longitude_wraps_around(self, client):
-        data = minimal()
+        data = self.requested()
         data["satellite"]["longitude_deg"] = 179.0
         data["uplink"]["site"] |= {"longitude_deg": 150.0, "latitude_deg": 40.0}
         data["downlink"]["site"] |= {"longitude_deg": 150.0, "latitude_deg": 40.0}

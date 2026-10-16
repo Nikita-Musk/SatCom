@@ -21,6 +21,7 @@ def automatic(budget_data):
     t = budget_data["satellite"]["transponder"]
     for key in ("ibo_total_db", "obo_total_db", "c_over_im_db"):
         t.pop(key)
+    t["balanced"] = True  # these tests are about the operating point that follows the link (it is not the default)
     return budget_data
 
 
@@ -260,9 +261,15 @@ class TestSingleOrSharedDecidedByTheBand:
 
 
 class TestDefaultPointOfASharedTransponder:
-    """The point follows the link; OBO 6 dB is its deepest limit; the fixed methodology point on request."""
+    """The default is the fixed methodology point, as in SatMaster; the point that follows the link (OBO 6 dB deepest) on request."""
 
-    def test_the_default_does_not_depend_on_a_fixed_pair(self, client, demanding):
+    def test_by_default_the_point_is_the_fixed_one_of_the_methodology(self, client, demanding):
+        del demanding["satellite"]["transponder"]["balanced"]
+        demanding["satellite"]["transponder"]["carriers"] = 4
+        d = post(client, demanding)["derived"]
+        assert (d["transponder_obo_db"], d["transponder_backoff_source"]) == (3.0, "typical")
+
+    def test_the_point_that_follows_the_link_does_not_depend_on_a_fixed_pair(self, client, demanding):
         demanding["satellite"]["transponder"]["carriers"] = 4
         d = post(client, demanding)["derived"]
         assert d["transponder_backoff_source"] == "balanced" and abs(d["transponder_obo_db"] - 3.0) > 0.05
@@ -293,15 +300,21 @@ class TestDefaultPointOfASharedTransponder:
         d = post(client, automatic)["derived"]
         assert (d["transponder_ibo_db"], d["transponder_obo_db"], d["transponder_backoff_source"]) == (2.5, 1.0, "modcod")
 
-    def test_a_lone_carrier_does_not_get_the_shared_point(self, client, automatic):
+    def test_a_lone_carrier_that_follows_the_link_does_not_get_the_shared_point(self, client, automatic):
         automatic["carrier"]["information_rate_mbps"] = 41.0
         d = post(client, automatic)["derived"]
         assert d["transponder_ibo_db"] != 5.0 and d["transponder_backoff_source"] == "spare_power"
 
-    def test_the_power_balance_is_the_default(self, client, demanding):
+    def test_the_power_balance_is_there_when_the_point_follows_the_link(self, client, demanding):
         demanding["satellite"]["transponder"]["carriers"] = 4
         ss = post(client, demanding)["space_segment"]
         assert ss["power_used_pct"] == pytest.approx(ss["bandwidth_used_pct"], abs=0.05)
+
+    def test_by_default_peb_follows_the_link_and_is_not_equal_to_bw(self, client, demanding):
+        del demanding["satellite"]["transponder"]["balanced"]
+        demanding["satellite"]["transponder"]["carriers"] = 4
+        ss = post(client, demanding)["space_segment"]
+        assert abs(ss["power_used_pct"] - ss["bandwidth_used_pct"]) > 1.0
 
     def test_without_the_balance_the_demanding_link_overloads_the_fixed_point(self, client, demanding):
         demanding["downlink"]["site"]["antenna_diameter_m"] = 1.2

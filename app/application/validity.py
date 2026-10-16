@@ -14,6 +14,8 @@ from app.application.auto_inputs import Assumption
 from app.calculations.cn import combine_cn_db
 from app.calculations.constants import C_OVER_IM_BY_IBO, GROUND_NOISE_AT_ZERO_EFFICIENCY_K
 from app.calculations.multi_carrier import c_over_im_at_ibo_db
+from app.calculations.station_typical import measured_hpa_output_backoff_db
+from app.domain.adjacent_satellite import NOMINAL_ORBITAL_SPACING_DEG, AdjacentSatellite, assess, combined_density_dbhz
 from app.domain.carrier_budget import BudgetResult, CarrierBudget
 
 Severity = Literal["info", "warning"]
@@ -33,6 +35,9 @@ IM_RAIN_EFFECT_WARNING_DB = 1.0
 LONE_CARRIER_IM_EFFECT_NOTE_DB = 0.3
 LONE_CARRIER_IM_EFFECT_WARNING_DB = 1.0
 
+
+# Типовая плотность Csat/ASIo (SatMaster, методика) и на сколько дБ расчёт по диаграмме антенны должен от неё отличаться, чтобы это сказать
+TYPICAL_ASI_NOTE_DB = 3.0
 
 # Код пояснения «требуемый Es/No недостижим ни при какой мощности uplink»: по нему сеть отсеивает такой ModCod
 UNREACHABLE_NOTE_CODE = "link.unreachable"
@@ -83,10 +88,44 @@ def _unreachable_note(result: BudgetResult) -> ValidityNote:
     )
 
 
+def _typical_asi_note(budget: CarrierBudget, keys: dict[str, Assumption]) -> ValidityNote | None:
+    """The typical Csat/ASIo (100 dB·Hz, SatMaster's) against the two neighbours at ±2° with the pattern of the station antennas."""
+    legs = [leg for leg in ("uplink", "downlink") if keys.get(f"{leg}.interference.adjacent_satellite") is not None and keys[f"{leg}.interference.adjacent_satellite"].source == "typical"]
+    if not legs:
+        return None
+    sites = (budget.uplink.site, budget.downlink.site)
+    own = budget.satellite_longitude_deg
+    bandwidth = budget.transponder.bandwidth
+    assessed = [
+        assess(AdjacentSatellite(name="typical", longitude_deg=(own + sign * NOMINAL_ORBITAL_SPACING_DEG + 180.0) % 360.0 - 180.0, nominal=True), sites[0], sites[1], own, bandwidth)
+        for sign in (-1, 1)
+    ]
+    calculated = {
+        "uplink": combined_density_dbhz([a.uplink.density_dbhz for a in assessed]),
+        "downlink": combined_density_dbhz([a.downlink.density_dbhz for a in assessed]),
+    }
+    typical = {leg: float(keys[f"{leg}.interference.adjacent_satellite"].value or 0.0) for leg in legs}
+    off = {leg: calculated[leg] - typical[leg] for leg in legs if math.isfinite(calculated[leg])}
+    worst = min(off.values(), default=0.0)
+    if worst > -TYPICAL_ASI_NOTE_DB:
+        return None
+    shown = ", ".join(f"{leg} {calculated[leg]:.0f}" for leg in off)
+    return ValidityNote(
+        "interference.adjacent_satellite_typical",
+        "warning" if worst <= -2 * TYPICAL_ASI_NOTE_DB else "info",
+        f"Csat/ASIo взято типовым {next(iter(typical.values())):g} дБ·Гц, как у SatMaster (оно соответствует антенне около 2.4 м). Для ваших антенн два соседа на ±2° "
+        f"по диаграмме S.580-6 дали бы {shown} дБ·Гц, то есть помех от соседних спутников больше примерно на {-worst:.0f} дБ и мощность HPA выше. "
+        "Включите «считать двух типовых соседей на ±2° по диаграмме», перечислите соседей или введите Csat/ASIo по данным оператора.",
+    )
+
+
 def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tuple[Assumption, ...]) -> list[ValidityNote]:
     """The notes about the limits of the result, most important first."""
     notes: list[ValidityNote] = []
     keys = {a.key: a for a in assumptions}
+    asi_note = _typical_asi_note(budget, keys)
+    if asi_note is not None:
+        notes.append(asi_note)
 
     if result.sizing_unreachable:
         notes.append(_unreachable_note(result))
@@ -148,6 +187,20 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
                     "а не паспорт вашего транспондера. Для точного расчёта задайте IBO, OBO и C/IM по данным оператора.",
                 )
             )
+    # --- выходной back-off HPA станции для 16APSK и выше ---
+    modcod = budget.carrier.modcod
+    extra_db = measured_hpa_output_backoff_db(modcod.modulation, modcod.fec_rate)
+    if budget.uplink.hpa_backoff_is_typical and extra_db > 0:
+        notes.append(
+            ValidityNote(
+                "uplink.hpa_backoff_modcod",
+                "info",
+                f"Выходной back-off HPA станции взят типовым по методике ({budget.uplink.hpa_output_backoff_db:g} дБ), как у SatMaster, для любого ModCod. "
+                f"{modcod.modulation} на TWTA обычно требует около {extra_db:.1f} дБ (замеры EBU, Technical Review 2007): с таким back-off мощность HPA "
+                f"была бы {result.station_power.hpa_power_w * 10 ** (extra_db / 10):.1f} Вт вместо {result.station_power.hpa_power_w:.1f} Вт. "
+                "Задайте HPA output back-off, чтобы учесть.",
+            )
+        )
     if backoff.source == "balanced":
         notes.append(
             ValidityNote(

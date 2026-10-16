@@ -12,7 +12,7 @@ describe('toBudgetRequest', () => {
     expect(r.satellite.transponder.obo_total_db).toBeUndefined()
     expect(r.carrier.information_rate_mbps).toBe(10)
     expect(r.availability).toEqual({ overall_pct: 99.5, uplink_pct: undefined })
-    expect(r.rainfall_map).toBe('ITU-R P.837-7')
+    expect(r.rainfall_map).toBe('ITU-R P.837-6')  // the map SatMaster Pro uses
   })
 
   it('sizes the uplink power by default', () => {

@@ -192,11 +192,11 @@ function DensityFields({ title, value, onChange }: { title: string; value: Densi
       <legend>{title}</legend>
       <p className="hint">
         Пусто — AUTO: типовые значения методики (соседний канал 142, кросс-поляризация / совмещённый канал 106 в Ku и 96 в C; значения даны для линии вверх,
-        для линии вниз взяты те же). Соседние спутники считаются по списку соседей, без него не учитываются.
+        для линии вниз взяты те же). Соседние спутники: 100 дБ·Гц, как у SatMaster, либо по списку соседей.
       </p>
       <CheckboxField label="Не учитывать помехи соседнего и совмещённого канала (вместо типовых значений)" checked={value.none} onChange={(none) => onChange({ ...value, none })} />
       <NumberField label="Csat/ACIo (соседний канал)" unit="дБ·Гц" hint="AUTO: 142" {...text('adjacent_channel_dbhz')} />
-      <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" hint="AUTO: по соседним спутникам или не учитывается" {...text('adjacent_satellite_dbhz')} />
+      <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" hint="AUTO: 100 дБ·Гц, как у SatMaster; при перечисленных соседях — по ним" {...text('adjacent_satellite_dbhz')} />
       <NumberField label="Csat/CCIo (кросс-поляризация / совмещённый канал, XPIo)" unit="дБ·Гц" hint="AUTO: 106 в Ku, 96 в C" {...text('co_channel_dbhz')} />
     </fieldset>
   )
@@ -260,11 +260,16 @@ function NeighbourFields(props: BaseProps) {
     <fieldset className="card">
       <legend>Соседние спутники и повторное использование частот</legend>
       <p className="hint">
-        Пусто — AUTO: два типовых соседа на ±2° (стандартное разнесение GEO) сети того же класса, что наша (та же мощность и полоса,
-        та же полоса частот и поляризация); их Csat/ASIo считается по диаграмме каждой антенны (чем меньше антенна, тем хуже подавление)
-        и по полосе транспондера. Для каждого перечисленного соседа программа сама находит угол между спутниками со станции,
-        подавление антенной станции (Uplink и Downlink отдельно) и добавляет Csat/ASIo в бюджет вместо типовых соседей.
+        Пусто — AUTO: Csat/ASIo 100 дБ·Гц, как у SatMaster Pro (поле Csat/ASIo в данных станции задаёт своё значение). Для каждого перечисленного
+        соседа программа сама находит угол между спутниками со станции, подавление антенной станции (Uplink и Downlink отдельно)
+        и добавляет Csat/ASIo в бюджет вместо 100 дБ·Гц. Галочка ниже — два типовых соседа на ±2° (стандартное разнесение GEO) сети того
+        же класса, что наша: их Csat/ASIo считается по диаграмме каждой антенны (чем меньше антенна, тем хуже подавление) и по полосе транспондера.
       </p>
+      <CheckboxField
+        label="Вместо 100 дБ·Гц считать двух типовых соседей на ±2° по диаграмме антенны (для антенн крупнее 2.4 м даёт меньше помех, чем SatMaster)"
+        checked={form.typical_neighbours}
+        onChange={(typical_neighbours) => update({ typical_neighbours })}
+      />
       <NeighbourCandidates form={form} onAdd={(candidate) => update({ neighbours: [...form.neighbours, neighbourFromCandidate(candidate)] })} />
       {form.neighbours.map((n, index) => (
         <div key={index} className="neighbour">
@@ -518,7 +523,7 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           <NumberField label="Input back-off total" unit="дБ" hint="AUTO: подбирается по линии (доля мощности несущей = доле её полосы); не глубже OBO 6 дБ и не ближе к насыщению, чем допускает ModCod" {...flat(props, 'ibo_total_db')} />
           <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по характеристике усилителя из IBO — как у SatMaster Pro, по типу усилителя и числу несущих (одна, две, три и больше). При OBO 3 дБ и трёх и более несущих IBO: TWTA 6.29, LTWTA 4.48, SSPA 3.32. Не глубже 6 дБ" {...flat(props, 'obo_total_db')} />
           <CheckboxField
-            label="Подбирать рабочую точку транспондера по линии (доля мощности = доле полосы, PEB = BW); снять — фиксированная точка: OBO 3 дБ и IBO по характеристике усилителя (три и больше несущих: TWTA 6.29, LTWTA 4.48, SSPA 3.32) при нескольких несущих, точка ModCod при одной"
+            label="Подбирать рабочую точку транспондера по линии (доля мощности = доле полосы, PEB всегда равен BW). Снято (по умолчанию) — как в SatMaster: OBO 3 дБ и IBO по характеристике усилителя (три и больше несущих: TWTA 6.29, LTWTA 4.48, SSPA 3.32) при нескольких несущих, точка ModCod при одной; PEB тогда зависит от линии"
             checked={form.balanced}
             onChange={(balanced) => update({ balanced })}
           />

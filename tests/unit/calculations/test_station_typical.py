@@ -12,6 +12,7 @@ from app.calculations.station_typical import (
     typical_antenna_efficiency,
     typical_co_channel_dbhz,
     typical_coupling_loss_db,
+    measured_hpa_output_backoff_db,
     typical_hpa_output_backoff_db,
     typical_lnb_noise_figure_db,
 )
@@ -136,8 +137,14 @@ class TestHpaOutputBackoff:
         assert typical_hpa_output_backoff_db(1, "8PSK", "3/4") == 0.0
         assert typical_hpa_output_backoff_db(3, "QPSK", "3/4") == 1.0
 
-    def test_16apsk_and_higher_need_more(self):
-        assert typical_hpa_output_backoff_db(1, "16APSK", "3/4") == pytest.approx(1.6)
-        assert typical_hpa_output_backoff_db(1, "32APSK", "3/4") == pytest.approx(3.2)
-        assert typical_hpa_output_backoff_db(2, "16APSK", "3/4") == pytest.approx(2.6)
-        assert typical_hpa_output_backoff_db(1, "256APSK", "3/4") > 3.2
+    def test_the_typical_value_is_the_same_for_every_modcod_as_in_satmaster(self):
+        assert typical_hpa_output_backoff_db(1, "16APSK", "3/4") == 0.0
+        assert typical_hpa_output_backoff_db(1, "32APSK", "3/4") == 0.0
+        assert typical_hpa_output_backoff_db(2, "16APSK", "3/4") == 1.0
+
+    def test_what_16apsk_and_higher_need_on_a_twta_is_only_reported(self):
+        assert measured_hpa_output_backoff_db("QPSK", "3/4") == 0.0
+        assert measured_hpa_output_backoff_db("8PSK", "3/4") == 0.0
+        assert measured_hpa_output_backoff_db("16APSK", "3/4") == pytest.approx(1.6)
+        assert measured_hpa_output_backoff_db("32APSK", "3/4") == pytest.approx(3.2)
+        assert measured_hpa_output_backoff_db("256APSK", "3/4") > 3.2
