@@ -25,7 +25,7 @@ from app.application.network_links import link_request
 from app.calculations.multi_carrier import PLANNED_OBO_CEILING_DB, SHARED_TRANSPONDER_OBO_DB
 from app.domain.waveform import ModCod
 from app.schemas.budget import BudgetRequest, BudgetResponse, TransponderParams, ValidityNoteDto
-from app.schemas.network import NetworkRequest, NetworkResponse, NetworkRow, TransponderTotals
+from app.schemas.network import NetworkRequest, NetworkResponse, NetworkRow, NetworkStationParams, TransponderTotals
 
 OBO_FLOOR_DB = 1.0  # the highest drive of a shared transponder (the amplifier law is measured from OBO 1 dB)
 POWER_TOLERANCE = 0.01  # the carriers take the PEB budget within 1 %
@@ -35,6 +35,7 @@ FULL = 1.0 + 1e-4
 MAX_SOLVER_STEPS = 8
 EXHAUSTIVE_LIMIT = 400_000  # combinations of ModCods examined one by one
 UNIT_LOAD = 0.3  # task fill: first guess of the load, share of the free band (only the ModCods and the scale follow from it)
+LIMIT_TOLERANCE = 1.005  # the fast budgets are a little above the exact ones: the limit is applied with this margin
 PRUNE = 5.0  # a ModCod that needs more than this many times the PEB budget for one carrier is out, and every higher one with it
 
 
@@ -77,6 +78,13 @@ class _Calculation:
         self.typed = transponder.obo_total_db is not None or transponder.ibo_total_db is not None
         self.shared = self.carriers > 1
         self.fixed_point = self.typed or not self.shared
+        # BUC power limits steer only the choice: of a sized station, and only where the program picks the ModCod
+        self.limits: list[float | None] = [
+            self._source(i).max_hpa_power_w if self._sized_station(i) and self.links[i].carrier.modulation is None else None for i in range(self.n)
+        ]
+        self.rate_limits: list[float | None] = [self._source(i).max_hpa_power_w if self._sized_station(i) else None for i in range(self.n)]
+        self.least_power: dict[int, float] = {}
+        self.apply_limits = True
 
     # --- single budgets ------------------------------------------------------------------
 
@@ -97,9 +105,11 @@ class _Calculation:
                 self.cache[key] = None
         return self.cache[key]
 
+    def _source(self, i: int) -> NetworkStationParams:
+        return next(s for s in self.network.stations if s.name == self.links[i].source)
+
     def _sized_station(self, i: int) -> bool:
-        source = next(s for s in self.network.stations if s.name == self.links[i].source)
-        return source.hpa_power_w is None
+        return self._source(i).hpa_power_w is None
 
     def _budget(self, i: int, modcod: ModCod, rate: float, obo_db: float | None, split: float | None = None) -> BudgetRequest:
         return link_request(self.network, self.links[i], (modcod.modulation, modcod.fec_rate), self._transponder(obo_db), rate, split)
@@ -146,6 +156,11 @@ class _Calculation:
                 if "cannot be reached" in self.last_error and any(math.isfinite(v) for v in peb[:j]):
                     break  # the power needed only grows with the efficiency: no higher ModCod can close the link either
                 continue
+            hpa = response.station_power.hpa_power_w
+            self.least_power[i] = min(hpa, self.least_power.get(i, math.inf))
+            limit = self.limits[i] if self.apply_limits else None
+            if limit is not None and hpa > limit * LIMIT_TOLERANCE:
+                continue  # this station cannot send that much: the ModCod is out of the choice
             bandwidth[j] = response.space_segment.allocated_bandwidth_mhz
             peb[j] = response.space_segment.power_equivalent_bandwidth_mhz
             if peb[j] > PRUNE * self.free_mhz:
@@ -164,6 +179,13 @@ class _Calculation:
             [j for j in range(len(t.candidates)) if math.isfinite(t.peb_mhz[j]) and math.isfinite(t.bandwidth_mhz[j])] for t in tables
         ]
         for i, indices in enumerate(feasible):
+            limit = self.limits[i] if self.apply_limits else None
+            if not indices and limit is not None and self.least_power.get(i, math.inf) > limit * LIMIT_TOLERANCE:
+                link = self.links[i]
+                raise ValueError(
+                    f"The direction {link.source} → {link.destination} needs at least {self.least_power[i]:.1f} W of HPA power with any ModCod, "
+                    f"the BUC limit of {link.source} is {limit:g} W: raise the limit or lower the rate"
+                )
             if not indices:
                 raise ValueError(
                     f"No ModCod closes the direction {self.links[i].source} → {self.links[i].destination} at this rate and availability"
@@ -272,19 +294,34 @@ class _Calculation:
         return transponder.obo_total_db if transponder.obo_total_db is not None else SHARED_TRANSPONDER_OBO_DB
 
     def plan(self, rates: list[float]) -> _Point:
+        """
+        ModCods and operating point. The BUC limits are applied from the second pass on: the power a station needs depends on the back-off
+        of the transponder, so the limit is checked at the back-off that was found, not at the reference one.
+        """
         reference = self._reference_obo()
+        limited = any(limit is not None for limit in self.limits) and not self.fixed_point
+        self.apply_limits = not limited
         point: _Point | None = None
-        for _ in range(3):
+        for _ in range(4):
+            self.least_power.clear()
             chosen = self._choose(rates, reference)
             point = self._operating_point(chosen, rates)
-            if self.fixed_point or abs(point.obo_db - (reference or 0.0)) <= 0.3:
+            moved = not self.fixed_point and abs(point.obo_db - (reference or 0.0)) > 0.3
+            if self.apply_limits and not moved:
                 break
-            reference = point.obo_db  # the ModCods were chosen at another back-off: choose again at the one that was found
-            self.notes.append(f"ModCods chosen again at the operating point found (OBO {point.obo_db:.1f} dB)")
+            if moved:
+                reference = point.obo_db  # the ModCods were chosen at another back-off: choose again at the one that was found
+                self.notes.append(f"ModCods chosen again at the operating point found (OBO {point.obo_db:.1f} dB)")
+            self.apply_limits = True
         assert point is not None
         return self._exact_point(point, rates)
 
     # --- task: only the free band is given -----------------------------------------------
+
+    def _limit_ratio(self, responses: list[BudgetResponse]) -> float:
+        """The largest share of its BUC limit a station uses (0 when no station has a limit)."""
+        ratios = [r.station_power.hpa_power_w / limit for r, limit in zip(responses, self.rate_limits, strict=True) if limit is not None]
+        return max(ratios, default=0.0)
 
     def _fraction(self, responses: list[BudgetResponse]) -> tuple[float, float]:
         band = sum(r.space_segment.allocated_bandwidth_mhz for r in responses) / self.free_mhz
@@ -303,34 +340,48 @@ class _Calculation:
         floor = None if self.fixed_point else OBO_FLOOR_DB
         rates = unit
         point: _Point | None = None
-        for _ in range(2):
+        previous: list[tuple[str, str]] | None = None
+        for _ in range(3):
             chosen = self._choose(rates, reference)
+            signature = [(m.modulation, m.fec_rate) for m in chosen]
+            if signature == previous:
+                break
+            previous = signature
             at_floor = self._sized(chosen, unit, floor, exact=False)
             point = self._operating_point(chosen, unit)
             if at_floor is None:
                 raise ValueError(self.last_error)
             band, _ = self._fraction(point.responses)
-            scale = 0.995 * min(1.0 / band, 1.0 / max(at_floor[1], 1e-9))
+            unit_limit = self._limit_ratio(at_floor[0])
+            scale = 0.995 * min(1.0 / band, 1.0 / max(at_floor[1], 1e-9), 1.0 / unit_limit if unit_limit > 0 else math.inf)
             rates = [r * scale for r in unit]
+            hpa = 0.0
             for _ in range(6):
                 point = self._operating_point(chosen, rates)
                 band, power = self._fraction(point.responses)
-                if point.kind == "power_limited":
+                hpa = self._limit_ratio(point.responses)
+                if hpa > 1.0:
+                    factor = 0.995 / hpa
+                elif point.kind == "power_limited":
                     factor = 0.995 / power
                 elif band > 1.0:
                     factor = 0.9975 / band
-                elif band >= 0.995 or (power >= 0.995 and (point.obo_db <= OBO_FLOOR_DB + 0.05 or self.fixed_point)):
+                elif band >= 0.995 or hpa >= 0.995 or (power >= 0.995 and (point.obo_db <= OBO_FLOOR_DB + 0.05 or self.fixed_point)):
                     break
                 else:
                     sized = self._sized(chosen, rates, floor, exact=False)
-                    factor = min(0.9975 / band, 0.9975 / max(sized[1] if sized else math.inf, 1e-9))
+                    factor = min(0.9975 / band, 0.9975 / max(sized[1] if sized else math.inf, 1e-9), 0.9975 / hpa if hpa > 0 else math.inf)
                     if factor <= 1.002:
                         break
                 rates = [r * factor for r in rates]
-            if self.fixed_point or reference is None or abs(point.obo_db - reference) <= 0.3:
+            moved = not (self.fixed_point or reference is None or abs(point.obo_db - reference) <= 0.3)
+            if not moved and hpa < 0.9:
                 break
-            reference = point.obo_db
-            self.notes.append(f"ModCods chosen again at the operating point found (OBO {point.obo_db:.1f} dB)")
+            # the ModCods were chosen at another back-off or without the BUC limit biting: choose again at the rates found
+            reference = point.obo_db if moved else reference
+            self.notes.append(
+                f"ModCods chosen again at the operating point found (OBO {point.obo_db:.1f} dB)" if moved else "ModCods chosen again under the BUC power limit"
+            )
         assert point is not None
         point = self._exact_point(point, rates)
         self.notes.append(
@@ -359,6 +410,7 @@ class _Calculation:
                     antennas_m=f"{source.antenna_diameter_m:g} → {destination.antenna_diameter_m:g}",
                     overall_availability_pct=sp.overall_availability_pct,
                     hpa_power_w=response.station_power.hpa_power_w,
+                    hpa_limit_w=source.max_hpa_power_w,
                     effective_sfd_dbw_m2=response.derived.effective_sfd_dbw_m2,
                     allocated_bandwidth_mhz=sp.allocated_bandwidth_mhz,
                     peb_mhz=sp.power_equivalent_bandwidth_mhz,
@@ -375,12 +427,25 @@ class _Calculation:
                 ValidityNoteDto(code=f"{direction}:{note.code}", severity=note.severity, message=f"{direction}: {note.message}")
                 for note in response.validity
             )
+            if source.max_hpa_power_w is not None and response.station_power.hpa_power_w > source.max_hpa_power_w * 1.0005:
+                validity.append(
+                    ValidityNoteDto(
+                        code=f"{direction}:hpa_limit",
+                        severity="warning",
+                        message=(
+                            f"{direction}: the HPA power {response.station_power.hpa_power_w:.1f} W exceeds the BUC limit of {link.source} "
+                            f"({source.max_hpa_power_w:g} W). The limit steers only the choice; this ModCod or power was given, so it is calculated as it is"
+                        ),
+                    )
+                )
         used_bw = sum(r.space_segment.allocated_bandwidth_mhz for r in point.responses)
         used_peb = sum(r.space_segment.power_equivalent_bandwidth_mhz for r in point.responses)
         bw_pct = used_bw / self.free_mhz * 100.0
         peb_pct = used_peb / self.free_mhz * 100.0
         larger = max(bw_pct, peb_pct)
         limited_by = "Balanced" if larger <= 0 or abs(bw_pct - peb_pct) <= BALANCE_TOLERANCE * larger else ("Bandwidth" if bw_pct > peb_pct else "Power")
+        if network.task == "fill_transponder" and self._limit_ratio(point.responses) >= 0.99 and larger < 98.5:
+            limited_by = "BUC"  # the rates stop at the power limit of a station while the transponder still has band and power
         first = point.responses[0]
         totals = TransponderTotals(
             carriers=len(point.responses),

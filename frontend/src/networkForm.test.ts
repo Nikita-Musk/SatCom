@@ -81,6 +81,19 @@ describe('the standards and the free band', () => {
   })
 })
 
+describe('the BUC power limit', () => {
+  it('is sent when typed and left out when empty', () => {
+    expect(toNetworkRequest(defaultNetworkForm).stations[0].max_hpa_power_w).toBeUndefined()
+    const limited = toNetworkRequest(form({ stations: [{ ...defaultNetworkForm.stations[0], max_hpa_power_w: '50' }, defaultNetworkForm.stations[1]] }))
+    expect(limited.stations[0].max_hpa_power_w).toBe(50)
+    expect(limited.stations[1].max_hpa_power_w).toBeUndefined()
+  })
+
+  it('names the field when it is not a number', () => {
+    expect(() => toNetworkRequest(form({ stations: [{ ...defaultNetworkForm.stations[0], max_hpa_power_w: 'x' }, defaultNetworkForm.stations[1]] }))).toThrow('Лимит мощности BUC (A)')
+  })
+})
+
 describe('splitModcod', () => {
   it('splits "QPSK 3/4" and the S2X names with a suffix', () => {
     expect(splitModcod('QPSK 3/4')).toEqual({ modulation: 'QPSK', fec_rate: '3/4' })

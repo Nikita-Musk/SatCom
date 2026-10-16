@@ -52,6 +52,12 @@ function StationFields({
         <summary>Дополнительно (иначе AUTO)</summary>
         <ChoiceField label="Тип станции" value={station.station_type} choices={STATION_TYPE_CHOICES} autoLabel="AUTO (VSAT)" onChange={(v) => onChange({ ...station, station_type: v })} />
         <NumberField label="Мощность HPA (BUC)" unit="Вт" hint="Пусто — мощность подбирается минимальной; задана — считается запас" {...text('hpa_power_w')} />
+        <NumberField
+          label="Лимит мощности BUC"
+          unit="Вт"
+          hint="Влияет только на подбор: ModCod и скорости выбираются так, чтобы станция не требовала больше; на сам расчёт не влияет (заданные ModCod и мощность считаются как есть, превышение — предупреждение). Пусто — без лимита"
+          {...text('max_hpa_power_w')}
+        />
         <NumberField label="КПД антенны" hint="0…1" {...text('antenna_efficiency')} />
         <NumberField label="Coupling loss" unit="дБ" {...text('coupling_loss_db')} />
         <NumberField label="Antenna mispoint" unit="дБ" {...text('mispoint_loss_db')} />

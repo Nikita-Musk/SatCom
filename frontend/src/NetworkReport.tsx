@@ -49,7 +49,10 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
                 <td>{row.direction}</td>
                 <td>{row.antennas_m}</td>
                 <td className="num">{num(row.overall_availability_pct, 4)}</td>
-                <td className="num">{num(row.hpa_power_w)}</td>
+                <td className="num">
+                  {num(row.hpa_power_w)}
+                  {row.hpa_limit_w !== null && <span className="hint"> / limit {num(row.hpa_limit_w, 0)}</span>}
+                </td>
                 <td className="num">{num(row.effective_sfd_dbw_m2)}</td>
                 <td className="num">{num(row.allocated_bandwidth_mhz)}</td>
                 <td className="num">{num(row.peb_mhz)}</td>

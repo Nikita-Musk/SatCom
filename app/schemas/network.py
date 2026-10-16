@@ -44,6 +44,15 @@ class NetworkStationParams(BaseModel):
     polarization_tilt_deg: float | None = Field(None, ge=0, le=90)
     # transmit chain
     hpa_power_w: float | None = Field(None, gt=0, description="HPA power of the station, W; omit to size it (minimal power)")
+    max_hpa_power_w: float | None = Field(
+        None,
+        gt=0,
+        description=(
+            "Limit of the BUC / HPA power of the station, W. It steers only the CHOICE (the ModCods and the rates the program finds are the "
+            "ones this station can send), not the calculation: what is given (a ModCod, a power) is calculated as it is and a warning says "
+            "when the limit is exceeded"
+        ),
+    )
     hpa_c_over_imo_dbhz: float | None = None
     hpa_type: Literal["TWTA", "SSPA"] | None = None
     hpa_output_backoff_db: float | None = Field(None, ge=0)
@@ -165,6 +174,7 @@ class NetworkRow(BaseModel):
     antennas_m: str = Field(description="Transmit → receive antenna diameters, m, e.g. '1.2 → 0.9'")
     overall_availability_pct: float
     hpa_power_w: float = Field(description="HPA (BUC) power of the transmitting station")
+    hpa_limit_w: float | None = Field(None, description="The BUC power limit of the transmitting station, if it has one")
     effective_sfd_dbw_m2: float
     allocated_bandwidth_mhz: float
     peb_mhz: float = Field(description="Power equivalent bandwidth: the share of the transponder power the carrier takes, in MHz")
@@ -185,7 +195,9 @@ class TransponderTotals(BaseModel):
     used_bandwidth_pct: float = Field(description="Of the free band")
     used_peb_mhz: float
     used_peb_pct: float = Field(description="Of the free band: the PEB budget equals the free band in MHz")
-    limited_by: Literal["Bandwidth", "Power", "Balanced"]
+    limited_by: Literal["Bandwidth", "Power", "Balanced", "BUC"] = Field(
+        description="What limits the network: the band, the PEB (power of the transponder), both (balanced) or the BUC power limit of a station"
+    )
     ibo_db: float
     obo_db: float
     c_over_im_db: float | None = Field(description="Intermodulation of the transponder at the operating point; null for a lone carrier")

@@ -16,6 +16,7 @@ export interface NetworkStationParams {
   coupling_loss_db?: number
   mispoint_loss_db?: number
   hpa_power_w?: number
+  max_hpa_power_w?: number
   antenna_noise_temperature_k?: number
   lnb_noise_figure_db?: number
 }
@@ -65,6 +66,7 @@ export interface NetworkRow {
   antennas_m: string
   overall_availability_pct: number
   hpa_power_w: number
+  hpa_limit_w: number | null
   effective_sfd_dbw_m2: number
   allocated_bandwidth_mhz: number
   peb_mhz: number
@@ -85,7 +87,7 @@ export interface TransponderTotals {
   used_bandwidth_pct: number
   used_peb_mhz: number
   used_peb_pct: number
-  limited_by: 'Bandwidth' | 'Power' | 'Balanced'
+  limited_by: 'Bandwidth' | 'Power' | 'Balanced' | 'BUC'
   ibo_db: number
   obo_db: number
   c_over_im_db: number | null

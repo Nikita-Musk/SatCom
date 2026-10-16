@@ -376,3 +376,70 @@ class TestTheChoiceOfTheModcods:
     def test_the_carriers_may_differ_one_takes_band_the_other_power(self):
         # carrier 1: (6, 10) or (12, 4); carrier 2: (12, 8) or (6, 14): the pair (6, 10) + (12, 8) gives (18, 18), the others are worse
         assert self.chooser([[(6.0, 10.0), (12.0, 4.0)], [(12.0, 8.0), (6.0, 14.0)]]) == ["0/10", "0/10"]
+
+
+class TestTheBucLimit:
+    """The BUC power limit of a station steers the choice of the ModCods and the rates; it does not change the calculation."""
+
+    @staticmethod
+    def fill_data(limit_b=None):
+        data = network_data()
+        data["task"] = "fill_transponder"
+        data["free_bandwidth_mhz"] = 18.0
+        for link in data["links"]:
+            link["carrier"].pop("information_rate_mbps")
+        if limit_b is not None:
+            data["stations"][1]["max_hpa_power_w"] = limit_b
+        return data
+
+    def test_a_limit_that_does_not_bite_changes_nothing(self, network):
+        free = calculate(network, network_data(4.0, 2.0, obo_total_db=3.0))
+        limited_data = network_data(4.0, 2.0, obo_total_db=3.0)
+        limited_data["stations"][0]["max_hpa_power_w"] = 1000.0
+        limited = calculate(network, limited_data)
+        assert [(r.modcod, r.hpa_power_w, r.peb_mhz) for r in limited.rows] == [(r.modcod, r.hpa_power_w, r.peb_mhz) for r in free.rows]
+        assert [r.hpa_limit_w for r in limited.rows] == [1000.0, None]
+        assert not limited.validity or all("hpa_limit" not in note.code for note in limited.validity)
+
+    def test_the_limit_makes_the_program_choose_a_less_demanding_modcod_for_the_given_rate(self, network):
+        free = calculate(network, network_data(10.0, 2.0, obo_total_db=3.0))
+        limit = 0.85 * free.rows[0].hpa_power_w
+        data = network_data(10.0, 2.0, obo_total_db=3.0)
+        data["stations"][0]["max_hpa_power_w"] = limit
+        limited = calculate(network, data)
+        assert limited.rows[0].hpa_power_w <= limit * 1.006
+        assert limited.rows[0].modcod != free.rows[0].modcod
+        assert limited.rows[0].allocated_bandwidth_mhz > free.rows[0].allocated_bandwidth_mhz  # less power is paid for with more band
+        assert limited.rows[0].information_rate_mbps == 10.0 and limited.rows[0].margin_db == pytest.approx(0.0, abs=0.05)
+
+    def test_in_the_free_band_the_limit_lowers_the_rates_and_the_station_stops_at_it(self, network):
+        free = calculate(network, self.fill_data())
+        limited = calculate(network, self.fill_data(limit_b=100.0))
+        assert free.rows[1].hpa_power_w > 150.0  # without the limit the small station would need an unreal BUC
+        assert limited.rows[1].hpa_power_w <= 100.0 * 1.006
+        assert limited.rows[1].hpa_power_w >= 0.95 * 100.0
+        assert limited.rows[0].information_rate_mbps < free.rows[0].information_rate_mbps
+        assert limited.rows[0].information_rate_mbps == pytest.approx(limited.rows[1].information_rate_mbps, rel=0.01)  # the ratio of the weights
+        t = limited.transponder
+        assert t.used_bandwidth_mhz <= 18.0 + 1e-6 and t.used_peb_mhz <= 18.0 * 1.001
+
+    def test_when_no_modcod_can_do_it_the_reason_and_the_least_power_are_said(self, network):
+        data = network_data(4.0, 2.0)
+        data["stations"][0]["max_hpa_power_w"] = 0.5
+        with pytest.raises(ValueError, match=r"BUC limit of A is 0.5 W"):
+            calculate(network, data)
+
+    def test_what_is_given_is_calculated_as_it_is_and_the_excess_is_a_warning(self, network):
+        free = calculate(network, network_data(4.0, 2.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0))
+        data = network_data(4.0, 2.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0)
+        data["stations"][0]["max_hpa_power_w"] = 5.0
+        limited = calculate(network, data)
+        assert [r.hpa_power_w for r in limited.rows] == [r.hpa_power_w for r in free.rows]
+        warning = next(note for note in limited.validity if note.code == "A → B:hpa_limit")
+        assert warning.severity == "warning" and "exceeds the BUC limit of A (5 W)" in warning.message and "steers only the choice" in warning.message
+
+    def test_a_station_with_a_given_power_is_not_sized_so_its_limit_has_nothing_to_steer(self, network):
+        data = network_data(4.0, 2.0, ("QPSK", "3/4"), ("QPSK", "3/4"), obo_total_db=3.0)
+        data["stations"][0].update(hpa_power_w=60.0, max_hpa_power_w=40.0)
+        result = calculate(network, data)
+        assert result.rows[0].hpa_power_w == pytest.approx(60.0, rel=1e-6)

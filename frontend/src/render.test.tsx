@@ -769,6 +769,12 @@ describe('the network page', () => {
     expect(html).toContain('<option value="0.05">0.05</option>')
   })
 
+  it('has the BUC power limit of a station and says that it only steers the choice', () => {
+    const html = text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))
+    expect(html).toContain('Лимит мощности BUC')
+    expect(html).toContain('Влияет только на подбор')
+  })
+
   it('shows the rate for the first task and the weight for the second', () => {
     expect(text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))).toContain('Информационная скорость')
     const fill = text(renderToString(<NetworkPage form={{ ...defaultNetworkForm, task: 'fill_transponder' }} onFormChange={noop} response={null} onResponse={noop} />))
@@ -790,6 +796,12 @@ describe('the network report', () => {
     expect(html).toContain('0.9 → 1.2')
     expect(html).toContain('QPSK 2/5')
     expect(html).toContain('DVB-S2')
+  })
+
+  it('shows the BUC limit next to the HPA power of a station that has one', () => {
+    const limited = { ...network, rows: network.rows.map((row, index) => (index === 0 ? { ...row, hpa_limit_w: 100 } : row)) }
+    expect(text(renderToString(<NetworkReport response={limited} />))).toContain('/ limit 100')
+    expect(html).not.toContain('/ limit')
   })
 
   it('names the free band when the network has only a part of the transponder', () => {
