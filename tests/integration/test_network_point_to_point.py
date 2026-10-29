@@ -146,7 +146,7 @@ class TestTheBalancedOperatingPoint:
     def test_with_two_carriers_the_c_over_im_follows_the_amplifier_law(self, filled):
         # TWTA, two carriers: the law of the two-carrier class at the IBO of the point
         ibo = calculate_ibo_from_obo(filled.transponder.obo_db, "TWTA", 2)
-        assert filled.transponder.c_over_im_db == pytest.approx(c_over_im_at_ibo_db(ibo, "TWTA"), abs=0.3)
+        assert filled.transponder.c_over_im_db == pytest.approx(c_over_im_at_ibo_db(ibo, "TWTA", "Ku"), abs=0.3)
 
     def test_more_than_the_transponder_can_give_is_power_limited_and_does_not_work(self, network):
         result = calculate(network, network_data(25.0, 25.0, ("8PSK", "3/4"), ("8PSK", "3/4")))

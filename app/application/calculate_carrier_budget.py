@@ -371,7 +371,7 @@ class CalculateCarrierBudget:
 
     @staticmethod
     def _transponder_backoff(
-        tp: TransponderParams, auto: AutoInputs, carrier: CarrierSpec, rate_is_unknown: bool
+        tp: TransponderParams, auto: AutoInputs, carrier: CarrierSpec, rate_is_unknown: bool, band: str | None = None
     ) -> "TransponderPoint":
         """
         Back-off and C/IM of the transponder.
@@ -418,7 +418,7 @@ class CalculateCarrierBudget:
             if c_over_im is None and with_im:
                 reference_ibo = ibo if ibo is not None else calculate_ibo_from_obo(obo or 0.0, kind, count)
                 c_over_im = auto.pick(
-                    "transponder.c_over_im_db", None, c_over_im_at_ibo_db(reference_ibo, kind), "дБ", "computed"
+                    "transponder.c_over_im_db", None, c_over_im_at_ibo_db(reference_ibo, kind, band), "дБ", "computed"
                 )
             return TransponderPoint(ibo, obo, c_over_im, carrier_count=count)
 
@@ -429,7 +429,7 @@ class CalculateCarrierBudget:
                 if c_over_im is None and with_im:
                     point_ibo = resolve_backoff(kind, carrier.modcod, None, None, 1).ibo_db
                     c_over_im = auto.pick(
-                        "transponder.c_over_im_db", None, c_over_im_at_ibo_db(point_ibo, kind), "дБ", "computed"
+                        "transponder.c_over_im_db", None, c_over_im_at_ibo_db(point_ibo, kind, band), "дБ", "computed"
                     )
                 return TransponderPoint(None, None, c_over_im, carrier_count=1)
             # Как у SatMaster: OBO 3 дБ вводится, IBO берётся по характеристике усилителя (AUTO)
@@ -443,7 +443,7 @@ class CalculateCarrierBudget:
             )
             c_over_im = tp.c_over_im_db
             if c_over_im is None:
-                c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_ibo_db(ibo, kind), "дБ", "computed")
+                c_over_im = auto.pick("transponder.c_over_im_db", None, c_over_im_at_ibo_db(ibo, kind, band), "дБ", "computed")
             return TransponderPoint(ibo, obo, c_over_im, is_typical=True, carrier_count=count)
 
         share = 1.0 if lone else share_of_band
@@ -463,7 +463,7 @@ class CalculateCarrierBudget:
         if follows:
             auto.note(
                 "transponder.c_over_im_db",
-                "по IBO и типу усилителя, как у SatMaster Pro (LTWTA: 10.6 / 16.3 / 19.2 / 22.6 дБ при IBO 0 / 4.5 / 6.2 / 7.6 дБ)",
+                "по IBO, типу усилителя и диапазону, как у SatMaster Pro (LTWTA в C: 10.6 / 16.3 / 19.2 / 22.6 дБ при IBO 0 / 4.5 / 6.2 / 7.6 дБ; в Ku выше: 17.4 при IBO 4.5)",
                 "",
                 "typical",
             )
@@ -711,7 +711,7 @@ class CalculateCarrierBudget:
         )
         lnb_noise_figure_db, lnb_temperature_k = self._lnb(down, auto, band_down)
         rate_is_unknown = c.information_rate_mbps is None and c.symbol_rate_msps is None and c.occupied_bandwidth_mhz is None
-        point = self._transponder_backoff(tp, auto, carrier, rate_is_unknown)
+        point = self._transponder_backoff(tp, auto, carrier, rate_is_unknown, band_down)
         hpa_c_over_imo = auto.pick("uplink.hpa_c_over_imo_dbhz", up.hpa_c_over_imo_dbhz, TYPICAL_HPA_C_OVER_IMO_DBHZ, "дБ·Гц")
         carriers_per_hpa = int(auto.pick("uplink.carriers_per_hpa", up.carriers_per_hpa, 1, record=False))
         hpa_output_backoff = (
@@ -770,6 +770,7 @@ class CalculateCarrierBudget:
                 backoff_is_typical=point.is_typical,
                 balanced_floor_at_modcod=point.floor_at_modcod,
                 balanced_floor_obo_db=point.floor_obo_db,
+                c_over_im_band=band_down,
                 balanced_obo_ceiling_db=point.obo_ceiling_db,
                 carrier_count=point.carrier_count,
                 attenuator_pad_db=auto.pick("transponder.attenuator_pad_db", tp.attenuator_pad_db, 0.0, "дБ", record=False),

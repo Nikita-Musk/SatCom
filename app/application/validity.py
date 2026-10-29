@@ -12,7 +12,7 @@ from typing import Literal
 
 from app.application.auto_inputs import Assumption
 from app.calculations.cn import combine_cn_db
-from app.calculations.constants import C_OVER_IM_BY_IBO, GROUND_NOISE_AT_ZERO_EFFICIENCY_K
+from app.calculations.constants import C_OVER_IM_BY_IBO, C_OVER_IM_KU_BY_IBO, C_OVER_IM_MEASURED, GROUND_NOISE_AT_ZERO_EFFICIENCY_K
 from app.calculations.multi_carrier import c_over_im_at_ibo_db
 from app.calculations.station_typical import measured_hpa_output_backoff_db
 from app.domain.adjacent_satellite import NOMINAL_ORBITAL_SPACING_DEG, AdjacentSatellite, assess, combined_density_dbhz
@@ -214,7 +214,10 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
         )
     im = keys.get("transponder.c_over_im_db")
     if im is not None and im.value is not None and im.source in ("typical", "computed"):
-        ibos = sorted(C_OVER_IM_BY_IBO.get(kind, {}))
+        band = budget.transponder.c_over_im_band
+        measured_types = C_OVER_IM_MEASURED.get(band or "", ())
+        points = C_OVER_IM_KU_BY_IBO.get(kind, {}) if band == "Ku" and kind in measured_types else C_OVER_IM_BY_IBO.get(kind, {})
+        ibos = sorted(points)
         if ibos and backoff.ibo_db > ibos[-1]:
             notes.append(
                 ValidityNote(
@@ -222,6 +225,22 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
                     "warning",
                     f"C/IM транспондера взято при IBO {backoff.ibo_db:.1f} дБ глубже, чем проверено по SatMaster ({ibos[-1]:g} дБ для {kind}): "
                     "значение экстраполировано. Задайте C/IM по данным спутника.",
+                )
+            )
+        if kind not in measured_types:
+            where = f"в {band}-диапазоне" if band else "вне C и Ku"
+            rule = (
+                "по правилу, снятому для LTWTA в Ku (закон C-диапазона при IBO × 1.17)"
+                if band == "Ku"
+                else "по закону C-диапазона"
+            )
+            notes.append(
+                ValidityNote(
+                    "transponder.c_over_im_band",
+                    "info",
+                    f"C/IM {kind} {where} по отчётам SatMaster не проверено: взято {rule} — "
+                    f"{result.case('Clear').downlink.interference.intermodulation_db:.2f} дБ. "
+                    "Пришлите отчёт SatMaster с этим усилителем и диапазоном (C/IM AUTO), и закон будет снят точно.",
                 )
             )
 
@@ -286,7 +305,7 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
     transponder = budget.transponder
     clear = result.case("Clear").end_to_end
     if transponder.carrier_count <= 1 and transponder.c_over_im_db is None and not transponder.c_over_im_follows_back_off:
-        law_db = c_over_im_at_ibo_db(backoff.ibo_db, transponder.kind.upper())
+        law_db = c_over_im_at_ibo_db(backoff.ibo_db, transponder.kind.upper(), transponder.c_over_im_band)
         effect_db = clear.c_over_ni_db - combine_cn_db(clear.c_over_ni_db, law_db)
         if effect_db >= LONE_CARRIER_IM_EFFECT_NOTE_DB:
             notes.append(

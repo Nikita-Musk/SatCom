@@ -236,6 +236,8 @@ class TransponderSpec:
     balanced_bandwidth_share: float | None = None
     # В режиме balanced C/IM, если не задан, берётся по OBO: типовая точка и закон третьего порядка (+2 дБ на дБ)
     c_over_im_follows_back_off: bool = False
+    # Диапазон, по которому берётся закон C/IM (у SatMaster в Ku он выше, чем в C); None — закон C-диапазона
+    c_over_im_band: str | None = None
     # C/IM транспондера в дожде на uplink: False — постоянный, как у SatMaster (так верно, когда все несущие замирают вместе);
     # True — падает вместе с несущей (остальные несущие не замирают, шум интермодуляции прежний), как в примере ETSI TR 102 376-1
     c_over_im_falls_with_fade: bool = False
@@ -754,7 +756,7 @@ class CarrierBudget:
         backoff = BackOff(ibo_total, calculate_obo_from_ibo(ibo_total, tp.kind, tp.carrier_count), source)
         if tp.c_over_im_db is not None or not tp.c_over_im_follows_back_off:
             return backoff, tp.c_over_im_db
-        return backoff, c_over_im_at_ibo_db(backoff.ibo_db, tp.kind)
+        return backoff, c_over_im_at_ibo_db(backoff.ibo_db, tp.kind, tp.c_over_im_band)
 
     def _cross_polar_c_over_i_db(
         self, site: StationSite, geometry: LinkGeometry, faded: Attenuation, unavailability_pct: float

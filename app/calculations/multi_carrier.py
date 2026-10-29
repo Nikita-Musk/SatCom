@@ -19,7 +19,7 @@ the transponder is alone in it (all of the transponder power is its power); a na
 """
 import numpy as np
 
-from app.calculations.constants import C_OVER_IM_BY_IBO
+from app.calculations.constants import C_OVER_IM_BY_IBO, C_OVER_IM_KU_BY_IBO, KU_C_OVER_IM_IBO_SCALE
 
 # Несущая считается «на весь транспондер», если её выделенная полоса не меньше этой доли полосы транспондера;
 # иначе в транспондере есть и другие несущие, и рабочую точку определяет интермодуляция
@@ -32,15 +32,29 @@ SHARED_TRANSPONDER_OBO_DB = 3.0
 PLANNED_OBO_CEILING_DB = 6.0
 
 
-def c_over_im_at_ibo_db(ibo_db: float, amplifier_type: str = "TWTA") -> float:
+def _c_over_im_points(amplifier_type: str, band: str | None) -> dict[float, float]:
+    """The points of the law: C band as measured; Ku band — the measured Ku points, elsewhere the C law at IBO × scale."""
+    points = C_OVER_IM_BY_IBO[amplifier_type]
+    if band != "Ku":
+        return points
+    measured = C_OVER_IM_KU_BY_IBO.get(amplifier_type, {})
+    scaled = {ibo / KU_C_OVER_IM_IBO_SCALE: value for ibo, value in points.items()}
+    # точка, снятая в Ku, вытесняет пересчитанные рядом с ней (ближе 0.25 дБ по IBO), чтобы кривая не ломалась
+    kept = {ibo: value for ibo, value in scaled.items() if all(abs(ibo - m) >= 0.25 for m in measured)}
+    return kept | measured
+
+
+def c_over_im_at_ibo_db(ibo_db: float, amplifier_type: str = "TWTA", band: str | None = None) -> float:
     """
-    C/IM of the transponder at the input back-off for the amplifier type (SatMaster Pro's figures): linear between the
-    points of `C_OVER_IM_BY_IBO`, outside them the slope of the nearest segment goes on.
+    C/IM of the transponder at the input back-off for the amplifier type, as SatMaster Pro computes it (its AUTO value):
+    the C-band law `C_OVER_IM_BY_IBO`; in the Ku band the points SatMaster gives there (`C_OVER_IM_KU_BY_IBO`), elsewhere the C law
+    at the input back-off times `KU_C_OVER_IM_IBO_SCALE`. Linear between the points, outside them the slope of the nearest
+    segment goes on. Any other band (or none) takes the C law.
     """
     amplifier_type = amplifier_type.upper()
     if amplifier_type not in C_OVER_IM_BY_IBO:
         raise ValueError(f"Unknown amplifier type: '{amplifier_type}'. Supported: {list(C_OVER_IM_BY_IBO)}")
-    points = C_OVER_IM_BY_IBO[amplifier_type]
+    points = _c_over_im_points(amplifier_type, band)
     xs = sorted(points)
     ys = [points[x] for x in xs]
     if ibo_db < xs[0]:

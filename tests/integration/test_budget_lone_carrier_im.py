@@ -3,7 +3,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.infrastructure.db.session import get_session
+from app.calculations.multi_carrier import c_over_im_at_ibo_db
 from app.main import app
+
+# сценарий budget_data в Ku: закон SatMaster для Ku (в C было бы 13.65)
+KU_TWTA_AT_IBO_4_96 = c_over_im_at_ibo_db(4.96, "TWTA", "Ku")
 
 
 @pytest.fixture
@@ -15,7 +19,7 @@ def client(db_session):
 
 @pytest.fixture
 def lone(budget_data):
-    """A TWTA with one carrier at an output back-off of 1 dB: the amplifier law gives IBO 4.96 dB and C/IM 13.65 dB (SatMaster)."""
+    """A TWTA with one carrier at an output back-off of 1 dB: the amplifier law gives IBO 4.96 dB and C/IM 13.65 dB in C (SatMaster), 14.22 in Ku."""
     transponder = budget_data["satellite"]["transponder"]
     transponder.pop("ibo_total_db")
     transponder.pop("c_over_im_db")
@@ -45,7 +49,7 @@ class TestLoneCarrierIntermodulation:
     def test_with_the_option_it_gets_the_c_over_im_of_the_amplifier_law_as_in_satmaster(self, client, lone):
         lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = True
         body = budget(client, lone)
-        assert clear(body)["downlink"]["interference"]["intermodulation_db"] == pytest.approx(13.65, abs=0.05)
+        assert clear(body)["downlink"]["interference"]["intermodulation_db"] == pytest.approx(KU_TWTA_AT_IBO_4_96, abs=0.05)
         assert any(a["key"] == "transponder.c_over_im_db" and a["source"] == "computed" for a in body["assumptions"])
 
     def test_the_margin_is_lower_by_the_effect_of_that_c_over_im(self, client, lone):
@@ -61,7 +65,7 @@ class TestLoneCarrierIntermodulation:
     def test_a_given_input_back_off_is_used_for_the_law(self, client, lone):
         lone["satellite"]["transponder"].pop("obo_total_db")
         lone["satellite"]["transponder"].update(ibo_total_db=4.96, c_over_im_for_lone_carrier=True)
-        assert clear(budget(client, lone))["downlink"]["interference"]["intermodulation_db"] == pytest.approx(13.65, abs=0.05)
+        assert clear(budget(client, lone))["downlink"]["interference"]["intermodulation_db"] == pytest.approx(KU_TWTA_AT_IBO_4_96, abs=0.05)
 
     def test_a_shared_transponder_is_not_touched_by_the_option(self, client, lone):
         lone["satellite"]["transponder"]["carriers"] = 4
@@ -75,7 +79,7 @@ class TestNoteAboutTheLoneCarrier:
     def test_near_saturation_the_note_is_a_warning_with_the_size_of_the_effect(self, client, lone):
         body = budget(client, lone)
         note = next(n for n in body["validity"] if n["code"] == "transponder.lone_carrier_im")
-        assert note["severity"] == "warning" and "SatMaster" in note["message"] and "13.7" in note["message"]
+        assert note["severity"] == "warning" and "SatMaster" in note["message"] and f"{KU_TWTA_AT_IBO_4_96:.1f}" in note["message"]
 
     def test_a_link_limited_by_its_noise_has_nothing_to_say(self, client, lone):
         # the law gives 23.8 dB at OBO 9 dB; against the noise of a weak link that is not worth a remark

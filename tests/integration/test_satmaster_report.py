@@ -22,6 +22,8 @@ from app.application.satmaster_report import (
     request_from_report,
 )
 from app.application.calculate_carrier_budget import CalculateCarrierBudget
+from app.calculations.multi_carrier import c_over_im_at_ibo_db
+from app.calculations.station_losses import band_of
 from app.domain.propagation import ItuPropagationModel
 from app.domain.waveform import Dvbs2Catalog
 from app.main import app
@@ -474,6 +476,18 @@ def link_is_hopeless(report) -> bool:
 def link_does_not_close(report) -> bool:
     """SatMaster stopped at the power of the transponder and printed a negative margin: its availability split is arbitrary."""
     return any(report.number("Totals per Carrier (End-to-End)", "Excess margin", i) < -0.005 for i in range(3))
+
+
+@pytest.mark.skipif(not REAL, reason="data/**/*.html (SatMaster reports) are not present")
+@pytest.mark.parametrize("path", REAL, ids=lambda p: p.name)
+def test_satmaster_c_over_im_is_the_law_of_type_input_back_off_and_band(path):
+    """The C/IM SatMaster prints (its AUTO value) follows from the amplifier type, the input back-off and the band alone."""
+    report = parse_report(path.read_text(encoding="utf-8", errors="replace"))
+    kind = report.cell("Satellite Input Parameters", "Transponder type").strip().upper()
+    band = band_of(report.number("Link Input Parameters", "Frequency", 1))
+    ibo = report.number("Uplink Calculation", "Transponder input back-off (total)")
+    printed = report.number("Downlink Calculation", "C/IM")
+    assert c_over_im_at_ibo_db(ibo, kind, band) == pytest.approx(printed, abs=0.01)
 
 
 @pytest.mark.skipif(not REAL, reason="data/**/*.html (SatMaster reports) are not present")
