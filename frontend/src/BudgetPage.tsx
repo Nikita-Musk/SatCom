@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ActionBar, StaleNotice, submitOnCtrlEnter } from './ActionBar'
 import { analyseSensitivity, calculateBudget, fetchModCods, fetchModems } from './api'
 import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetReportView } from './BudgetReportView'
@@ -19,11 +20,13 @@ interface BudgetPageProps {
   form: BudgetForm
   onFormChange: (form: BudgetForm) => void
   response: BudgetResponse | null
-  onResponse: (response: BudgetResponse | null) => void
+  /** Форма изменилась после расчёта: показанный результат относится к прежним данным. */
+  stale?: boolean
+  onResponse: (response: BudgetResponse | null, calculatedFor?: BudgetForm) => void
 }
 
 /** Бюджет линии в формате SatMaster: ввод (общие данные + вкладки Uplink / Downlink) и полный отчёт. */
-export function BudgetPage({ view, form, onFormChange, response, onResponse }: BudgetPageProps) {
+export function BudgetPage({ view, form, onFormChange, response, stale = false, onResponse }: BudgetPageProps) {
   const [tab, setTab] = useState<Tab>('Uplink')
   const [modems, setModems] = useState<ModemInfo[]>([])
   const [modcods, setModcods] = useState<ModCodInfo[]>([])
@@ -73,7 +76,7 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
     setSensitivity(null)
     setLoading(true)
     try {
-      onResponse(await calculateBudget(toBudgetRequest(form)))
+      onResponse(await calculateBudget(toBudgetRequest(form)), form)
       // результат под длинной формой: показать его сразу
       requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (e) {
@@ -99,7 +102,7 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
 
   return (
     <div>
-      <form onSubmit={onSubmit} className="no-print">
+      <form onSubmit={onSubmit} onKeyDown={submitOnCtrlEnter} className="no-print">
         {view === 'quick' ? (
           <QuickInputs form={form} update={update} modems={modems} modcods={modcods} />
         ) : (
@@ -109,22 +112,23 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
             {tab === 'Uplink' ? <BudgetUplinkInputs form={form} update={update} /> : <BudgetDownlinkInputs form={form} update={update} />}
           </>
         )}
-        {missing.length > 0 && (
-          <p className="hint hint-error" role="alert">
-            Не заполнены обязательные поля: {missing.join(', ')}.
-          </p>
-        )}
-        <div className="actions">
-          <button type="submit" disabled={loading}>{loading ? 'Считаю…' : 'Рассчитать бюджет'}</button>
-          <button type="button" className="secondary" onClick={() => { onFormChange(defaultBudgetForm); onResponse(null); setSensitivity(null) }}>
-            Сбросить
-          </button>
-        </div>
+        <ActionBar
+          loading={loading}
+          label="Рассчитать бюджет"
+          loadingLabel="Считаю…"
+          missing={missing}
+          onReset={() => {
+            onFormChange(defaultBudgetForm)
+            onResponse(null)
+            setSensitivity(null)
+          }}
+        />
       </form>
 
       {error && <pre className="error no-print">{error}</pre>}
       {response && (
-        <div ref={resultsRef} className="results">
+        <div ref={resultsRef} className="results-block">
+          {stale && <StaleNotice />}
           <div className="actions no-print">
             <button type="button" className="secondary" onClick={() => downloadCsv('satcom-budget.csv', budgetToCsv(response))}>
               Скачать CSV

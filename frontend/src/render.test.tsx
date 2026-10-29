@@ -199,7 +199,7 @@ describe('report', () => {
 
   it('shows absent interference as dashes, not numbers', () => {
     // одна несущая на весь транспондер: интермодуляции транспондера нет — в таблице downlink прочерк
-    const downlink = report.slice(report.indexOf('Downlink Calculation'))
+    const downlink = report.slice(report.indexOf('<h3>Downlink Calculation'))
     const row = downlink.match(/C\/IM<\/td>(.*?)<\/tr>/)
     expect(row?.[1]).toContain('—')
   })
@@ -440,7 +440,8 @@ describe('availability input', () => {
 describe('availability in the verdict', () => {
   it('shows the overall value as the product of the legs', () => {
     const html = text(renderToString(<BudgetReportView response={response} />))
-    expect(html).toContain('Общая доступность: <strong>99,5000 %</strong>')
+    expect(html).toContain('Общая доступность</div><div class="kpi-value">99,5000 <span class="kpi-unit">%</span>')
+    expect(html).toContain('Uplink 99,')
     expect(html).toContain('Uplink')
     expect(html).toContain('Downlink')
   })
@@ -886,5 +887,31 @@ describe('explanations behind the question mark', () => {
     const hints = [...html.matchAll(/<span class="hint">([^<]*)<\/span>/g)].map((m) => m[1])
     expect(hints.length).toBeGreaterThan(10)
     for (const hint of hints) expect(hint.length, hint).toBeLessThan(90)
+  })
+})
+
+describe('comfort of the budget page', () => {
+  it('keeps the buttons in a bar that says what is missing or how to calculate quickly', () => {
+    const filled = text(renderToString(<BudgetPage view="quick" form={defaultBudgetForm} onFormChange={noop} response={null} onResponse={noop} />))
+    expect(filled).toContain('class="action-bar"')
+    expect(filled).toContain('Ctrl+Enter — рассчитать')
+    const empty = { ...defaultBudgetForm, bandwidth_mhz: '', sfd_reference_dbw_m2: '', satellite_longitude: '', eirp_saturation_dbw: '' }
+    const missing = text(renderToString(<BudgetPage view="quick" form={empty} onFormChange={noop} response={null} onResponse={noop} />))
+    expect(missing).toContain('Не заполнены обязательные поля: Долгота спутника, SFD reference, EIRP насыщения и ещё 1.')
+  })
+
+  it('says when the result was calculated for other data', () => {
+    const page = (stale: boolean) => text(renderToString(<BudgetPage view="quick" form={defaultBudgetForm} onFormChange={noop} response={response} stale={stale} onResponse={noop} />))
+    expect(page(true)).toContain('Данные формы изменены после расчёта')
+    expect(page(false)).not.toContain('Данные формы изменены после расчёта')
+  })
+
+  it('shows the main figures as tiles and links to every section of the report', () => {
+    const html = text(renderToString(<BudgetReportView response={response} />))
+    for (const label of ['Мощность HPA (BUC)', 'EIRP несущей', 'Запас: ясно', 'Запас: дождь на uplink', 'Запас: дождь на downlink', 'Полоса транспондера (BW)', 'Мощность транспондера (PEB)']) {
+      expect(html, label).toContain(`<div class="kpi-label">${label}</div>`)
+    }
+    expect(html).toContain('href="#report-uplink-calculation"')
+    expect(html).toContain('id="report-uplink-calculation"')
   })
 })

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { ActionBar, StaleNotice, submitOnCtrlEnter } from './ActionBar'
 import { calculateNetwork, fetchModCods, fetchModems } from './api'
 import { RAINFALL_CHOICES, ROLL_OFFS, STANDARDS, STATION_TYPE_CHOICES, TRANSPONDER_TYPES } from './budgetForm'
 import { ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
@@ -19,7 +20,9 @@ interface NetworkPageProps {
   form: NetworkForm
   onFormChange: (form: NetworkForm) => void
   response: NetworkResponse | null
-  onResponse: (response: NetworkResponse | null) => void
+  /** Форма изменилась после расчёта: показанный результат относится к прежним данным. */
+  stale?: boolean
+  onResponse: (response: NetworkResponse | null, calculatedFor?: NetworkForm) => void
 }
 
 const TOPOLOGY_CHOICES: [string, string][] = [['point_to_point', 'Точка–точка (дуплекс через один транспондер)']]
@@ -113,7 +116,7 @@ function LinkFields({
 }
 
 /** Сеть: топология, данные станций и направлений; программа сама подбирает балансную по полосе и мощности линию и показывает таблицу по направлениям. */
-export function NetworkPage({ form, onFormChange, response, onResponse }: NetworkPageProps) {
+export function NetworkPage({ form, onFormChange, response, stale = false, onResponse }: NetworkPageProps) {
   const [modems, setModems] = useState<ModemInfo[]>([])
   const [modcods, setModcods] = useState<Record<string, ModCodInfo[]>>({})
   const [error, setError] = useState<string | null>(null)
@@ -149,7 +152,7 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
     setError(null)
     setLoading(true)
     try {
-      onResponse(await calculateNetwork(toNetworkRequest(form)))
+      onResponse(await calculateNetwork(toNetworkRequest(form)), form)
     } catch (e) {
       onResponse(null)
       setError(e instanceof Error ? e.message : String(e))
@@ -165,7 +168,7 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
 
   return (
     <div>
-      <form onSubmit={onSubmit} className="no-print">
+      <form onSubmit={onSubmit} onKeyDown={submitOnCtrlEnter} className="no-print">
         <div className="grid">
           <fieldset className="card">
             <legend>Топология и задача</legend>
@@ -227,17 +230,20 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
           <LinkFields title={`Направление ${names[0]} → ${names[1]}`} link={form.links[0]} form={form} modcods={modcods[form.links[0].standard || form.standard] ?? []} onChange={(l) => setLink(0, l)} />
           <LinkFields title={`Направление ${names[1]} → ${names[0]}`} link={form.links[1]} form={form} modcods={modcods[form.links[1].standard || form.standard] ?? []} onChange={(l) => setLink(1, l)} />
         </div>
-        <div className="actions">
-          <button type="submit" disabled={loading}>
-            {loading ? 'Считаю… (до 30 с)' : 'Рассчитать сеть'}
-          </button>
-          <button type="button" className="secondary" onClick={() => { onFormChange(defaultNetworkForm); onResponse(null) }}>
-            Сбросить
-          </button>
-        </div>
+        <ActionBar
+          loading={loading}
+          label="Рассчитать сеть"
+          loadingLabel="Считаю… (до 30 с)"
+          missing={[]}
+          onReset={() => {
+            onFormChange(defaultNetworkForm)
+            onResponse(null)
+          }}
+        />
       </form>
 
       {error && <pre className="error no-print">{error}</pre>}
+      {response && stale && <StaleNotice />}
       {response && <NetworkReport response={response} />}
     </div>
   )

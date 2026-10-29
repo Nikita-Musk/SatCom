@@ -252,7 +252,7 @@ ul.candidates li { display: flex; align-items: center; justify-content: space-be
 .assumptions summary { color: var(--text); font-weight: 600; font-size: 15px; }
 .assumptions summary .hint { display: inline; font-weight: 400; margin-left: 6px; }
 .assumptions[open] summary { margin-bottom: 8px; }
-.results { scroll-margin-top: 12px; }
+.results-block { scroll-margin-top: 12px; }
 
 textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: 12px/1.4 ui-monospace, monospace; resize: vertical; }
 .compare-table td.num, .compare-table th.num { white-space: nowrap; }
@@ -282,3 +282,43 @@ section.card, details.card { min-width: 0; overflow-x: auto; }
   .card { padding: 12px; }
   .report-table td.num { min-width: 5em; }
 }
+
+/* Панель кнопок формы, закреплённая внизу экрана */
+.action-bar {
+  position: sticky; bottom: 0; z-index: 15;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  margin: 20px -16px 0; padding: 12px 16px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--border);
+}
+.action-bar .hint { margin: 0; flex: 1 1 240px; }
+.action-shortcut { text-align: right; }
+@media (max-width: 600px) { .action-shortcut { display: none; } .action-bar { margin: 16px -12px 0; padding: 10px 12px; } }
+.stale-notice {
+  margin: 0 0 12px; padding: 10px 14px; border-radius: 8px;
+  background: var(--accent-soft); color: var(--text); border-left: 3px solid var(--accent); font-size: 14px;
+}
+
+/* Главные величины результата */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; margin: 0 0 16px; }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+.kpi-label { font-size: 12px; color: var(--muted); }
+.kpi-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.kpi-unit { font-size: 13px; font-weight: 500; color: var(--muted); }
+.kpi-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.kpi-ok .kpi-value { color: var(--ok); }
+.kpi-bad { border-color: var(--bad); }
+.kpi-bad .kpi-value { color: var(--bad); }
+
+/* Быстрые переходы по разделам отчёта */
+.report-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+.report-nav a {
+  padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: var(--text); font-size: 13px; text-decoration: none;
+}
+.report-nav a:hover { border-color: var(--accent); color: var(--accent); }
+.report-section, .validity { scroll-margin-top: 12px; }
+html { scroll-behavior: smooth; }
+@media (max-width: 600px) { .kpis { grid-template-columns: 1fr 1fr; } .kpi-value { font-size: 19px; } }
+@media print { .kpis { grid-template-columns: repeat(4, 1fr); } .kpi { break-inside: avoid; } }
