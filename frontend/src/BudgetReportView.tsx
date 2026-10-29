@@ -55,6 +55,10 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
 
   const solution = response.solution ? describeSolution(response.solution, response) : null
   const fitProblems = transponderFitProblems(response)
+  // предупреждения на виду, справочные примечания свёрнуты
+  const notes = response.validity ?? []
+  const warnings = notes.filter((note) => note.severity === 'warning')
+  const infos = notes.filter((note) => note.severity !== 'warning')
 
   return (
     <div className="results">
@@ -92,23 +96,39 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
         </div>
         <div className="verdict-margin">{MODE_TEXT[response.mode]}</div>
       </section>
-      {(response.validity ?? []).length > 0 && (
+      {notes.length > 0 && (
         <section className="card validity" aria-label="Границы применимости результата">
           <h3>Границы применимости результата</h3>
-          <ul>
-            {(response.validity ?? []).map((note) => (
-              <li key={note.code} className={`validity-${note.severity}`}>
-                <strong>{note.severity === 'warning' ? 'Внимание: ' : 'К сведению: '}</strong>
-                {note.message}
-              </li>
-            ))}
-          </ul>
+          {warnings.length > 0 && (
+            <ul>
+              {warnings.map((note) => (
+                <li key={note.code} className="validity-warning">
+                  <strong>Внимание: </strong>
+                  {note.message}
+                </li>
+              ))}
+            </ul>
+          )}
+          {infos.length > 0 && (
+            <details open={warnings.length === 0 && infos.length === 1}>
+              <summary>К сведению ({infos.length})</summary>
+              <ul>
+                {infos.map((note) => (
+                  <li key={note.code} className="validity-info">
+                    {note.message}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </section>
       )}
       {response.assumptions.length > 0 && (
-        <section className="card assumptions">
-          <h3>Принято автоматически (AUTO)</h3>
-          <p className="hint">Эти поля не были заполнены; программа выбрала значения сама. Введите своё значение в полном виде, чтобы заменить выбор.</p>
+        <details className="card assumptions">
+          <summary>
+            Принято автоматически (AUTO)
+            <span className="hint">{response.assumptions.length} — что программа выбрала сама; введите своё значение в полном виде, чтобы заменить</span>
+          </summary>
           <table className="report-table">
             <tbody>
               {response.assumptions.map((a) => {
@@ -123,7 +143,7 @@ export function BudgetReportView({ response }: { response: BudgetResponse }) {
               })}
             </tbody>
           </table>
-        </section>
+        </details>
       )}
       {sections.map((section) => (
         <Section key={section.title} section={section} />

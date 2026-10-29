@@ -51,7 +51,8 @@ function StationFields({
       <NumberField
         label="Максимальный BUC (лимит мощности)"
         unit="Вт"
-        hint="Пусто — без лимита. Влияет только на подбор: ModCod и скорости выбираются так, чтобы станция не требовала больше; на сам расчёт не влияет (заданные ModCod и мощность считаются как есть, превышение — предупреждение). Нужная мощность и самый большой BUC сети — в итогах"
+        hint="Пусто — без лимита"
+        info="Влияет только на подбор: ModCod и скорости выбираются так, чтобы станция не требовала больше. Заданные ModCod и мощность считаются как есть, превышение — предупреждение. Нужная мощность и самый большой BUC сети — в итогах."
         {...text('max_hpa_power_w')}
       />
       <details className="debug-block">
@@ -103,7 +104,7 @@ function LinkFields({
         choices={choices}
         autoLabel="AUTO (balanced: bandwidth and power)"
         onChange={(modcod) => onChange({ ...link, modcod })}
-        hint="AUTO — программа берёт комбинацию ModCod обоих направлений, которая занимает меньше всего лимитирующего ресурса (полосы или мощности); у одного направления может быть больше полосы, у другого — мощности"
+        info="AUTO — комбинация ModCod обоих направлений, которая занимает меньше всего лимитирующего ресурса (полосы или мощности); у одного направления может быть больше полосы, у другого — мощности."
       />
       <SelectField label="Roll-off" value={link.roll_off} options={rollOffs} autoLabel="AUTO (0.20)" onChange={(roll_off) => onChange({ ...link, roll_off })} />
       <NumberField label="Доступность направления" unit="%" hint="Пусто — общая доступность сети" value={link.availability_pct} onChange={(availability_pct) => onChange({ ...link, availability_pct })} />
@@ -172,7 +173,8 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
             <NumberField
               label="Свободная полоса"
               unit="МГц"
-              hint="Пусто — весь транспондер. Сеть получает ту же долю выходной мощности: её бюджет PEB в МГц равен свободной полосе; обе величины занимают несущие обоих направлений вместе"
+              hint="Пусто — весь транспондер"
+              info="Сеть получает ту же долю выходной мощности: её бюджет PEB в МГц равен свободной полосе; полосу и мощность занимают несущие обоих направлений вместе."
               {...text('free_bandwidth_mhz')}
             />
             <ChoiceField
@@ -192,13 +194,19 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
             <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" required {...text('eirp_saturation_dbw')} />
             <NumberField label="Полоса транспондера" unit="МГц" required {...text('bandwidth_mhz')} />
             <SelectField label="Усилитель транспондера" value={form.transponder_type} options={TRANSPONDER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
-            <NumberField label="Output back-off total" unit="дБ" hint="AUTO: рабочая точка находится так, чтобы несущие заняли всю выходную мощность транспондера (OBO 1…6 дБ); заданная — используется как есть" {...text('obo_total_db')} />
+            <NumberField label="Output back-off total" unit="дБ" hint="AUTO: OBO 1…6 дБ по загрузке" info="Рабочая точка находится так, чтобы несущие заняли всю выделенную выходную мощность транспондера (OBO 1…6 дБ); заданная используется как есть." {...text('obo_total_db')} />
           </fieldset>
 
           <fieldset className="card">
             <legend>Стандарт, доступность</legend>
-            <SelectField label="Стандарт ModCod по умолчанию" required value={form.standard} options={STANDARDS} onChange={(standard) => update({ standard })} />
-            <p className="hint">У каждого направления можно выбрать свой. DVB-S2X включает все ModCod DVB-S2 и добавляет ещё 39 (EN 302 307-2).</p>
+            <SelectField
+              label="Стандарт ModCod по умолчанию"
+              required
+              value={form.standard}
+              options={STANDARDS}
+              onChange={(standard) => update({ standard })}
+              info="У каждого направления можно выбрать свой. DVB-S2X включает все ModCod DVB-S2 и добавляет ещё 39 (EN 302 307-2)."
+            />
             <label className="field">
               <span className="field-label">Модем</span>
               <select value={form.modem_id} onChange={(e) => update({ modem_id: e.target.value })}>
@@ -210,7 +218,7 @@ export function NetworkPage({ form, onFormChange, response, onResponse }: Networ
                 ))}
               </select>
             </label>
-            <NumberField label="Общая доступность (средний год)" unit="%" hint="95 – 99.99; погода из карт ITU-R по координатам станций" value={form.overall_availability_pct} onChange={(overall_availability_pct) => update({ overall_availability_pct })} />
+            <NumberField label="Общая доступность (средний год)" unit="%" hint="95 – 99.99; погода из карт ITU-R" value={form.overall_availability_pct} onChange={(overall_availability_pct) => update({ overall_availability_pct })} />
             <ChoiceField label="Версия карты дождя (R0.01)" value={form.rainfall_map} choices={RAINFALL_CHOICES} onChange={(rainfall_map) => update({ rainfall_map })} />
           </fieldset>
 

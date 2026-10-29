@@ -85,7 +85,6 @@ export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: 
       {!error && countries.length === 0 && (
         <p className="hint">База станций пуста: загрузите её командой <code>python -m app.infrastructure.catalog_import places</code>.</p>
       )}
-      <p className="hint">Выбор подставляет широту и долготу; их можно поправить вручную.</p>
     </div>
   )
 }
@@ -138,11 +137,11 @@ export function SatellitePicker({
         </label>
         <label className="check">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-          <span>включая дрейфующие и с наклонной орбитой</span>
+          <span>и дрейфующие / с наклонной орбитой</span>
         </label>
       </div>
       {error && <p className="hint hint-error">{error}</p>}
-      {satellites.some((s) => s.profile) && <p className="hint">● — для спутника в базе сохранены параметры транспондера: они подставятся при выборе.</p>}
+      {satellites.some((s) => s.profile) && <p className="hint">● — параметры транспондера сохранены и подставятся</p>}
       {!error && satellites.length === 0 && query === '' && (
         <p className="hint">Каталог пуст: загрузите его командой <code>python -m app.infrastructure.catalog_import satellites</code>.</p>
       )}

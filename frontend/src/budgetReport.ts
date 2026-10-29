@@ -410,6 +410,9 @@ export function describeAssumption(a: Assumption): { label: string; value: strin
   if (neighbour) {
     return { label: `Сосед ${Number(neighbour[1]) + 1}: ${NEIGHBOUR_LABELS[neighbour[2]] ?? neighbour[2]}`, value, source: SOURCE_TEXT[a.source] }
   }
+  if (a.key === 'band') {
+    return { label: 'Диапазон (по частоте)', value, source: SOURCE_TEXT[a.source] }
+  }
   if (a.key === 'antenna_pattern') {
     return { label: 'Диаграмма направленности антенн станций (соседние спутники)', value, source: SOURCE_TEXT[a.source] }
   }

@@ -18,6 +18,7 @@ import { Chart } from './Chart'
 import budgetResponse from './fixtures/budget-response.json'
 import { CompareReport, SatmasterCompare } from './SatmasterCompare'
 import { Scenarios } from './Scenarios'
+import { CheckboxField, NumberField } from './Field'
 import budgetSolution from './fixtures/budget-solution.json'
 import satmasterCompare from './fixtures/satmaster-compare.json'
 
@@ -42,7 +43,7 @@ describe('required fields and AUTO', () => {
     const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
     expect(html).toContain('обязательное поле')
     expect(html).toContain('AUTO')
-    expect(html).toContain('Принято автоматически')
+    expect(html).toContain('покажет выбор в отчёте')
   })
 
   it('marks every field of the quick form that is required', () => {
@@ -83,7 +84,7 @@ describe('required fields and AUTO', () => {
     expect(uplink).toContain('AUTO (SSPA)')
     const downlink = text(renderToString(<BudgetDownlinkInputs {...props} />))
     expect(downlink).toContain('Шум-фактор LNB')
-    expect(downlink).toContain('AUTO: оборудование неизвестно — C 0.5 дБ, Ku 1.0 дБ')
+    expect(downlink).toContain('AUTO: C 0.5 дБ, Ku 1.0 дБ')
   })
 
   it('does not mark optional fields as required', () => {
@@ -310,7 +311,7 @@ describe('catalog pickers', () => {
   })
 
   it('the satellite picker offers drifting objects as an option', () => {
-    expect(text(renderToString(<SatellitePicker label="Сосед" onPick={noop} />))).toContain('включая дрейфующие')
+    expect(text(renderToString(<SatellitePicker label="Сосед" onPick={noop} />))).toContain('дрейфующие')
   })
 })
 
@@ -320,7 +321,7 @@ describe('neighbour satellites and reuse in the inputs', () => {
   it('the full form offers adding a neighbour and the reuse switch; the quick form does not', () => {
     const full = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(full).toContain('Добавить соседний спутник')
-    expect(full).toContain('кросс-поляризационная помеха')
+    expect(full).toContain('Повторное использование частот на другой поляризации')
     expect(full).not.toContain('Сосед 1')
     const quick = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
     expect(quick).not.toContain('Добавить соседний спутник')
@@ -397,9 +398,9 @@ describe('carriers in the transponder input', () => {
   it('is offered in the full form with the typical point explained, and not in the quick one', () => {
     const full = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(full).toContain('Несущих в транспондере')
-    expect(full).toContain('C/IM считается по IBO и типу усилителя, как у SatMaster')
-    expect(full).toContain('ПЛАН ЗАГРУЗКИ')
-    expect(full).toContain('Подбирать рабочую точку транспондера по линии')
+    expect(full).toContain('C/IM считается по закону усилителя')
+    expect(full).toContain('план загрузки')
+    expect(full).toContain('Подбирать рабочую точку по линии')
     expect(text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))).not.toContain('Несущих в транспондере')
   })
 })
@@ -410,7 +411,7 @@ describe('modem choice and the default', () => {
   it('without a modem the standard is the default and the list says so', () => {
     const html = text(renderToString(<QuickInputs {...props} modems={modems} modcods={[]} />))
     expect(html).toContain('По умолчанию: стандарт ниже')
-    expect(html).toContain('Если нужного модема в списке нет, оставьте так')
+    expect(html).not.toContain('Источник:')
     expect(html).toContain('Test Modem')
   })
 
@@ -424,8 +425,8 @@ describe('availability input', () => {
   it('explains that a number is hard and empty is AUTO, and is not marked required', () => {
     const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(html).toContain('жёсткое требование')
-    expect(html).toContain('Для сверки с SatMaster Pro выбирайте P.837-6')
-    expect(html).toContain('Пусто — AUTO: ищется максимальная доступность')
+    expect(html).toContain('SatMaster Pro работает по P.837-6')
+    expect(html).toContain('Пусто — ищется максимальная доступность')
     expect(html).not.toContain('Максимальную доступность (при заданной мощности uplink)')
   })
 
@@ -495,8 +496,8 @@ describe('polarization, system margin and the LTWTA transponder', () => {
   it('polarization can be chosen in the quick view for both stations; AUTO is circular for any band', () => {
     const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
     expect(html.match(/Влияет только на дождь/g)?.length).toBe(2)
-    expect(html).toContain('AUTO (круговая, для любого диапазона)')
-    expect(html).toContain('По диапазону C/Ku не выбирается')
+    expect(html).toContain('AUTO (круговая)')
+    expect(html).toContain('По диапазону не выбирается')
   })
 
   it('the transponder amplifier offers LTWTA and explains it', () => {
@@ -507,7 +508,7 @@ describe('polarization, system margin and the LTWTA transponder', () => {
 
   it('the typical system margin is explained', () => {
     const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
-    expect(html).toContain('AUTO: 1.0 дБ (типично 0.5–1.5)')
+    expect(html).toContain('Типично 0.5–1.5 дБ')
   })
 
   it('a saved satellite with an LTWTA fills the transponder type', () => {
@@ -536,14 +537,14 @@ describe('station type, interference and HPA hints in the inputs', () => {
     const html = text(renderToString(<BudgetUplinkInputs {...props} />))
     expect(html).toContain('142')
     expect(html).toContain('106 в Ku и 96 в C')
-    expect(html).toContain('Не учитывать помехи соседнего и совмещённого канала')
+    expect(html).toContain('Без помех соседнего и совмещённого канала')
   })
 
   it('the HPA hints state the methodology', () => {
     const html = text(renderToString(<BudgetUplinkInputs {...props} />))
-    expect(html).toContain('0 дБ для одной несущей на HPA, 1 дБ для нескольких')
-    expect(html).toContain('AUTO: 140 дБ·Гц')
-    expect(html).toContain('Единственное, что нужно указать о станции')
+    expect(html).toContain('AUTO: 0 (одна несущая на HPA) / 1 (несколько)')
+    expect(html).toContain('AUTO: 140 (методика)')
+    expect(html).toContain('подбираются по типу станции')
   })
 
   it('the report says how much fade a power control would have to compensate', () => {
@@ -608,10 +609,10 @@ describe('the band follows the frequency', () => {
 
   it('under each frequency it says which band was found and what depends on it', () => {
     const ku = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
-    expect(ku).toContain('Диапазон Ku определён по частоте')
+    expect(ku).toContain('Диапазон Ku (по частоте)')
     const form = { ...defaultBudgetForm, uplink: { ...defaultBudgetForm.uplink, frequency_ghz: '6.2' }, downlink: { ...defaultBudgetForm.downlink, frequency_ghz: '3.8' } }
     const c = text(renderToString(<QuickInputs form={form} update={noop} modems={[]} modcods={[]} />))
-    expect(c).toContain('Диапазон C определён по частоте')
+    expect(c).toContain('Диапазон C (по частоте)')
     expect(c).not.toContain('Диапазон Ku определён')
   })
 
@@ -667,7 +668,7 @@ describe('the demodulator threshold in the forms', () => {
 describe('neighbours: the typical ones and the search in the catalogue', () => {
   it('the full form explains the typical neighbours at ±2° and offers the search', () => {
     const html = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
-    expect(html).toContain('два типовых соседа на ±2°')
+    expect(html).toContain('Два типовых соседа на ±2°')
     expect(html).toContain('Подобрать соседей по каталогу')
     expect(html).not.toContain('помехи от соседей не учитываются')
   })
@@ -744,7 +745,9 @@ describe('limits of the result', () => {
     )
     expect(html).toContain('Границы применимости результата')
     expect(html).toContain('Внимание: </strong>Частота downlink 19.7 ГГц вне диапазонов')
-    expect(html).toContain('К сведению: </strong>IBO 4.5 дБ')
+    // справочные примечания свёрнуты под «К сведению», предупреждения — на виду
+    expect(html).toContain('К сведению (1)</summary>')
+    expect(html).toContain('IBO 4.5 дБ — характеристика по данным SatMaster Pro')
     expect(html).toContain('validity-warning')
     expect(html).toContain('validity-info')
   })
@@ -860,5 +863,28 @@ describe('the network report', () => {
     const bad = text(renderToString(<NetworkReport response={broken} />))
     expect(bad).toContain('The network does not work')
     expect(bad).toContain('power limited')
+  })
+})
+
+describe('explanations behind the question mark', () => {
+  it('a field keeps a one-line hint and puts the explanation behind a closed "?"', () => {
+    const html = text(renderToString(<NumberField label="C/IM" value="" onChange={noop} hint="AUTO: по закону" info="Длинное пояснение закона" />))
+    expect(html).toContain('AUTO: по закону')
+    expect(html).toContain('class="info-button"')
+    expect(html).toContain('title="Длинное пояснение закона"')
+    expect(html).not.toContain('info-pop')
+  })
+
+  it('a checkbox has a short label and its own "?"', () => {
+    const html = text(renderToString(<CheckboxField label="Короткая подпись" checked={false} onChange={noop} info="Что значит галочка" />))
+    expect(html).toContain('Короткая подпись')
+    expect(html).toContain('title="Что значит галочка"')
+  })
+
+  it('the full form has no paragraph-long hints left under the fields', () => {
+    const html = renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)
+    const hints = [...html.matchAll(/<span class="hint">([^<]*)<\/span>/g)].map((m) => m[1])
+    expect(hints.length).toBeGreaterThan(10)
+    for (const hint of hints) expect(hint.length, hint).toBeLessThan(90)
   })
 })

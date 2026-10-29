@@ -1,7 +1,7 @@
 import { deleteSatelliteProfile, fetchNeighbourCandidates, saveSatelliteProfile } from './api'
 import { PlacePicker, SatellitePicker } from './CatalogPickers'
 import { useState } from 'react'
-import { CheckboxField, ChoiceField, CoordinateField, NumberField, RadioField, SelectField } from './Field'
+import { CheckboxField, ChoiceField, CoordinateField, Info, NumberField, RadioField, SelectField } from './Field'
 import {
   AMPLIFIER_TYPES,
   TRANSPONDER_TYPES,
@@ -73,6 +73,9 @@ const POWER_MODES: [PowerMode, string][] = [
   ['hpa_power', 'Задать мощность HPA (BUC)'],
 ]
 
+/** Рабочая точка транспондера по умолчанию: пояснение к полям IBO и OBO. */
+const OPERATING_POINT_INFO = "Без IBO и OBO рабочая точка — как у SatMaster: при нескольких несущих OBO 3 дБ и IBO по характеристике усилителя (TWTA 6.29, LTWTA 4.48, SSPA 3.32 дБ), у одной несущей — точка её ModCod. Заданное одно значение даёт второе по характеристике (она зависит от типа усилителя и числа несущих)."
+
 /** Roll-off для списка: из стандарта; введённое в полном виде нестандартное значение остаётся в списке. */
 function rollOffChoices(form: BudgetForm): [string, string][] {
   const values = ROLL_OFFS[form.standard] ?? ROLL_OFFS['DVB-S2']
@@ -89,7 +92,7 @@ function ModCodDetails({ modcod }: { modcod: ModCodInfo | undefined }) {
   if (modcod.plframe_efficiency != null && modcod.plframe_efficiency_pilots != null) {
     parts.push(`доля информационных символов в кадре ${num(modcod.plframe_efficiency * 100, 2)} % (с пилотами ${num(modcod.plframe_efficiency_pilots * 100, 2)} %)`)
   }
-  return <p className="hint">{parts.join(' · ')}. Overhead кадра в расчёт добавляется полем Overhead.</p>
+  return <p className="hint">{parts.join(' · ')}</p>
 }
 
 /**
@@ -118,7 +121,7 @@ function ThresholdFields({ form, update, modcod }: BaseProps & { modcod: ModCodI
         value={form.threshold_mode}
         choices={THRESHOLD_CHOICES}
         onChange={(mode) => update(withThresholdMode(form, mode as ThresholdMode, modcod))}
-        hint="Скорость и полоса всегда следуют из выбранного ModCod; порог можно взять у него или ввести значение своего оборудования (Es/N0 или Eb/N0 на информационный бит). Введённый порог не меняется при выборе другого ModCod. Потери демодулятора добавляет поле Implementation loss: если введённый порог их уже содержит, оставьте его пустым."
+        info="Скорость и полоса всегда следуют из выбранного ModCod; порог можно взять у него или ввести значение своего оборудования (Es/N0 или Eb/N0 на информационный бит). Введённый порог не меняется при выборе другого ModCod. Потери демодулятора добавляет поле Implementation loss: если введённый порог их уже содержит, оставьте его пустым."
       />
       {form.threshold_mode !== 'modcod' && (
         <NumberField
@@ -137,8 +140,8 @@ function ThresholdFields({ form, update, modcod }: BaseProps & { modcod: ModCodI
 export function RequiredLegend() {
   return (
     <p className="legend-note">
-      <span className="required">*</span> — обязательное поле. Остальные можно не заполнять: они помечены <strong>AUTO</strong>, программа выберет значение сама
-      (типовое, по карте ITU-R или расчётом) и покажет выбор в отчёте в разделе «Принято автоматически».
+      <span className="required">*</span> — обязательное поле. Пустые поля (<strong>AUTO</strong>) программа заполнит сама — как SatMaster или по картам ITU-R — и
+      покажет выбор в отчёте.
     </p>
   )
 }
@@ -158,14 +161,14 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
         value={site.station_type}
         choices={STATION_TYPE_CHOICES}
         onChange={(station_type) => onChange({ ...site, station_type })}
-        hint="Единственное, что нужно указать о станции: потери в облучателе, ошибка наведения и эффективность антенны подбираются автоматически по типу, размеру и диапазону"
+        info="Потери в облучателе, ошибка наведения и эффективность антенны подбираются по типу станции, диаметру антенны и диапазону."
       />
       <ChoiceField
         label="Поляризация"
         value={site.polarization}
         choices={POLARIZATIONS}
-        autoLabel="AUTO (круговая, для любого диапазона)"
-        hint="Влияет только на дождь (ITU-R P.838). По диапазону C/Ku не выбирается. Названия как у SatMaster; у линейной поляризации учитывается скос плоскости на станции (зависит от места станции и долготы спутника)."
+        autoLabel="AUTO (круговая)"
+        info="Влияет только на дождь (ITU-R P.838). По диапазону не выбирается. Названия как у SatMaster; у линейной поляризации учитывается скос плоскости на станции (зависит от места станции и долготы спутника)."
         onChange={(polarization) => onChange({ ...site, polarization, polarization_tilt_deg: '' })}
       />
       {full && (
@@ -174,11 +177,12 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
           <NumberField
             label="КПД антенны"
             unit="0–1"
-            hint="AUTO: по таблице усиления методики (C: передача 0.65, приём 0.70; Ku: 0.60 и 0.65); паспорта антенн дают 0.63–0.69"
+            hint="AUTO: C 0.65 / 0.70, Ku 0.60 / 0.65 (передача / приём)"
+            info="По таблице усиления методики; паспорта антенн дают 0.63–0.69."
             {...text('antenna_efficiency')}
           />
           <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="AUTO: по диаметру и КПД" {...text('antenna_gain_dbi')} />
-          <NumberField label="Прочие потери" unit="дБ" hint="AUTO: 0. Выигрыш от разнесения — отрицательный" {...text('other_losses_db')} />
+          <NumberField label="Прочие потери" unit="дБ" hint="AUTO: 0" info="Выигрыш от разнесения — отрицательное значение." {...text('other_losses_db')} />
         </>
       )}
     </>
@@ -189,14 +193,13 @@ function DensityFields({ title, value, onChange }: { title: string; value: Densi
   const text = (key: Exclude<keyof DensityForm, 'none'>) => ({ value: value[key], onChange: (v: string) => onChange({ ...value, [key]: v }) })
   return (
     <fieldset className="card">
-      <legend>{title}</legend>
-      <p className="hint">
-        Пусто — AUTO: типовые значения методики (соседний канал 142, кросс-поляризация / совмещённый канал 106 в Ku и 96 в C; значения даны для линии вверх,
-        для линии вниз взяты те же). Соседние спутники: 100 дБ·Гц, как у SatMaster, либо по списку соседей.
-      </p>
-      <CheckboxField label="Не учитывать помехи соседнего и совмещённого канала (вместо типовых значений)" checked={value.none} onChange={(none) => onChange({ ...value, none })} />
+      <legend>
+        {title}
+        <Info text="Пусто — типовые значения методики: соседний канал 142, кросс-поляризация / совмещённый канал 106 в Ku и 96 в C (одни и те же для линий вверх и вниз); соседний спутник — 100 дБ·Гц, как у SatMaster, либо по списку соседей." />
+      </legend>
+      <CheckboxField label="Без помех соседнего и совмещённого канала" checked={value.none} onChange={(none) => onChange({ ...value, none })} />
       <NumberField label="Csat/ACIo (соседний канал)" unit="дБ·Гц" hint="AUTO: 142" {...text('adjacent_channel_dbhz')} />
-      <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" hint="AUTO: 100 дБ·Гц, как у SatMaster; при перечисленных соседях — по ним" {...text('adjacent_satellite_dbhz')} />
+      <NumberField label="Csat/ASIo (соседний спутник)" unit="дБ·Гц" hint="AUTO: 100 (как SatMaster) или по списку соседей" {...text('adjacent_satellite_dbhz')} />
       <NumberField label="Csat/CCIo (кросс-поляризация / совмещённый канал, XPIo)" unit="дБ·Гц" hint="AUTO: 106 в Ku, 96 в C" {...text('co_channel_dbhz')} />
     </fieldset>
   )
@@ -258,15 +261,13 @@ function NeighbourFields(props: BaseProps) {
     update({ neighbours: form.neighbours.map((n, i) => (i === index ? { ...n, ...patch } : n)) })
   return (
     <fieldset className="card">
-      <legend>Соседние спутники и повторное использование частот</legend>
-      <p className="hint">
-        Пусто — AUTO: Csat/ASIo 100 дБ·Гц, как у SatMaster Pro (поле Csat/ASIo в данных станции задаёт своё значение). Для каждого перечисленного
-        соседа программа сама находит угол между спутниками со станции, подавление антенной станции (Uplink и Downlink отдельно)
-        и добавляет Csat/ASIo в бюджет вместо 100 дБ·Гц. Галочка ниже — два типовых соседа на ±2° (стандартное разнесение GEO) сети того
-        же класса, что наша: их Csat/ASIo считается по диаграмме каждой антенны (чем меньше антенна, тем хуже подавление) и по полосе транспондера.
-      </p>
+      <legend>
+        Соседние спутники
+        <Info text="Без соседей Csat/ASIo = 100 дБ·Гц, как у SatMaster (поле Csat/ASIo во вкладке станции задаёт своё). Для каждого перечисленного соседа программа находит угол между спутниками со станции и подавление её антенны (Uplink и Downlink отдельно) и подставляет полученное Csat/ASIo вместо 100." />
+      </legend>
       <CheckboxField
-        label="Вместо 100 дБ·Гц считать двух типовых соседей на ±2° по диаграмме антенны (для антенн крупнее 2.4 м даёт меньше помех, чем SatMaster)"
+        label="Два типовых соседа на ±2° вместо 100 дБ·Гц"
+        info="Сеть того же класса, что наша: Csat/ASIo по диаграмме каждой антенны (чем меньше антенна, тем хуже подавление) и по полосе транспондера. Антенны крупнее 2.4 м получают меньше помех, чем у SatMaster, мелкие — больше. Снято (по умолчанию) — 100 дБ·Гц, как у SatMaster."
         checked={form.typical_neighbours}
         onChange={(typical_neighbours) => update({ typical_neighbours })}
       />
@@ -311,11 +312,11 @@ function NeighbourFields(props: BaseProps) {
       {form.neighbours.length > 0 && (
         <SelectField label="Огибающая боковых лепестков антенн" value={form.antenna_pattern} options={ANTENNA_PATTERNS} autoLabel="AUTO (ITU-R S.580-6)" onChange={(antenna_pattern) => update({ antenna_pattern })} />
       )}
-      <CheckboxField label="Наш спутник повторно использует частоты на другой поляризации (кросс-поляризационная помеха)" checked={form.reuse} onChange={(reuse) => update({ reuse })} />
+      <CheckboxField label="Повторное использование частот на другой поляризации" info="Добавляет кросс-поляризационную помеху C/XPI на каждой линии: XPD антенн станции и спутника плюс деполяризация в дожде (ITU-R P.618)." checked={form.reuse} onChange={(reuse) => update({ reuse })} />
       {form.reuse && (
         <>
           <NumberField label="Изоляция по кросс-поляризации антенны станции (XPD)" unit="дБ" hint="AUTO: 30" {...flat(props, 'station_xpd_db')} />
-          <NumberField label="Изоляция по кросс-поляризации антенны спутника (XPD)" unit="дБ" hint="AUTO: 30. Дождь добавляется автоматически по ITU-R P.618" {...flat(props, 'satellite_xpd_db')} />
+          <NumberField label="Изоляция по кросс-поляризации антенны спутника (XPD)" unit="дБ" hint="AUTO: 30 (дождь добавляется по ITU-R P.618)" {...flat(props, 'satellite_xpd_db')} />
         </>
       )}
     </fieldset>
@@ -334,7 +335,7 @@ function TaskFields(props: BaseProps) {
         value={form.solve_for}
         choices={SOLVE_CHOICES}
         onChange={(solve_for) => update({ solve_for: solve_for as SolveChoice })}
-        hint="Остальные данные считаются заданными. Подбор находит предельное значение, при котором запас в обоих дождевых случаях равен нулю на выбранной доступности."
+        info="Остальные данные считаются заданными. Подбор находит предельное значение, при котором запас в обоих дождевых случаях равен нулю на выбранной доступности."
       />
       {problem && <p className="hint hint-error">{problem}</p>}
       {form.solve_for === 'uplink_power' ? (
@@ -386,9 +387,7 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
         options={STANDARDS}
         onChange={(standard) => update({ standard })}
       />
-      {form.modem_id === '' ? (
-        <p className="hint">Модем не выбран: используется стандарт (идеальные пороги ETSI). Если нужного модема в списке нет, оставьте так.</p>
-      ) : (
+      {form.modem_id !== '' && (
         <p className="hint">
           Выбран модем: берутся его ModCod и пределы символьной скорости, стандарт не используется.
           {modems.find((m) => String(m.id) === form.modem_id)?.source ? ` Источник: ${modems.find((m) => String(m.id) === form.modem_id)?.source}` : ''}
@@ -412,7 +411,7 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
         label={RATE_LABELS[form.rate_kind]}
         unit={RATE_UNITS[form.rate_kind]}
         required={form.solve_for !== 'information_rate'}
-        hint={form.solve_for === 'information_rate' ? 'Можно оставить пустым: скорость будет найдена' : 'Остальные скорости и полосы показаны в отчёте'}
+        hint={form.solve_for === 'information_rate' ? 'Можно оставить пустым: скорость будет найдена' : undefined}
         {...flat(props, 'rate_value')}
       />
       {!full && (
@@ -422,18 +421,18 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
           choices={rollOffChoices(form)}
           autoLabel="AUTO (0.20)"
           onChange={(roll_off) => update({ roll_off })}
-          hint="Занимаемая полоса = символьная скорость × (1 + roll-off); расстояние между несущими AUTO = 1 + roll-off"
+          info="Занимаемая полоса = символьная скорость × (1 + roll-off); расстояние между несущими AUTO = 1 + roll-off."
         />
       )}
       {full && (
         <>
           <NumberField label="Overhead" unit="%" hint="AUTO: 0" {...flat(props, 'overhead_pct')} />
           <NumberField label="Spreading gain" unit="дБ" hint="AUTO: 0" {...flat(props, 'spreading_gain_db')} />
-          <NumberField label="Roll-off" unit="0–1" hint="AUTO: 0.20. DVB-S2: 0.35 / 0.25 / 0.20; DVB-S2X ещё 0.15 / 0.10 / 0.05" {...flat(props, 'roll_off')} />
-          <NumberField label="Carrier spacing factor" hint="AUTO: 1 + roll-off (полоса, выделяемая на несущую, = символьная скорость × это число)" {...flat(props, 'spacing_factor')} />
+          <NumberField label="Roll-off" unit="0–1" hint="AUTO: 0.20" info="DVB-S2: 0.35 / 0.25 / 0.20; DVB-S2X ещё 0.15 / 0.10 / 0.05." {...flat(props, 'roll_off')} />
+          <NumberField label="Carrier spacing factor" hint="AUTO: 1 + roll-off" info="Полоса, выделяемая на несущую, = символьная скорость × это число." {...flat(props, 'spacing_factor')} />
           <NumberField label="Шаг выделения полосы" unit="МГц" hint="AUTO: 0.01" {...flat(props, 'allocation_step_mhz')} />
           <NumberField label="Implementation loss" unit="дБ" hint="AUTO: 0 (идеальный демодулятор)" {...flat(props, 'implementation_loss_db')} />
-          <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0 дБ (типично 0.5–1.5): запас на старение, температуру и неучтённое" {...flat(props, 'system_margin_db')} />
+          <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0" info="Типично 0.5–1.5 дБ: запас на старение, температуру и неучтённое." {...flat(props, 'system_margin_db')} />
         </>
       )}
     </fieldset>
@@ -448,7 +447,8 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
       <NumberField
         label="Общая доступность (средний год)"
         unit="%"
-        hint="Число (95 – 99.99) — жёсткое требование: расчёт даёт ровно его, оно делится между Uplink и Downlink так, что произведение равно этому числу. Пусто — AUTO: ищется максимальная доступность при заданной мощности uplink. Погода — из карт ITU-R по координатам станций"
+        hint="95 – 99.99; пусто — наибольшая при заданной мощности"
+        info="Число — жёсткое требование: расчёт даёт ровно его, оно делится между Uplink и Downlink так, что произведение равно этому числу. Пусто — ищется максимальная доступность при заданной мощности uplink. Погода — из карт ITU-R по координатам станций."
         {...flat(props, 'overall_availability_pct')}
       />
       <ChoiceField
@@ -456,10 +456,10 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
         value={form.rainfall_map}
         choices={RAINFALL_CHOICES}
         onChange={(rainfall_map) => update({ rainfall_map })}
-        hint="Карты дают разную интенсивность дождя в одной точке. Для сверки с SatMaster Pro выбирайте P.837-6: на 99.99 % разница в мощности может достигать десятков процентов. Версия P.837-8 (09/2025) пока не поддерживается: библиотека itur 0.4.0 её не содержит."
+        info="Карты дают разную интенсивность дождя в одной точке. SatMaster Pro работает по P.837-6: на 99.99 % разница в мощности между картами может достигать десятков процентов. P.837-8 (09/2025) пока не поддерживается: библиотека itur 0.4.0 её не содержит."
       />
       {full && (
-        <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально между участками" {...flat(props, 'uplink_availability_pct')} />
+        <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально" {...flat(props, 'uplink_availability_pct')} />
       )}
     </fieldset>
   )
@@ -506,8 +506,8 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
       {status && <p className="hint">{status}</p>}
       <CoordinateField label="Долгота спутника" axis="lon" required {...flat(props, 'satellite_longitude')} />
       <NumberField label="SFD reference" unit="дБВт/м²" required {...flat(props, 'sfd_reference_dbw_m2')} />
-      <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" required hint="Из карты покрытия или вручную" {...flat(props, 'g_over_t_uplink_db_k')} />
-      <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" required hint="Из карты покрытия или вручную" {...flat(props, 'eirp_saturation_dbw')} />
+      <NumberField label="G/T спутника в точке uplink (Receive G/T)" unit="дБ/К" required {...flat(props, 'g_over_t_uplink_db_k')} />
+      <NumberField label="EIRP насыщения в точке downlink" unit="дБВт" required {...flat(props, 'eirp_saturation_dbw')} />
       <NumberField label="Полоса транспондера" unit="МГц" required {...flat(props, 'bandwidth_mhz')} />
       {form.satellite_id !== '' && (
         <div className="actions">
@@ -517,29 +517,33 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
       )}
       {full && (
         <>
-          <SelectField label="Усилитель транспондера (LTWTA — TWTA с линеаризатором)" value={form.transponder_type} options={TRANSPONDER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
+          <SelectField label="Усилитель транспондера" info="LTWTA — TWTA с линеаризатором." value={form.transponder_type} options={TRANSPONDER_TYPES} autoLabel="AUTO (TWTA)" onChange={(transponder_type) => update({ transponder_type })} />
           <NumberField label="G/T reference" unit="дБ/К" hint="AUTO: 0" {...flat(props, 'g_over_t_reference_db_k')} />
           <NumberField label="Attenuator pad (gain step)" unit="дБ" hint="AUTO: 0" {...flat(props, 'attenuator_pad_db')} />
-          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: подбирается по линии (доля мощности несущей = доле её полосы); не глубже OBO 6 дБ и не ближе к насыщению, чем допускает ModCod" {...flat(props, 'ibo_total_db')} />
-          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: по характеристике усилителя из IBO — как у SatMaster Pro, по типу усилителя и числу несущих (одна, две, три и больше). При OBO 3 дБ и трёх и более несущих IBO: TWTA 6.29, LTWTA 4.48, SSPA 3.32. Не глубже 6 дБ" {...flat(props, 'obo_total_db')} />
+          <NumberField label="Input back-off total" unit="дБ" hint="AUTO: по характеристике усилителя" info={OPERATING_POINT_INFO} {...flat(props, 'ibo_total_db')} />
+          <NumberField label="Output back-off total" unit="дБ" hint="AUTO: 3 дБ при нескольких несущих" info={OPERATING_POINT_INFO} {...flat(props, 'obo_total_db')} />
           <CheckboxField
-            label="Подбирать рабочую точку транспондера по линии (доля мощности = доле полосы, PEB всегда равен BW). Снято (по умолчанию) — как в SatMaster: OBO 3 дБ и IBO по характеристике усилителя (три и больше несущих: TWTA 6.29, LTWTA 4.48, SSPA 3.32) при нескольких несущих, точка ModCod при одной; PEB тогда зависит от линии"
+            label="Подбирать рабочую точку по линии (PEB = BW)"
+            info="Доля мощности несущей приравнивается доле её полосы, поэтому PEB всегда равен BW (не глубже OBO 6 дБ). Снято (по умолчанию) — как в SatMaster: фиксированная точка методики, PEB следует из линии."
             checked={form.balanced}
             onChange={(balanced) => update({ balanced })}
           />
           <NumberField
             label="Несущих в транспондере"
-            hint="AUTO: по занятой полосе — если выделенная полоса несущей не меньше 90 % транспондера, она одна (вся мощность транспондера её, без интермодуляции), иначе в транспондере есть другие несущие и C/IM считается по IBO и типу усилителя, как у SatMaster. Заданное число несущих при пустых мощности и доступности — ПЛАН ЗАГРУЗКИ: каждая из N несущих берёт 1/N мощности транспондера, мощность uplink следует из рабочей точки, а доступность ищется наибольшая"
+            hint="AUTO: по занятой полосе"
+            info="Несущая с выделенной полосой не меньше 90 % транспондера — одна (вся мощность транспондера её); иначе в транспондере есть и другие, и C/IM считается по закону усилителя. Заданное число несущих при пустых мощности и доступности — план загрузки: каждая из N несущих берёт 1/N мощности транспондера, мощность uplink следует из рабочей точки, а доступность ищется наибольшая."
             {...flat(props, 'carriers')}
           />
-          <NumberField label="C/IM транспондера" unit="дБ" hint="AUTO: у одной несущей интермодуляции нет; у нескольких — по IBO и типу усилителя (LTWTA: 10.6 дБ при IBO 0, 16.3 при 4.5, 22.6 при 7.6). Задайте по данным спутника, если они есть" {...flat(props, 'c_over_im_db')} />
+          <NumberField label="C/IM транспондера" unit="дБ" hint="AUTO: как SatMaster — по типу усилителя, IBO и диапазону" info="Закон снят по отчётам SatMaster (C/IM AUTO). У TWTA и SSPA он одинаков в C и Ku, у LTWTA в Ku выше: при IBO 5 дБ — 17.04 в C и 18.62 в Ku. У одной несущей интермодуляции нет (см. галочку ниже). Задайте C/IM по данным спутника, если они есть." {...flat(props, 'c_over_im_db')} />
           <CheckboxField
-            label="C/IM падает с замиранием на uplink (консервативно: остальные несущие не замирают, шум интермодуляции прежний, как в примере ETSI TR 102 376-1). Снято — как у SatMaster: C/IM постоянен во всех случаях (верно, когда все несущие замирают вместе)"
+            label="C/IM падает с замиранием на uplink"
+            info="Консервативно: остальные несущие не замирают, шум интермодуляции прежний, как в примере ETSI TR 102 376-1. Снято — как у SatMaster: C/IM постоянен во всех случаях (верно, когда все несущие замирают вместе)."
             checked={form.c_over_im_falls_with_fade}
             onChange={(c_over_im_falls_with_fade) => update({ c_over_im_falls_with_fade })}
           />
           <CheckboxField
-            label="C/IM одной несущей как у SatMaster: и у единственной несущей считать конечное C/IM по закону усилителя (тип и IBO; LTWTA: 19.2 дБ при OBO 3, TWTA: 13.65 при OBO 1). Снято — у одной несущей C/IM нет: её собственную нелинейность учитывает предел ModCod по замерам EBU"
+            label="C/IM и у одной несущей (как SatMaster)"
+            info="Единственной несущей считать конечное C/IM по тому же закону усилителя. Снято — у одной несущей C/IM нет: её собственную нелинейность учитывает предел ModCod по замерам EBU."
             checked={form.c_over_im_for_lone_carrier}
             onChange={(c_over_im_for_lone_carrier) => update({ c_over_im_for_lone_carrier })}
           />
@@ -559,18 +563,18 @@ function DebugFields(props: BaseProps & { quick: boolean }) {
   return (
     <details className="card debug-block">
       <summary>Отладка (на время сверки с SatMaster)</summary>
-      <p className="hint">Эти значения обычно подбираются автоматически (AUTO). Задайте их, чтобы сверить расчёт с SatMaster; пустое поле — AUTO.</p>
+      <p className="hint">Обычно подбираются автоматически; задайте, чтобы сверить расчёт с SatMaster.</p>
       {quick && (
         <>
-          <NumberField label="Input back-off total (IBO транспондера)" unit="дБ" hint="AUTO: подбирается по линии, не глубже OBO 6 дБ" {...flat(props, 'ibo_total_db')} />
-          <NumberField label="Output back-off total (OBO транспондера)" unit="дБ" hint="AUTO: по характеристике усилителя из IBO" {...flat(props, 'obo_total_db')} />
+          <NumberField label="Input back-off total (IBO транспондера)" unit="дБ" hint="AUTO: по характеристике усилителя" info={OPERATING_POINT_INFO} {...flat(props, 'ibo_total_db')} />
+          <NumberField label="Output back-off total (OBO транспондера)" unit="дБ" hint="AUTO: 3 дБ при нескольких несущих" info={OPERATING_POINT_INFO} {...flat(props, 'obo_total_db')} />
         </>
       )}
-      <NumberField label="Coupling loss, uplink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0, стандартная 0.5)" {...site('uplink', 'coupling_loss_db')} />
-      <NumberField label="Antenna mispoint, uplink" unit="дБ" hint="AUTO: таблица методики по диаметру и диапазону" {...site('uplink', 'mispoint_loss_db')} />
-      <NumberField label="Coupling loss, downlink" unit="дБ" hint="AUTO: по типу станции (VSAT 0.3, HUB 1.0, стандартная 0.5)" {...site('downlink', 'coupling_loss_db')} />
-      <NumberField label="Antenna mispoint, downlink" unit="дБ" hint="AUTO: таблица методики по диаметру и диапазону" {...site('downlink', 'mispoint_loss_db')} />
-      {quick && <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0 дБ (типично 0.5–1.5)" {...flat(props, 'system_margin_db')} />}
+      <NumberField label="Coupling loss, uplink" unit="дБ" hint="AUTO: по типу станции" info="VSAT 0.3, HUB 1.0, стандартная 0.5 дБ." {...site('uplink', 'coupling_loss_db')} />
+      <NumberField label="Antenna mispoint, uplink" unit="дБ" hint="AUTO: по диаметру и диапазону" {...site('uplink', 'mispoint_loss_db')} />
+      <NumberField label="Coupling loss, downlink" unit="дБ" hint="AUTO: по типу станции" info="VSAT 0.3, HUB 1.0, стандартная 0.5 дБ." {...site('downlink', 'coupling_loss_db')} />
+      <NumberField label="Antenna mispoint, downlink" unit="дБ" hint="AUTO: по диаметру и диапазону" {...site('downlink', 'mispoint_loss_db')} />
+      {quick && <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0" {...flat(props, 'system_margin_db')} />}
     </details>
   )
 }
@@ -615,13 +619,13 @@ export function BudgetUplinkInputs(props: BaseProps) {
           value={form.hpa_type}
           choices={AMPLIFIER_TYPES.map((t) => [t, t] as [string, string])}
           autoLabel="AUTO (SSPA)"
-          hint="Определяет, как output back-off связан с input back-off"
+          info="Определяет, как output back-off связан с input back-off."
           onChange={(hpa_type) => update({ hpa_type })}
         />
-        <NumberField label="HPA output back-off" unit="дБ" hint="AUTO по методике: 0 дБ для одной несущей на HPA, 1 дБ для нескольких; для 16APSK и выше больше (+1.6 дБ у 16APSK, +3.2 дБ у 32APSK). Учтите отступ, уже заложенный в характеристике передатчика" {...flat(props, 'hpa_output_backoff_db')} />
+        <NumberField label="HPA output back-off" unit="дБ" hint="AUTO: 0 (одна несущая на HPA) / 1 (несколько)" info="Как в методике и у SatMaster, для любого ModCod. TWTA для 16APSK и выше обычно требует больше (EBU: около +1.6 дБ у 16APSK, +3.2 у 32APSK) — это показывает примечание в отчёте; задайте значение, чтобы учесть. Не повторяйте отступ, уже заложенный в характеристике передатчика." {...flat(props, 'hpa_output_backoff_db')} />
         <NumberField label="Доступная регулировка мощности (power control)" unit="дБ" hint="AUTO: 0" {...flat(props, 'power_control_db')} />
         <NumberField label="Несущих на HPA" hint="AUTO: 1" {...flat(props, 'carriers_per_hpa')} />
-        <NumberField label="HPA C/IMo" unit="дБ·Гц" hint="AUTO: 140 дБ·Гц (типовое значение методики)" {...flat(props, 'hpa_c_over_imo_dbhz')} />
+        <NumberField label="HPA C/IMo" unit="дБ·Гц" hint="AUTO: 140 (методика)" {...flat(props, 'hpa_c_over_imo_dbhz')} />
       </fieldset>
       <DensityFields title="Помехи (uplink)" value={form.uplink_density} onChange={(uplink_density) => update({ uplink_density })} />
     </div>
@@ -638,14 +642,14 @@ export function BudgetDownlinkInputs(props: BaseProps) {
       </fieldset>
       <fieldset className="card">
         <legend>Шум приёмника</legend>
-        <NumberField label="Шум антенны (ясное небо)" unit="К" hint="AUTO: рассчитывается по газам ITU-R для места станции + шум перелива и земли по паспортам антенн (C-диапазон 38 К, Ku 21 К, иначе 30 К)" {...flat(props, 'antenna_noise_temperature_k')} />
+        <NumberField label="Шум антенны (ясное небо)" unit="К" hint="AUTO: как SatMaster — небо по газам ITU-R + земля" info="Небо: 275·(1 − 1/L) К по поглощению в газах ITU-R для места станции; земля и перелив: 90·(1 − КПД) К по КПД приёмной антенны. Так считает SatMaster Pro (сверено по 11 его отчётам, расхождение до 0.4 К)." {...flat(props, 'antenna_noise_temperature_k')} />
         <ChoiceField
           label="LNB задан как"
           value={form.lnb_kind}
           choices={[['noise_figure', 'шум-фактор, дБ'], ['temperature', 'шумовая температура, К']]}
           onChange={(lnb_kind) => update({ lnb_kind: lnb_kind as BudgetForm['lnb_kind'] })}
         />
-        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} hint="AUTO: оборудование неизвестно — C 0.5 дБ, Ku 1.0 дБ (типичные значения 0.3–0.4 и 0.8–0.9 дБ с небольшим запасом)" {...flat(props, 'lnb_value')} />
+        <NumberField label={form.lnb_kind === 'noise_figure' ? 'Шум-фактор LNB' : 'Температура LNB'} unit={form.lnb_kind === 'noise_figure' ? 'дБ' : 'К'} hint="AUTO: C 0.5 дБ, Ku 1.0 дБ" info="Оборудование неизвестно: типичные значения 0.3–0.4 и 0.8–0.9 дБ с небольшим запасом." {...flat(props, 'lnb_value')} />
         <NumberField label="Опорная температура T0" unit="К" hint="AUTO: 290" {...flat(props, 'reference_temperature_k')} />
         <NumberField label="Средняя радиационная температура дождя" unit="К" hint="AUTO: приземная температура по ITU-R P.1510" {...flat(props, 'mean_radiating_temperature_k')} />
       </fieldset>

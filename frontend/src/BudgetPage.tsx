@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { analyseSensitivity, calculateBudget, fetchModCods, fetchModems } from './api'
 import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetReportView } from './BudgetReportView'
@@ -31,6 +31,7 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
   const [loading, setLoading] = useState(false)
   const [sensitivity, setSensitivity] = useState<SensitivityResult | null>(null)
   const [analysing, setAnalysing] = useState(false)
+  const resultsRef = useRef<HTMLDivElement>(null)
 
   const update = (change: Partial<BudgetForm>) => onFormChange({ ...form, ...change })
 
@@ -73,6 +74,8 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
     setLoading(true)
     try {
       onResponse(await calculateBudget(toBudgetRequest(form)))
+      // результат под длинной формой: показать его сразу
+      requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (e) {
       onResponse(null)
       setError(e instanceof Error ? e.message : String(e))
@@ -121,7 +124,7 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
 
       {error && <pre className="error no-print">{error}</pre>}
       {response && (
-        <>
+        <div ref={resultsRef} className="results">
           <div className="actions no-print">
             <button type="button" className="secondary" onClick={() => downloadCsv('satcom-budget.csv', budgetToCsv(response))}>
               Скачать CSV
@@ -133,7 +136,7 @@ export function BudgetPage({ view, form, onFormChange, response, onResponse }: B
           </div>
           <BudgetReportView response={response} />
           {sensitivity && <SensitivityView result={sensitivity} />}
-        </>
+        </div>
       )}
     </div>
   )

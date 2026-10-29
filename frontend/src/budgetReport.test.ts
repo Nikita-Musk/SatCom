@@ -223,6 +223,10 @@ describe('carriers in the transponder in the AUTO list', () => {
     expect(row.value).toContain('несколько')
   })
 
+  it('names the band chosen by the frequency, not by its raw key', () => {
+    expect(describeAssumption({ key: 'band', value: 'Ku (по частоте)', unit: '', source: 'computed' }).label).toBe('Диапазон (по частоте)')
+  })
+
   it('names the loading plan and the EIRP that follows from it', () => {
     expect(describeAssumption({ key: 'transponder.load_plan', value: '4 равных несущих', unit: '', source: 'computed' }).label).toBe('Транспондер: План загрузки транспондера')
     expect(describeAssumption({ key: 'uplink.eirp_dbw', value: 71.4, unit: 'дБВт', source: 'computed' }).label).toBe('Uplink: EIRP несущей (по плану загрузки)')

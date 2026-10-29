@@ -320,10 +320,10 @@ describe('the band of the calculation follows the frequency', () => {
   })
 
   it('tells what was decided: a checked band, a band without tables, a gap, nothing for an empty field', () => {
-    expect(bandHint('14.25')).toContain('Диапазон Ku определён по частоте')
-    expect(bandHint('3.8')).toContain('Диапазон C определён по частоте')
-    expect(bandHint('29.5')).toContain('Диапазон Ka: типовых таблиц нет')
-    expect(bandHint('9')).toContain('между диапазонами')
+    expect(bandHint('14.25')).toBe('Диапазон Ku (по частоте)')
+    expect(bandHint('3.8')).toBe('Диапазон C (по частоте)')
+    expect(bandHint('29.5')).toContain('Диапазон Ka: типовые значения приближённые')
+    expect(bandHint('9')).toContain('Между диапазонами')
     expect(bandHint('')).toBe('')
   })
 })

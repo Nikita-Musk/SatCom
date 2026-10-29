@@ -29,7 +29,7 @@ export default function App() {
     <main>
       <header>
         <h1>SatCom</h1>
-        <p>Бюджет спутниковой линии: uplink + транспондер + downlink, DVB-S2</p>
+        <p>Бюджет спутниковой линии: uplink, транспондер, downlink · DVB-S2 / S2X</p>
       </header>
 
       <nav className="nav">

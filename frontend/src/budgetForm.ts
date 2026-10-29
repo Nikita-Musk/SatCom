@@ -203,10 +203,10 @@ export function bandOfFrequency(frequency: string): string {
 export function bandHint(frequency: string): string {
   const band = bandOfFrequency(frequency)
   if (band === 'C' || band === 'Ku')
-    return `Диапазон ${band} определён по частоте: от него зависят типовые значения (усиление и ошибка наведения антенн, шум-фактор LNB, помехи).`
-  if (band !== '') return `Диапазон ${band}: типовых таблиц нет (они проверены только для C и Ku), поэтому типовые значения приближённые.`
+    return `Диапазон ${band} (по частоте)`
+  if (band !== '') return `Диапазон ${band}: типовые значения приближённые (таблицы есть только для C и Ku)`
   if (frequency.trim() === '') return ''
-  return 'Частота между диапазонами связи: типовые значения приближённые, распространение по ITU-R считается.'
+  return 'Между диапазонами связи: типовые значения приближённые'
 }
 
 export const AMPLIFIER_TYPES = ['TWTA', 'SSPA']

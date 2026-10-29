@@ -1,7 +1,31 @@
+import { useState, type MouseEvent } from 'react'
 import { describeCoordinate, parseCoordinate, type Axis } from './coordinates'
 
+/** Значок «?»: подробное пояснение открывается по клику, чтобы под полем оставалась одна короткая строка. */
+export function Info({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  // кнопка внутри <label>: клик не должен переключать галочку или фокусировать поле
+  const toggle = (e: MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setOpen(!open)
+  }
+  return (
+    <span className="info">
+      <button type="button" className="info-button" aria-label="Пояснение" aria-expanded={open} title={open ? undefined : text} onClick={toggle} onBlur={() => setOpen(false)}>
+        ?
+      </button>
+      {open && (
+        <span className="info-pop" role="tooltip">
+          {text}
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** Подпись поля: звёздочка у обязательных. Необязательные при пустом значении считаются автоматически (AUTO). */
-function FieldLabel({ label, unit, required }: { label: string; unit?: string; required?: boolean }) {
+function FieldLabel({ label, unit, required, info }: { label: string; unit?: string; required?: boolean; info?: string }) {
   return (
     <span className="field-label">
       {label}
@@ -11,6 +35,7 @@ function FieldLabel({ label, unit, required }: { label: string; unit?: string; r
           {' '}*
         </span>
       )}
+      {info && <Info text={info} />}
     </span>
   )
 }
@@ -21,16 +46,18 @@ interface NumberFieldProps {
   value: string
   onChange: (value: string) => void
   hint?: string
+  /** Подробное пояснение за значком «?» у подписи. */
+  info?: string
   /** Обязательное поле: помечается «*», пустое значение подсвечивается. */
   required?: boolean
 }
 
 /** Числовое поле. Значение хранится строкой, чтобы можно было спокойно печатать "1." и "-". */
-export function NumberField({ label, unit, value, onChange, hint, required }: NumberFieldProps) {
+export function NumberField({ label, unit, value, onChange, hint, info, required }: NumberFieldProps) {
   const missing = required && value.trim() === ''
   return (
     <label className="field">
-      <FieldLabel label={label} unit={unit} required={required} />
+      <FieldLabel label={label} unit={unit} required={required} info={info} />
       <input
         type="text"
         inputMode="decimal"
@@ -54,12 +81,13 @@ interface SelectFieldProps {
   required?: boolean
   /** Пустой вариант «AUTO (…)» в начале списка: значение '' означает автоматический выбор. */
   autoLabel?: string
+  info?: string
 }
 
-export function SelectField({ label, value, options, onChange, required, autoLabel }: SelectFieldProps) {
+export function SelectField({ label, value, options, onChange, required, autoLabel, info }: SelectFieldProps) {
   return (
     <label className="field">
-      <FieldLabel label={label} required={required} />
+      <FieldLabel label={label} required={required} info={info} />
       <select value={value} onChange={(e) => onChange(e.target.value)} aria-required={required || undefined}>
         {autoLabel !== undefined && <option value="">{autoLabel}</option>}
         {options.map((o) => (
@@ -81,6 +109,7 @@ export function ChoiceField({
   required,
   autoLabel,
   hint,
+  info,
 }: {
   label: string
   value: string
@@ -89,10 +118,11 @@ export function ChoiceField({
   required?: boolean
   autoLabel?: string
   hint?: string
+  info?: string
 }) {
   return (
     <label className="field">
-      <FieldLabel label={label} required={required} />
+      <FieldLabel label={label} required={required} info={info} />
       <select value={value} onChange={(e) => onChange(e.target.value)} aria-required={required || undefined}>
         {autoLabel !== undefined && <option value="">{autoLabel}</option>}
         {choices.map(([v, text]) => (
@@ -141,13 +171,17 @@ interface CheckboxFieldProps {
   label: string
   checked: boolean
   onChange: (checked: boolean) => void
+  info?: string
 }
 
-export function CheckboxField({ label, checked, onChange }: CheckboxFieldProps) {
+export function CheckboxField({ label, checked, onChange, info }: CheckboxFieldProps) {
   return (
     <label className="checkbox">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>{label}</span>
+      <span>
+        {label}
+        {info && <Info text={info} />}
+      </span>
     </label>
   )
 }
@@ -160,6 +194,7 @@ export function RadioField({
   onChange,
   required,
   hint,
+  info,
 }: {
   label: string
   value: string
@@ -167,10 +202,11 @@ export function RadioField({
   onChange: (value: string) => void
   required?: boolean
   hint?: string
+  info?: string
 }) {
   return (
     <div className="field radio-field" role="radiogroup" aria-required={required || undefined}>
-      <FieldLabel label={label} required={required} />
+      <FieldLabel label={label} required={required} info={info} />
       <div className="radio-row">
         {choices.map(([v, text]) => (
           <label key={v} className={`radio-option${value === v ? ' selected' : ''}`}>
