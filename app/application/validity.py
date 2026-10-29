@@ -88,6 +88,39 @@ def _unreachable_note(result: BudgetResult) -> ValidityNote:
     )
 
 
+# Насколько дальше насыщения должна зайти несущая, чтобы о перегрузке было что сказать
+OVERDRIVE_NOTE_DB = 0.05
+
+
+def _overdrive_note(budget: CarrierBudget, result: BudgetResult) -> ValidityNote | None:
+    """The carrier drives the transponder past saturation: what that power buys and what would have been enough."""
+    clear, rain_up = result.case("Clear").uplink, result.case("Rain Up").uplink
+    backoff = result.transponder_backoff
+    saturation_ibo = backoff.ibo_db - backoff.obo_db  # IBO на несущую, при котором её выход достигает насыщения
+    beyond = saturation_ibo - clear.ibo_per_carrier_db
+    if beyond <= OVERDRIVE_NOTE_DB:
+        return None
+    hpa_w = result.station_power.hpa_power_w
+    at_point_w = hpa_w * 10 ** (-(backoff.ibo_db - clear.ibo_per_carrier_db) / 10)
+    at_saturation_w = hpa_w * 10 ** (-beyond / 10)
+    fade = rain_up.ibo_per_carrier_db - clear.ibo_per_carrier_db
+    rain = (
+        f"замирание на uplink в Rain Up ({fade:.1f} дБ) этот избыток покрывает: транспондер и в дождь остаётся в насыщении"
+        if fade <= beyond
+        else f"замирание на uplink в Rain Up ({fade:.1f} дБ) больше этого избытка"
+    )
+    return ValidityNote(
+        "transponder.overdriven",
+        "warning",
+        f"Несущая подаёт на вход транспондера на {beyond:.1f} дБ больше, чем нужно для его насыщения (IBO на несущую "
+        f"{clear.ibo_per_carrier_db:.1f} дБ): выход транспондера выше насыщения ({budget.transponder.eirp_saturation_dbw:.1f} дБВт) не растёт, "
+        f"поэтому в ясную погоду эта мощность запаса не добавляет; {rain}. Для рабочей точки транспондера (IBO {backoff.ibo_db:.2f} / "
+        f"OBO {backoff.obo_db:.2f} дБ) хватает {at_point_w:.1f} Вт, для насыщения — {at_saturation_w:.1f} Вт вместо {hpa_w:.1f} Вт. "
+        "Перегрузка транспондера даёт искажения и помехи соседним несущим; операторы её обычно не допускают. "
+        "Если оператор задал другую рабочую точку, введите её IBO/OBO.",
+    )
+
+
 def _typical_asi_note(budget: CarrierBudget, keys: dict[str, Assumption]) -> ValidityNote | None:
     """The typical Csat/ASIo (100 dB·Hz, SatMaster's) against the two neighbours at ±2° with the pattern of the station antennas."""
     legs = [leg for leg in ("uplink", "downlink") if keys.get(f"{leg}.interference.adjacent_satellite") is not None and keys[f"{leg}.interference.adjacent_satellite"].source == "typical"]
@@ -129,6 +162,9 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
 
     if result.sizing_unreachable:
         notes.append(_unreachable_note(result))
+    overdrive = _overdrive_note(budget, result)
+    if overdrive is not None:
+        notes.append(overdrive)
 
     # --- частоты и углы места ---
     for leg, site, geometry in (

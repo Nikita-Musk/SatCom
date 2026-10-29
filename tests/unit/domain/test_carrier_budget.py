@@ -489,7 +489,9 @@ class TestSizing:
         # мощность — там, где запас перестаёт расти или где несущая занимает всю мощность транспондера, а не потолок поиска
         eirp, p_up = b.size_uplink_eirp()
         assert eirp < 120.0 and result.space_segment.power_used_pct <= 100.0 + 1e-6
-        assert b.evaluate(120.0, p_up).worst_excess_margin_db - result.worst_excess_margin_db < 0.5
+        # дальше рабочей точки подбор не идёт (как SatMaster): там несущая уводила бы транспондер к насыщению
+        cap = b.power_cap_eirp()
+        assert cap is not None and b.evaluate(cap, p_up).worst_excess_margin_db - result.worst_excess_margin_db < 0.5
 
     def test_a_reachable_requirement_is_not_marked(self):
         assert not make_budget().sized().sizing_unreachable

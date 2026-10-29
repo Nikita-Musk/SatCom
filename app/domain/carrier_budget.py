@@ -929,7 +929,10 @@ class CarrierBudget:
         eta_db = 10 * math.log10(carrier.modcod.spectral_efficiency)
 
         # --- transponder ---
-        obo_pc = obo_total + (ibo_pc - ibo_total)
+        # от рабочей точки выход меняется вслед за входом, но выше насыщения не поднимается: несущая, поданная сильнее
+        # насыщения (IBO на несущую < 0), получает всю мощность транспондера, лишняя мощность uplink лишь держит его в
+        # насыщении при замирании на uplink (в отчётах SatMaster несущая не заходит дальше рабочей точки)
+        obo_pc = max(0.0, obo_total + (ibo_pc - ibo_total))
         eirp_pc = tp.eirp_saturation_dbw - obo_pc
         if tp.c_over_im_falls_with_fade and c_over_im is not None:
             # несущая ослабла на (замирание − компенсация), остальные несущие и шум интермодуляции прежние
@@ -950,7 +953,7 @@ class CarrierBudget:
             interference_c_over_i_db(self.downlink.interference.adjacent_channel_dbhz, nb, obo_pc),
             interference_c_over_i_db(self.downlink.interference.adjacent_satellite_dbhz, nb, obo_pc),
             interference_c_over_i_db(
-                self.downlink.interference.co_channel_dbhz, nb, obo_total + (ibo_pc_clear - ibo_total)
+                self.downlink.interference.co_channel_dbhz, nb, max(0.0, obo_total + (ibo_pc_clear - ibo_total))
             ),
             math.inf if c_over_im is None else c_over_im,
             cross_polar_db[1],

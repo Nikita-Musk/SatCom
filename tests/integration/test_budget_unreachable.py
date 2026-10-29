@@ -62,13 +62,19 @@ class TestUnreachableRequirement:
         body = budget(client, budget_data)
         assert body["link_works"] is True and note(body, "link.unreachable") is None
 
-    def test_more_power_hardly_helps_at_the_reported_eirp(self, client, intermodulation_limited):
-        """The power in the report is where the margin stops growing: 10 dB more adds nothing worth the money."""
+    def test_more_power_only_overdrives_the_transponder(self, client, intermodulation_limited):
+        """
+        The power in the report is the most the operating point of the transponder takes. 10 dB more drives the
+        transponder past it towards saturation: the margin grows by at most the output back-off that was left, and the
+        carrier then takes more than the planned power (over 100 %).
+        """
         body = budget(client, intermodulation_limited)
         stronger = intermodulation_limited | {
             "uplink": {**intermodulation_limited["uplink"], "eirp_dbw": body["station_power"]["eirp_per_carrier_dbw"] + 10.0}
         }
-        assert worst_margin(budget(client, stronger)) - worst_margin(body) < 0.2
+        overdriven = budget(client, stronger)
+        assert worst_margin(overdriven) - worst_margin(body) <= body["derived"]["transponder_obo_db"] + 0.05
+        assert overdriven["space_segment"]["power_used_pct"] > 100.0 and overdriven["link_works"] is False
 
     def test_the_availability_split_is_found_for_the_best_margin(self, client, intermodulation_limited):
         body = budget(client, intermodulation_limited)
@@ -153,3 +159,30 @@ class TestNetworkSkipsAnUnreachableModCod:
     def test_when_none_can_the_error_names_the_limit(self, network):
         with pytest.raises(ValueError, match=r"No ModCod closes the direction A → B.*cannot be reached with any uplink power"):
             network.execute(NetworkRequest.model_validate(network_data(2.0, 1.0, c_over_im_db=-10.0)))
+
+
+class TestOverdrivenTransponder:
+    """A typed power that drives the transponder past saturation: the output stops at saturation, the note says why."""
+
+    @pytest.fixture
+    def overdriven(self, budget_data):
+        budget_data["satellite"]["transponder"] |= {"ibo_total_db": 2.5, "obo_total_db": 1.0}
+        budget_data["uplink"]["hpa_power_w"] = 2000.0
+        return budget_data
+
+    def test_the_satellite_gives_no_more_than_saturation(self, client, overdriven):
+        body = budget(client, overdriven)
+        saturation = overdriven["satellite"]["transponder"]["eirp_saturation_dbw"]
+        clear = body["cases"][0]
+        assert clear["uplink"]["ibo_per_carrier_db"] < 0  # вход сильнее насыщения
+        assert clear["downlink"]["eirp_per_carrier_dbw"] == pytest.approx(saturation)
+        # мощность — вся мощность насыщения: на OBO 1 дБ больше рабочей точки, а не тысячи процентов
+        assert body["space_segment"]["power_used_pct"] == pytest.approx(100 * 10 ** 0.1, abs=0.1)
+        assert body["link_works"] is False
+
+    def test_the_note_says_how_much_power_would_be_enough(self, client, overdriven):
+        message = note(budget(client, overdriven), "transponder.overdriven")["message"]
+        assert "больше, чем нужно для его насыщения" in message and "вместо 2000.0 Вт" in message
+
+    def test_no_note_at_the_operating_point(self, client, budget_data):
+        assert note(budget(client, budget_data), "transponder.overdriven") is None
