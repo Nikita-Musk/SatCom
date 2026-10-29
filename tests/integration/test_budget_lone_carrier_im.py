@@ -1,4 +1,4 @@
-"""C/IM of a lone carrier: none by default, SatMaster's law with the option `c_over_im_for_lone_carrier`."""
+"""C/IM of a lone carrier: SatMaster's law by default (AUTO = SatMaster), none with `c_over_im_for_lone_carrier: false`."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -43,19 +43,20 @@ def codes(body):
 
 
 class TestLoneCarrierIntermodulation:
-    def test_by_default_a_lone_carrier_has_no_intermodulation(self, client, lone):
+    def test_switched_off_a_lone_carrier_has_no_intermodulation(self, client, lone):
+        lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False
         assert clear(budget(client, lone))["downlink"]["interference"]["intermodulation_db"] is None
 
-    def test_with_the_option_it_gets_the_c_over_im_of_the_amplifier_law_as_in_satmaster(self, client, lone):
-        lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = True
+    def test_by_default_it_gets_the_c_over_im_of_the_amplifier_law_as_in_satmaster(self, client, lone):
+        # отчёт 92: SatMaster считает C/IM и единственной несущей; без него HPA вышла бы на 0.8 дБ меньше
         body = budget(client, lone)
         assert clear(body)["downlink"]["interference"]["intermodulation_db"] == pytest.approx(KU_TWTA_AT_IBO_4_96, abs=0.05)
         assert any(a["key"] == "transponder.c_over_im_db" and a["source"] == "computed" for a in body["assumptions"])
 
     def test_the_margin_is_lower_by_the_effect_of_that_c_over_im(self, client, lone):
-        without = clear(budget(client, lone))["end_to_end"]["c_over_ni_db"]
-        lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = True
         with_im = clear(budget(client, lone))["end_to_end"]["c_over_ni_db"]
+        lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False
+        without = clear(budget(client, lone))["end_to_end"]["c_over_ni_db"]
         assert without - with_im > 1.0  # near saturation the intermodulation of the law dominates
 
     def test_a_typed_c_over_im_wins_over_the_option(self, client, lone):
@@ -76,20 +77,21 @@ class TestLoneCarrierIntermodulation:
 
 
 class TestNoteAboutTheLoneCarrier:
-    def test_near_saturation_the_note_is_a_warning_with_the_size_of_the_effect(self, client, lone):
+    def test_switched_off_near_saturation_the_note_is_a_warning_with_the_size_of_the_effect(self, client, lone):
+        lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False
         body = budget(client, lone)
         note = next(n for n in body["validity"] if n["code"] == "transponder.lone_carrier_im")
         assert note["severity"] == "warning" and "SatMaster" in note["message"] and f"{KU_TWTA_AT_IBO_4_96:.1f}" in note["message"]
 
     def test_a_link_limited_by_its_noise_has_nothing_to_say(self, client, lone):
         # the law gives 23.8 dB at OBO 9 dB; against the noise of a weak link that is not worth a remark
-        lone["satellite"]["transponder"]["obo_total_db"] = 9.0
+        lone["satellite"]["transponder"].update(obo_total_db=9.0, c_over_im_for_lone_carrier=False)
         lone["uplink"]["hpa_power_w"] = 2.0
         assert "transponder.lone_carrier_im" not in codes(budget(client, lone))
 
-    def test_the_note_goes_away_with_the_option_or_a_typed_value(self, client, lone):
+    def test_the_note_is_only_there_when_the_c_over_im_is_switched_off(self, client, lone):
+        assert "transponder.lone_carrier_im" not in codes(budget(client, lone))  # AUTO = SatMaster: сказать нечего
+        lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False
         assert "transponder.lone_carrier_im" in codes(budget(client, lone))
-        lone["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = True
-        assert "transponder.lone_carrier_im" not in codes(budget(client, lone))
-        lone["satellite"]["transponder"].update(c_over_im_for_lone_carrier=None, c_over_im_db=20.0)
+        lone["satellite"]["transponder"].update(c_over_im_db=20.0)
         assert "transponder.lone_carrier_im" not in codes(budget(client, lone))

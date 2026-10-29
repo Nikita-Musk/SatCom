@@ -934,7 +934,8 @@ class CarrierBudget:
         # насыщении при замирании на uplink (в отчётах SatMaster несущая не заходит дальше рабочей точки)
         obo_pc = max(0.0, obo_total + (ibo_pc - ibo_total))
         eirp_pc = tp.eirp_saturation_dbw - obo_pc
-        if tp.c_over_im_falls_with_fade and c_over_im is not None:
+        # у одной несущей других несущих нет: при её замирании её собственные искажения не растут, снижать нечего
+        if tp.c_over_im_falls_with_fade and c_over_im is not None and tp.carrier_count > 1:
             # несущая ослабла на (замирание − компенсация), остальные несущие и шум интермодуляции прежние
             c_over_im -= max(0.0, ibo_pc - ibo_pc_clear)
 
@@ -1104,8 +1105,12 @@ class CarrierBudget:
     def _station_power(self, eirp_up_dbw: float) -> StationPower:
         up = self.uplink
         total_eirp = eirp_up_dbw + up.power_control_db
-        flange = total_eirp - up.site.gain_dbi
-        hpa_dbw = flange + self.hpa_backoff.obo_db + up.site.coupling_loss_db + 10 * math.log10(up.carriers_per_hpa)
+        # как SatMaster: мощность на фланце — на несущую в ясную погоду, а HPA рассчитан с запасом на всю регулировку
+        # мощности (Total EIRP required = EIRP + power control; отчёт 92: 10.65 дБВт на фланце, HPA 462.5 Вт при 10 дБ)
+        flange = eirp_up_dbw - up.site.gain_dbi
+        hpa_dbw = (
+            flange + up.power_control_db + self.hpa_backoff.obo_db + up.site.coupling_loss_db + 10 * math.log10(up.carriers_per_hpa)
+        )
         return StationPower(
             eirp_per_carrier_dbw=eirp_up_dbw,
             power_control_db=up.power_control_db,

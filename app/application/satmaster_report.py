@@ -255,8 +255,7 @@ def request_from_report(
     standard, modulation, fec = _modcod(report)
     if "short frame" in report.header.get("Modcod", ""):
         notes.append("Короткий кадр: порог берётся из отчёта, а спектральная эффективность — для нормального кадра")
-    if "pilots" in report.header.get("Modcod", "") and "no pilots" not in report.header.get("Modcod", ""):
-        notes.append("Пилоты: накладные расходы кадра с пилотами в расчёт не входят")
+    pilots = "pilots" in report.header.get("Modcod", "") and "no pilots" not in report.header.get("Modcod", "")
     if report.number(SATELLITE, "Satellite ALC") > 0:
         notes.append("Satellite ALC > 0: автоматическая регулировка уровня спутника не моделируется")
 
@@ -319,7 +318,12 @@ def request_from_report(
         "modulation": modulation,
         "fec_rate": fec,
         "required_es_n0_db": report.number(CARRIER, "Required Es/No"),
-        "information_rate_mbps": report.number(CARRIER, "Information rate"),
+        # скорость в отчёте задана одной из величин: информационная или символьная
+        **(
+            {"symbol_rate_msps": report.number(CARRIER, "Symbol rate")}
+            if report.has(CARRIER, "Symbol rate")
+            else {"information_rate_mbps": report.number(CARRIER, "Information rate")}
+        ),
         "overhead_pct": report.number(CARRIER, "Information rate overhead"),
         "spreading_gain_db": report.number(CARRIER, "Spreading gain"),
         "roll_off": report.number(CARRIER, "(1 + Roll off factor)") - 1.0,
@@ -327,12 +331,24 @@ def request_from_report(
         "allocation_step_mhz": report.number(CARRIER, "Bandwidth allocation step size"),
         "implementation_loss_db": report.number(CARRIER, "Implementation loss"),
         "system_margin_db": report.number(CARRIER, "System margin"),
+        **({"pilots": True} if pilots else {}),
     }
     longitude = _coordinate(report.cell(SATELLITE, "Satellite longitude"))
-    overall = report.number(INPUTS, "Overall availability (average year)")
+    # доступность в отчёте — общая (делит SatMaster) или своя у каждой линии
+    per_link = report.has(INPUTS, "Availability (average year)")
+    overall = (
+        report.number(INPUTS, "Availability (average year)") * report.number(INPUTS, "Availability (average year)", 1) / 100.0
+        if per_link
+        else report.number(INPUTS, "Overall availability (average year)")
+    )
     availability: dict[str, float] = {}
     if own_availability:
         notes.append("Число несущих задано, мощность HPA — MIN: SatMaster берёт мощность из плана загрузки (1/N), доступность ищется")
+    elif per_link:
+        availability = {
+            "uplink_pct": report.number(INPUTS, "Availability (average year)"),
+            "downlink_pct": report.number(INPUTS, "Availability (average year)", 1),
+        }
     else:
         if overall > MAX_OVERALL_AVAILABILITY_PCT:  # печатная погода от доступности не зависит, но запрос должен пройти проверку
             notes.append(f"Общая доступность отчёта {overall:g} % выше {MAX_OVERALL_AVAILABILITY_PCT} %: в запросе она ограничена")
@@ -589,9 +605,29 @@ def _known_difference(section: str, label: str, column: str, printed: bool) -> s
     return ""
 
 
+# Несущая ниже рабочей точки транспондера (одна несущая, мощность MIN, занята не вся мощность): SatMaster печатает IBO на
+# несущую на 0.04 дБ больше разности EIRP насыщения и EIRP несущей (отчёт 92: 3.73 при 75.53 − 71.84 = 3.69), а за ним
+# и C/ACI, C/ASI, C/CCI uplink; формулы по одному отчёту не восстановить, на запас это влияет меньше 0.02 дБ
+_BELOW_POINT_ROWS = ("Input back-off per carrier", "C/ACI", "C/ASI", "C/CCI")
+_BELOW_POINT_NOTE = (
+    "Несущая ниже рабочей точки транспондера: SatMaster печатает IBO на несущую на 0.04 дБ больше, чем EIRP насыщения минус "
+    "EIRP несущей (отчёт 92), отсюда и C/I uplink; на запас — меньше 0.02 дБ"
+)
+
+
+def _below_operating_point(report: SatmasterReport) -> bool:
+    """The carrier of the report stands below the operating point of the transponder in clear sky (not a loading plan)."""
+    rows = ("Input back-off per carrier", "Transponder input back-off (total)")
+    if is_loading_plan(report) or not all(report.has(UPLINK, row) for row in rows):
+        return False
+    gap = report.number(UPLINK, rows[0]) - report.number(UPLINK, rows[1])
+    return gap > 0.005
+
+
 def _comparison_rows(report: SatmasterReport, response: BudgetResponse, weather: Weather) -> list[RowComparison]:
     printed = weather == "printed"
     rows: list[RowComparison] = []
+    below_point = _below_operating_point(report)
 
     def add(spec: Spec, column: str, index: int, root: object, path: str) -> None:
         section, label, _, printed_tolerance, model_tolerance = spec
@@ -602,7 +638,9 @@ def _comparison_rows(report: SatmasterReport, response: BudgetResponse, weather:
         rows.append(
             RowComparison(
                 section, label, column, reported, _resolve(root, path),
-                printed_tolerance if printed else model_tolerance, _known_difference(section, label, column, printed),
+                printed_tolerance if printed else model_tolerance,
+                _known_difference(section, label, column, printed)
+                or (_BELOW_POINT_NOTE if below_point and section == UPLINK and label in _BELOW_POINT_ROWS else ""),
             )
         )
 
@@ -650,7 +688,12 @@ def compare(report: SatmasterReport, weather: Weather = "printed", rainfall_map:
         own_availability=weather != "printed" and is_loading_plan(report),
     )
     plan = weather != "printed" and is_loading_plan(report)
-    if not plan and weather != "printed" and report.number(INPUTS, "Overall availability (average year)") > MAX_OVERALL_AVAILABILITY_PCT:
+    typed_overall = (
+        report.number(INPUTS, "Overall availability (average year)")
+        if report.has(INPUTS, "Overall availability (average year)")
+        else request.availability.overall_pct or 0.0
+    )
+    if not plan and weather != "printed" and typed_overall > MAX_OVERALL_AVAILABILITY_PCT:
         raise ReportError(
             f"The overall availability of the report is above {MAX_OVERALL_AVAILABILITY_PCT} %, outside the ITU-R P.618 range: "
             "compare it with the printed weather"

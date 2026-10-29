@@ -29,10 +29,16 @@ export function mergeDefaults<T>(defaults: T, stored: unknown): T {
   return typeof stored === typeof defaults ? (stored as T) : defaults
 }
 
-export function loadStored<T>(key: string, defaults: T): T {
+/**
+ * Сохранённое значение; `upgrade` переводит запись старой версии формы (например, у которой умолчание поля было другим)
+ * до слияния со значениями по умолчанию.
+ */
+export function loadStored<T>(key: string, defaults: T, upgrade?: (stored: Record<string, unknown>) => unknown): T {
   try {
     const text = window.localStorage.getItem(PREFIX + key)
-    return text === null ? defaults : mergeDefaults(defaults, JSON.parse(text))
+    if (text === null) return defaults
+    const stored: unknown = JSON.parse(text)
+    return mergeDefaults(defaults, upgrade && isPlainObject(stored) ? upgrade(stored) : stored)
   } catch {
     return defaults
   }

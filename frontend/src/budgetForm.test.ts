@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultBudgetForm, fromBudgetRequest, missingRequired, solveProblem, toBudgetRequest, type BudgetForm } from './budgetForm'
+import type { BudgetRequest } from './budgetTypes'
 
 describe('toBudgetRequest', () => {
   it('maps the default form', () => {
@@ -118,12 +119,29 @@ describe('toBudgetRequest', () => {
     expect(fromBudgetRequest(toBudgetRequest(defaultBudgetForm)).c_over_im_falls_with_fade).toBe(false)
   })
 
-  it('sends the option "C/IM of a lone carrier as in SatMaster" only when it is on, and takes it back from a request', () => {
+  it('the C/IM of a lone carrier is on by default as in SatMaster; switched off it is sent as false and taken back', () => {
+    expect(defaultBudgetForm.c_over_im_for_lone_carrier).toBe(true)
     expect(toBudgetRequest(defaultBudgetForm).satellite.transponder.c_over_im_for_lone_carrier).toBeUndefined()
-    const on = toBudgetRequest({ ...defaultBudgetForm, c_over_im_for_lone_carrier: true })
-    expect(on.satellite.transponder.c_over_im_for_lone_carrier).toBe(true)
-    expect(fromBudgetRequest(on).c_over_im_for_lone_carrier).toBe(true)
-    expect(fromBudgetRequest(toBudgetRequest(defaultBudgetForm)).c_over_im_for_lone_carrier).toBe(false)
+    const off = toBudgetRequest({ ...defaultBudgetForm, c_over_im_for_lone_carrier: false })
+    expect(off.satellite.transponder.c_over_im_for_lone_carrier).toBe(false)
+    expect(fromBudgetRequest(off).c_over_im_for_lone_carrier).toBe(false)
+    expect(fromBudgetRequest(toBudgetRequest(defaultBudgetForm)).c_over_im_for_lone_carrier).toBe(true)
+  })
+
+  it('pilots are sent only when ticked and come back', () => {
+    expect(toBudgetRequest(defaultBudgetForm).carrier.pilots).toBeUndefined()
+    const on = toBudgetRequest({ ...defaultBudgetForm, pilots: true })
+    expect(on.carrier.pilots).toBe(true)
+    expect(fromBudgetRequest(on).pilots).toBe(true)
+  })
+
+  it('the availability of both links replaces the overall one, as in SatMaster', () => {
+    const legs = toBudgetRequest({ ...defaultBudgetForm, overall_availability_pct: '99.5', uplink_availability_pct: '99.95', downlink_availability_pct: '99.3' })
+    expect(legs.availability).toEqual({ overall_pct: undefined, uplink_pct: 99.95, downlink_pct: 99.3 })
+    const back = fromBudgetRequest({ ...legs, availability: { overall_pct: 99.25035, uplink_pct: 99.95, downlink_pct: 99.3 } })
+    expect([back.uplink_availability_pct, back.downlink_availability_pct]).toEqual(['99.95', '99.3'])
+    // одна доля и общая — по-прежнему общая
+    expect(toBudgetRequest({ ...defaultBudgetForm, downlink_availability_pct: '99.7' }).availability).toEqual({ overall_pct: 99.5, uplink_pct: undefined, downlink_pct: 99.7 })
   })
 
   it('rejects a back-off that is not a number', () => {
@@ -256,5 +274,54 @@ describe('availability: a number is a hard requirement, empty is AUTO', () => {
 
   it('a scenario with a number keeps it', () => {
     expect(fromBudgetRequest(toBudgetRequest({ ...defaultBudgetForm, overall_availability_pct: '99.99' })).overall_availability_pct).toBe('99.99')
+  })
+})
+
+describe('a SatMaster report opened in the form', () => {
+  // все поля, которые ставит импорт отчёта SatMaster (app/application/satmaster_report.request_from_report), с синтетическими
+  // значениями: «Открыть входные данные в форме» и расчёт из формы должны дать тот же запрос, иначе ручной ввод не сойдётся
+  const site = (lat: number, lon: number, ghz: number, d: number) => ({
+    latitude_deg: lat, longitude_deg: lon, altitude_m: 150, frequency_ghz: ghz, polarization: 'vertical' as const,
+    antenna_diameter_m: d, antenna_efficiency: 0.6, coupling_loss_db: 4, mispoint_loss_db: 0.2, other_losses_db: 1,
+  })
+  const density = { adjacent_channel_dbhz: 142, adjacent_satellite_dbhz: 100, co_channel_dbhz: 106, none: false }
+  const imported: BudgetRequest = {
+    uplink: {
+      site: site(5, 35, 14.2, 9), interference: density, hpa_c_over_imo_dbhz: 140, hpa_output_backoff_db: 1, power_control_db: 8, carriers_per_hpa: 1,
+    },
+    downlink: {
+      site: { ...site(6, 37, 11.5, 0.9), polarization: 'horizontal' }, interference: density, antenna_noise_temperature_k: 45,
+      lnb_noise_figure_db: 0.8, mean_radiating_temperature_k: 280, reference_temperature_k: 290,
+    },
+    satellite: {
+      longitude_deg: 42,
+      transponder: {
+        type: 'LTWTA', sfd_reference_dbw_m2: -80, g_over_t_reference_db_k: 0, g_over_t_uplink_db_k: 5, attenuator_pad_db: 2,
+        eirp_saturation_dbw: 50, bandwidth_mhz: 54, ibo_total_db: 3.63, obo_total_db: 1, c_over_im_db: 15, c_over_im_for_lone_carrier: true,
+      },
+    },
+    carrier: {
+      standard: 'DVB-S2', modulation: '8PSK', fec_rate: '3/4', pilots: true, required_es_n0_db: 7.91, symbol_rate_msps: 30,
+      overhead_pct: 0, spreading_gain_db: 0, roll_off: 0.2, spacing_factor: 1.2, allocation_step_mhz: 0.01, implementation_loss_db: 0, system_margin_db: 0,
+    },
+    availability: { overall_pct: 99.25035, uplink_pct: 99.95, downlink_pct: 99.3 },
+    rainfall_map: 'ITU-R P.837-6',
+  }
+
+  it('keeps every value the report gives', () => {
+    const again = toBudgetRequest(fromBudgetRequest(imported))
+    const flat = (value: unknown, prefix = ''): [string, unknown][] =>
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? Object.entries(value).flatMap(([k, v]) => flat(v, prefix ? `${prefix}.${k}` : k))
+        : [[prefix, value]]
+    const got = Object.fromEntries(flat(again))
+    for (const [key, value] of flat(imported)) {
+      if (key === 'availability.overall_pct') continue // по линиям: общая — их произведение, её считает сервер
+      if (key === 'satellite.transponder.c_over_im_for_lone_carrier') continue // true — умолчание: не отправляется
+      if (key === 'downlink.interference.none' || key === 'uplink.interference.none') continue
+      expect(got[key], key).toEqual(value)
+    }
+    expect(again.availability.overall_pct).toBeUndefined()
+    expect(again.satellite.transponder.c_over_im_for_lone_carrier).toBeUndefined()
   })
 })

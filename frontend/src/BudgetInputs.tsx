@@ -9,6 +9,7 @@ import {
   applySatelliteProfile,
   profileFromForm,
   ANTENNA_PATTERNS,
+  availabilityFromLegs,
   emptyNeighbour,
   neighbourFromCandidate,
   RAINFALL_CHOICES,
@@ -83,11 +84,18 @@ function rollOffChoices(form: BudgetForm): [string, string][] {
   return all.map((v): [string, string] => [v, v])
 }
 
-/** Данные выбранного ModCod из стандарта (ETSI EN 302 307-1/-2). */
-function ModCodDetails({ modcod }: { modcod: ModCodInfo | undefined }) {
+/** Данные выбранного ModCod из стандарта (ETSI EN 302 307-1/-2); с пилотами η меньше на долю пилотных символов кадра. */
+function ModCodDetails({ modcod, pilots }: { modcod: ModCodInfo | undefined; pilots: boolean }) {
   if (!modcod) return null
   const num = (v: number, d = 2) => v.toLocaleString('ru-RU', { maximumFractionDigits: d })
-  const parts = [`η = ${num(modcod.spectral_efficiency, 6)} бит/симв`, `требуемый Es/No ${num(modcod.ideal_es_n0_db)} дБ`]
+  const withPilots =
+    pilots && modcod.plframe_efficiency != null && modcod.plframe_efficiency_pilots != null
+      ? (modcod.spectral_efficiency * modcod.plframe_efficiency_pilots) / modcod.plframe_efficiency
+      : null
+  const parts = [
+    withPilots === null ? `η = ${num(modcod.spectral_efficiency, 6)} бит/симв` : `η = ${num(withPilots, 6)} бит/симв (с пилотами)`,
+    `требуемый Es/No ${num(modcod.ideal_es_n0_db)} дБ`,
+  ]
   if (modcod.csat_hard_limiter_db != null) parts.push(`Csat/(N0·Rs) через жёсткий ограничитель ${num(modcod.csat_hard_limiter_db)} дБ`)
   if (modcod.plframe_efficiency != null && modcod.plframe_efficiency_pilots != null) {
     parts.push(`доля информационных символов в кадре ${num(modcod.plframe_efficiency * 100, 2)} % (с пилотами ${num(modcod.plframe_efficiency_pilots * 100, 2)} %)`)
@@ -182,6 +190,8 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
             {...text('antenna_efficiency')}
           />
           <NumberField label="Усиление антенны (вместо КПД)" unit="дБи" hint="AUTO: по диаметру и КПД" {...text('antenna_gain_dbi')} />
+          <NumberField label="Coupling loss" unit="дБ" hint="AUTO: по типу станции" info="Потери между фланцем антенны и HPA / LNB (в SatMaster — Coupling loss, в отчёте — Waveguide loss). AUTO: VSAT 0.3, HUB 1.0, стандартная 0.5 дБ." {...text('coupling_loss_db')} />
+          <NumberField label="Antenna mispoint loss" unit="дБ" hint="AUTO: по диаметру и диапазону" {...text('mispoint_loss_db')} />
           <NumberField label="Прочие потери" unit="дБ" hint="AUTO: 0" info="Выигрыш от разнесения — отрицательное значение." {...text('other_losses_db')} />
         </>
       )}
@@ -395,7 +405,15 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
       )}
       <SelectField label="Модуляция" required value={form.modulation} options={modulations.length ? modulations : [form.modulation]} onChange={setModulation} />
       <SelectField label="Код FEC" required value={form.fec_rate} options={fecRates.length ? fecRates : [form.fec_rate]} onChange={(fec_rate) => update({ fec_rate })} />
-      <ModCodDetails modcod={modcods.find((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate)} />
+      {form.modem_id === '' && (
+        <CheckboxField
+          label="Пилоты (pilots)"
+          info="Пилотные символы DVB-S2 (36 после каждых 16 слотов кадра) уменьшают спектральную эффективность: у 8PSK 3/4 η 2.2281 → 2.1775 бит/симв (FEC code rate 0.7258, как печатает SatMaster). Порог Es/No не меняется. Отметьте, если в SatMaster выбран ModCod «…, pilots»."
+          checked={form.pilots}
+          onChange={(pilots) => update({ pilots })}
+        />
+      )}
+      <ModCodDetails modcod={modcods.find((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate)} pilots={form.pilots && form.modem_id === ''} />
       <ThresholdFields form={form} update={update} modcod={modcods.find((m) => m.modulation === form.modulation && m.fec_rate === form.fec_rate)} />
       <ChoiceField
         label="Скорость задана как"
@@ -441,13 +459,18 @@ function CarrierFields(props: BaseProps & { modems: ModemInfo[]; modcods: ModCod
 
 function AvailabilityFields(props: BaseProps & { full: boolean }) {
   const { form, update, full } = props
+  const byLegs = full ? availabilityFromLegs(form) : null
   return (
     <fieldset className="card">
       <legend>Доступность</legend>
       <NumberField
         label="Общая доступность (средний год)"
         unit="%"
-        hint="95 – 99.99; пусто — наибольшая при заданной мощности"
+        hint={
+          byLegs === null
+            ? '95 – 99.99; пусто — наибольшая при заданной мощности'
+            : `Задана по линиям: uplink × downlink = ${byLegs.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} %`
+        }
         info="Число — жёсткое требование: расчёт даёт ровно его, оно делится между Uplink и Downlink так, что произведение равно этому числу. Пусто — ищется максимальная доступность при заданной мощности uplink. Погода — из карт ITU-R по координатам станций."
         {...flat(props, 'overall_availability_pct')}
       />
@@ -459,7 +482,16 @@ function AvailabilityFields(props: BaseProps & { full: boolean }) {
         info="Карты дают разную интенсивность дождя в одной точке. SatMaster Pro работает по P.837-6: на 99.99 % разница в мощности между картами может достигать десятков процентов. P.837-8 (09/2025) пока не поддерживается: библиотека itur 0.4.0 её не содержит."
       />
       {full && (
-        <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально" {...flat(props, 'uplink_availability_pct')} />
+        <>
+          <NumberField label="Доступность uplink" unit="%" hint="AUTO: делится оптимально" {...flat(props, 'uplink_availability_pct')} />
+          <NumberField
+            label="Доступность downlink"
+            unit="%"
+            hint="AUTO: по общей"
+            info="Как в SatMaster: если заданы uplink и downlink, общая доступность равна их произведению, а поле «Общая» не используется. С одной из них и общей вторая находится сама."
+            {...flat(props, 'downlink_availability_pct')}
+          />
+        </>
       )}
     </fieldset>
   )
@@ -543,7 +575,7 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
           />
           <CheckboxField
             label="C/IM и у одной несущей (как SatMaster)"
-            info="Единственной несущей считать конечное C/IM по тому же закону усилителя. Снято — у одной несущей C/IM нет: её собственную нелинейность учитывает предел ModCod по замерам EBU."
+            info="Отмечено (по умолчанию) — как SatMaster: и единственной несущей считается C/IM по закону усилителя (её собственные искажения; в отчёте 92 это 15.81 дБ). Снято — уточнение программы: у одной несущей C/IM нет, её нелинейность учитывает предел ModCod по замерам EBU."
             checked={form.c_over_im_for_lone_carrier}
             onChange={(c_over_im_for_lone_carrier) => update({ c_over_im_for_lone_carrier })}
           />
@@ -553,9 +585,9 @@ function SatelliteFields(props: BaseProps & { full: boolean }) {
   )
 }
 
-/** Отладка на время сверки с SatMaster: то, что обычно выбирается автоматически. */
-function DebugFields(props: BaseProps & { quick: boolean }) {
-  const { form, update, quick } = props
+/** Отладка быстрого расчёта: то, что обычно выбирается автоматически (в полном виде эти поля — в своих блоках). */
+function DebugFields(props: BaseProps) {
+  const { form, update } = props
   const site = (key: 'uplink' | 'downlink', field: 'coupling_loss_db' | 'mispoint_loss_db') => ({
     value: form[key][field],
     onChange: (value: string) => update({ [key]: { ...form[key], [field]: value } } as Partial<BudgetForm>),
@@ -563,18 +595,17 @@ function DebugFields(props: BaseProps & { quick: boolean }) {
   return (
     <details className="card debug-block">
       <summary>Отладка (на время сверки с SatMaster)</summary>
-      <p className="hint">Обычно подбираются автоматически; задайте, чтобы сверить расчёт с SatMaster.</p>
-      {quick && (
-        <>
-          <NumberField label="Input back-off total (IBO транспондера)" unit="дБ" hint="AUTO: по характеристике усилителя" info={OPERATING_POINT_INFO} {...flat(props, 'ibo_total_db')} />
-          <NumberField label="Output back-off total (OBO транспондера)" unit="дБ" hint="AUTO: 3 дБ при нескольких несущих" info={OPERATING_POINT_INFO} {...flat(props, 'obo_total_db')} />
-        </>
-      )}
+      <p className="hint">
+        Обычно подбираются автоматически. Для полной сверки с SatMaster вводите данные во вкладке «Бюджет линии»: там есть все его
+        поля (тип усилителя, регулировка мощности, доступность по линиям, пилоты).
+      </p>
+      <NumberField label="Input back-off total (IBO транспондера)" unit="дБ" hint="AUTO: по характеристике усилителя" info={OPERATING_POINT_INFO} {...flat(props, 'ibo_total_db')} />
+      <NumberField label="Output back-off total (OBO транспондера)" unit="дБ" hint="AUTO: 3 дБ при нескольких несущих" info={OPERATING_POINT_INFO} {...flat(props, 'obo_total_db')} />
       <NumberField label="Coupling loss, uplink" unit="дБ" hint="AUTO: по типу станции" info="VSAT 0.3, HUB 1.0, стандартная 0.5 дБ." {...site('uplink', 'coupling_loss_db')} />
       <NumberField label="Antenna mispoint, uplink" unit="дБ" hint="AUTO: по диаметру и диапазону" {...site('uplink', 'mispoint_loss_db')} />
       <NumberField label="Coupling loss, downlink" unit="дБ" hint="AUTO: по типу станции" info="VSAT 0.3, HUB 1.0, стандартная 0.5 дБ." {...site('downlink', 'coupling_loss_db')} />
       <NumberField label="Antenna mispoint, downlink" unit="дБ" hint="AUTO: по диаметру и диапазону" {...site('downlink', 'mispoint_loss_db')} />
-      {quick && <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0" {...flat(props, 'system_margin_db')} />}
+      <NumberField label="System margin" unit="дБ" hint="AUTO: 1.0" {...flat(props, 'system_margin_db')} />
     </details>
   )
 }
@@ -598,7 +629,7 @@ export function QuickInputs(props: BaseProps & { modems: ModemInfo[]; modcods: M
         <CarrierFields {...props} full={false} />
         <AvailabilityFields {...props} full={false} />
         <TaskFields {...props} />
-        <DebugFields {...props} quick />
+        <DebugFields {...props} />
       </div>
     </div>
   )
@@ -669,7 +700,6 @@ export function BudgetGeneralInputs(props: BaseProps & { modems: ModemInfo[]; mo
         <CarrierFields {...props} full />
         <AvailabilityFields {...props} full />
         <NeighbourFields {...props} />
-        <DebugFields {...props} quick={false} />
       </div>
     </div>
   )

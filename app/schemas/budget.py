@@ -175,9 +175,9 @@ class TransponderParams(BaseModel):
     c_over_im_for_lone_carrier: bool | None = Field(
         None,
         description=(
-            "AUTO: false — a lone carrier has no intermodulation (its own non-linearity is the ModCod limit of the back-off). "
-            "true — as SatMaster: the C/IM of the amplifier law (type and input back-off) is applied to a lone carrier too, "
-            "unless a C/IM is typed"
+            "AUTO: true — as SatMaster: the C/IM of the amplifier law (type, input back-off, band) is applied to a lone carrier "
+            "too (its own distortion), unless a C/IM is typed. false — the program's refinement: a lone carrier has no "
+            "intermodulation, its own non-linearity is the ModCod limit of the back-off (EBU measurements)"
         ),
     )
     c_over_im_falls_with_fade: bool | None = Field(
@@ -231,6 +231,17 @@ class CarrierParams(BaseModel):
     )
     implementation_loss_db: float | None = Field(None, ge=0, description="AUTO: 0 (ideal demodulator)")
     system_margin_db: float | None = Field(None, ge=0, description="AUTO: 1.0 dB (typical 0.5-1.5)")
+    pilots: bool | None = Field(
+        None,
+        description=(
+            "DVB-S2 pilots: 36 symbols after every 16 slots lower the spectral efficiency (8PSK 3/4: 2.2281 → 2.1775 bit/symbol, "
+            "FEC code rate 0.7258 as SatMaster prints it), the threshold stays. AUTO: no pilots (the ETSI table). Not for a modem"
+        ),
+    )
+
+
+# Общая доступность, которую принимает бюджет (решение владельца: выше не поднимать)
+MAX_OVERALL_PCT = 99.99
 
 
 class AvailabilityParams(BaseModel):
@@ -244,6 +255,37 @@ class AvailabilityParams(BaseModel):
         ),
     )
     uplink_pct: float | None = Field(None, ge=95, le=99.999, description="Uplink share; found automatically if omitted")
+    downlink_pct: float | None = Field(
+        None,
+        ge=95,
+        le=99.999,
+        description=(
+            "Downlink share. With the uplink share and no overall value the overall is their product (as SatMaster takes the "
+            "availability of each link); with the overall value the uplink share follows from it"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _legs(self) -> "AvailabilityParams":
+        down = self.downlink_pct
+        if down is None:
+            return self
+        up, overall = self.uplink_pct, self.overall_pct
+        if overall is None:
+            if up is None:
+                raise ValueError("With the downlink availability give the uplink one too (or the overall availability)")
+            overall = up * down / 100.0
+            if overall < 95.0:
+                raise ValueError(f"The overall availability {up:g} % × {down:g} % = {overall:.4f} % is below 95 %")
+            self.overall_pct = min(overall, MAX_OVERALL_PCT)
+        elif up is None:
+            up = overall / down * 100.0
+            if up > 99.999:
+                raise ValueError(f"The overall availability {overall:g} % needs an uplink above 99.999 % with a downlink of {down:g} %")
+            self.uplink_pct = up
+        elif abs(up * down / 100.0 - overall) > 1e-4:
+            raise ValueError(f"The overall availability {overall:g} % is not uplink {up:g} % × downlink {down:g} %; give two of the three")
+        return self
 
 
 SolveFor = Literal[

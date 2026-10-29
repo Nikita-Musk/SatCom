@@ -109,8 +109,9 @@ export interface BudgetRequest {
     required_es_n0_db?: number
     required_eb_n0_db?: number
     system_margin_db?: number
+    pilots?: boolean
   }
-  availability: { overall_pct?: number; uplink_pct?: number }
+  availability: { overall_pct?: number; uplink_pct?: number; downlink_pct?: number }
   adjacent_satellites?: AdjacentSatelliteParams[]
   typical_neighbours?: boolean
   antenna_pattern?: AntennaPattern

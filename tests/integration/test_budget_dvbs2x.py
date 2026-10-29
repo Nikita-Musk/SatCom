@@ -45,6 +45,7 @@ def clean(budget_data):
     budget_data["downlink"]["site"]["antenna_diameter_m"] = 7.0
     budget_data["satellite"]["transponder"].pop("c_over_im_db")
     budget_data["satellite"]["transponder"]["carriers"] = 1
+    budget_data["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False  # чистая линия: и собственных искажений нет
     return budget_data
 
 

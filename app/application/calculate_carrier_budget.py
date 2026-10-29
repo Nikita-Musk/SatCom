@@ -18,6 +18,7 @@ from app.application.auto_inputs import (
 from app.application.budget_run import BudgetRun, Mode
 from app.application.budget_solver import BudgetSolver
 from app.application.validity import validity_notes
+from app.calculations.dvbs2x import DVBS2X_MODCODS, plframe_efficiency
 from app.calculations.geometry import polarization_skew_deg
 from app.calculations.transmitter import calculate_ibo_from_obo
 from app.calculations.multi_carrier import (
@@ -407,10 +408,11 @@ class CalculateCarrierBudget:
         # Несущих: заданное число; иначе столько, сколько таких же уместилось бы в полосе транспондера (не меньше двух)
         count = 1 if lone else (tp.carriers if tp.carriers is not None else max(2, round(1 / share_of_band)))
         kind = tp.type or TYPICAL_TRANSPONDER_TYPE
-        # C/IM по закону SatMaster — у несущей, которая делит транспондер. У единственной несущей интермодуляции других нет, а её
-        # собственную нелинейность уже учитывает предел ModCod по IBO (замеры EBU); SatMaster печатает конечное C/IM и для одной
-        # несущей (19.2 дБ при OBO 3 дБ у LTWTA): оно включается опцией `c_over_im_for_lone_carrier` или задаётся вручную
-        with_im = not lone or bool(tp.c_over_im_for_lone_carrier)  # опция владельца: у одной несущей C/IM как у SatMaster
+        # C/IM по закону SatMaster — и у несущей, которая делит транспондер, и у единственной: SatMaster печатает конечное C/IM и
+        # для одной несущей (её собственные искажения; отчёт 92: 15.81 дБ при IBO 3.63 у LTWTA в Ku, без него HPA на 0.8 дБ меньше).
+        # Уточнение программы — у одной несущей интермодуляции других нет, её нелинейность учитывает предел ModCod по IBO
+        # (замеры EBU) — включается явно: `c_over_im_for_lone_carrier: false`
+        with_im = not lone or tp.c_over_im_for_lone_carrier is not False
         given = tp.ibo_total_db is not None or tp.obo_total_db is not None
         if given:
             ibo, obo = tp.ibo_total_db, tp.obo_total_db
@@ -651,6 +653,21 @@ class CalculateCarrierBudget:
         )
 
     @staticmethod
+    def _with_pilots(modcod: ModCod, c: CarrierParams) -> ModCod:
+        """
+        With DVB-S2 pilots the PLFRAME has 36 more symbols after every 16 slots: the spectral efficiency of the standard
+        ModCod (ETSI table, no pilots) falls by the ratio of the frame efficiencies; the threshold stays (EN 302 307-1).
+        """
+        if not c.pilots or c.modem_id is not None:
+            return modcod
+        spec = DVBS2X_MODCODS.get((modcod.modulation, modcod.fec_rate))
+        without = plframe_efficiency(spec.bits_per_symbol, pilots=False) if spec else None
+        with_pilots = plframe_efficiency(spec.bits_per_symbol, pilots=True) if spec else None
+        if without is None or with_pilots is None:
+            return modcod
+        return replace(modcod, spectral_efficiency=modcod.spectral_efficiency * with_pilots / without)
+
+    @staticmethod
     def _with_given_threshold(modcod: ModCod, c: CarrierParams) -> ModCod:
         """
         The ModCod with the demodulator threshold of the equipment when the user gave it (Es/N0, or Eb/N0 that is
@@ -693,7 +710,7 @@ class CalculateCarrierBudget:
         up, down, tp, c = request.uplink, request.downlink, request.satellite.transponder, request.carrier
         propagation = self._propagation_factory(int(request.rainfall_map[-1]))
         catalog = self._catalog(c.modem_id, c.standard)
-        modcod = self._with_given_threshold(catalog.get(c.modulation, c.fec_rate), c)
+        modcod = self._with_given_threshold(self._with_pilots(catalog.get(c.modulation, c.fec_rate), c), c)
         carrier = self._carrier(request, modcod, auto)
         if isinstance(catalog, Modem):
             catalog.check_symbol_rate(carrier.symbol_rate_sps, modcod.modulation)

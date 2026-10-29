@@ -71,11 +71,12 @@ class TestImFallsWithFade:
         uncompensated = fade_up_db(body) - 3.0
         assert case(body, "Rain Up")["downlink"]["interference"]["intermodulation_db"] == pytest.approx(IM_DB - uncompensated, abs=0.02)
 
-    def test_a_lone_carrier_has_no_intermodulation_to_lower(self, client, deep_fade):
+    def test_a_lone_carrier_has_no_other_carriers_its_c_over_im_is_not_lowered(self, client, deep_fade):
         deep_fade["satellite"]["transponder"].pop("c_over_im_db")
         deep_fade["satellite"]["transponder"].update(carriers=1, c_over_im_falls_with_fade=True)
         body = budget(client, deep_fade)
-        assert case(body, "Rain Up")["downlink"]["interference"]["intermodulation_db"] is None
+        rain_up = case(body, "Rain Up")["downlink"]["interference"]["intermodulation_db"]
+        assert rain_up is not None and rain_up == case(body, "Clear")["downlink"]["interference"]["intermodulation_db"]
 
     def test_the_note_about_the_assumption_goes_away_when_the_option_is_on(self, client, deep_fade):
         codes = {n["code"] for n in budget(client, deep_fade)["validity"]}

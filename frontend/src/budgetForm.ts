@@ -99,7 +99,7 @@ export interface BudgetForm {
   balanced: boolean // false (AUTO): фиксированная точка методики, как у SatMaster; true: точка транспондера подбирается по линии (PEB = BW)
   typical_neighbours: boolean // false (AUTO): Csat/ASIo 100 дБ·Гц, как у SatMaster; true: два типовых соседа ±2° по диаграмме антенны
   c_over_im_falls_with_fade: boolean // false (AUTO, как у SatMaster): C/IM постоянен в дожде на uplink; true: падает вместе с замиранием несущей
-  c_over_im_for_lone_carrier: boolean // false (AUTO): у одной несущей C/IM нет; true: как у SatMaster — C/IM по закону усилителя и IBO
+  c_over_im_for_lone_carrier: boolean // true (AUTO, как у SatMaster): и у одной несущей C/IM по закону усилителя; false: у одной несущей C/IM нет
 
   modem_id: string // AUTO: стандарт ниже
   standard: string // обязательно: DVB-S2 или DVB-S2X
@@ -116,9 +116,11 @@ export interface BudgetForm {
   threshold_mode: ThresholdMode // откуда требуемый порог Es/N0: из ModCod или вручную
   threshold_value: string // введённое вручную число (Es/N0 или Eb/N0, по threshold_mode)
   system_margin_db: string // AUTO: 0
+  pilots: boolean // false (AUTO, таблица ETSI): без пилотов; true: пилоты DVB-S2 снижают спектральную эффективность
 
   overall_availability_pct: string // число — жёсткое требование (ровно столько); пусто — AUTO: максимальная при заданной мощности
   uplink_availability_pct: string // AUTO: подбирается
+  downlink_availability_pct: string // AUTO: по общей; вместе с uplink — общая равна их произведению (как в SatMaster)
   rainfall_map: string
 
   neighbours: NeighbourForm[]
@@ -270,7 +272,7 @@ export const defaultBudgetForm: BudgetForm = {
   balanced: false,
   typical_neighbours: false,
   c_over_im_falls_with_fade: false,
-  c_over_im_for_lone_carrier: false,
+  c_over_im_for_lone_carrier: true,
 
   modem_id: '',
   standard: 'DVB-S2',
@@ -287,9 +289,11 @@ export const defaultBudgetForm: BudgetForm = {
   threshold_mode: 'modcod',
   threshold_value: '',
   system_margin_db: '',
+  pilots: false,
 
   overall_availability_pct: '99.5',
   uplink_availability_pct: '',
+  downlink_availability_pct: '',
   rainfall_map: 'ITU-R P.837-6',
 
   neighbours: [],
@@ -390,12 +394,25 @@ export const SOLVE_CHOICES: [SolveChoice, string][] = [
   ['information_rate', 'Максимальную скорость (при заданной мощности uplink)'],
 ]
 
+/** Доступность задана по линиям (uplink и downlink), как в SatMaster: общая — их произведение. */
+export function availabilityByLegs(f: BudgetForm): boolean {
+  return f.uplink_availability_pct.trim() !== '' && f.downlink_availability_pct.trim() !== ''
+}
+
+/** Общая доступность из долей линий, % (null — доли не заданы или не числа). */
+export function availabilityFromLegs(f: BudgetForm): number | null {
+  if (!availabilityByLegs(f)) return null
+  const up = Number(f.uplink_availability_pct.replace(',', '.'))
+  const down = Number(f.downlink_availability_pct.replace(',', '.'))
+  return Number.isFinite(up) && Number.isFinite(down) ? (up * down) / 100 : null
+}
+
 /** Что нужно ввести для выбранной задачи; пустая строка — всё в порядке. */
 export function solveProblem(f: BudgetForm): string {
   if (f.solve_for === 'uplink_antenna_diameter' && f.power_mode !== 'hpa_power') {
     return 'Чтобы найти диаметр антенны uplink, задайте мощность HPA (BUC): в блоке «Мощность» выберите «Задать мощность HPA».'
   }
-  if (f.overall_availability_pct.trim() === '') {
+  if (f.overall_availability_pct.trim() === '' && !availabilityByLegs(f)) {
     if (f.solve_for !== 'none') {
       return 'Доступность оставлена пустой (AUTO): тогда именно она и ищется. Выберите в «Что подобрать» пункт «Ничего» или введите доступность.'
     }
@@ -503,7 +520,7 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
         carriers: optional(f.carriers, 'Несущих в транспондере'),
         balanced: f.balanced ? true : undefined,
         c_over_im_falls_with_fade: f.c_over_im_falls_with_fade ? true : undefined,
-        c_over_im_for_lone_carrier: f.c_over_im_for_lone_carrier ? true : undefined,
+        c_over_im_for_lone_carrier: f.c_over_im_for_lone_carrier ? undefined : false,
       },
     },
     carrier: {
@@ -521,10 +538,13 @@ export function toBudgetRequest(f: BudgetForm): BudgetRequest {
       required_es_n0_db: f.threshold_mode === 'es_n0' ? required(f.threshold_value, 'Требуемый Es/N0') : undefined,
       required_eb_n0_db: f.threshold_mode === 'eb_n0' ? required(f.threshold_value, 'Требуемый Eb/N0') : undefined,
       system_margin_db: optional(f.system_margin_db, 'System margin'),
+      pilots: f.pilots ? true : undefined,
     },
     availability: {
-      overall_pct: optional(f.overall_availability_pct, 'Общая доступность'),
+      // доступность обеих линий задана — общая из них (как в SatMaster), поле «Общая» тогда не участвует
+      overall_pct: availabilityByLegs(f) ? undefined : optional(f.overall_availability_pct, 'Общая доступность'),
       uplink_pct: optional(f.uplink_availability_pct, 'Доступность uplink'),
+      downlink_pct: optional(f.downlink_availability_pct, 'Доступность downlink'),
     },
     adjacent_satellites: f.neighbours.length === 0 ? undefined : f.neighbours.map(neighbour),
     typical_neighbours: f.typical_neighbours ? true : undefined,
@@ -618,7 +638,7 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     carriers: text(t.carriers),
     balanced: t.balanced === true,
     c_over_im_falls_with_fade: t.c_over_im_falls_with_fade === true,
-    c_over_im_for_lone_carrier: t.c_over_im_for_lone_carrier === true,
+    c_over_im_for_lone_carrier: t.c_over_im_for_lone_carrier !== false,
 
     modem_id: text(c.modem_id),
     standard: c.standard ?? 'DVB-S2',
@@ -635,10 +655,12 @@ export function fromBudgetRequest(r: BudgetRequest): BudgetForm {
     threshold_mode: c.required_es_n0_db != null ? 'es_n0' : c.required_eb_n0_db != null ? 'eb_n0' : 'modcod',
     threshold_value: text(c.required_es_n0_db ?? c.required_eb_n0_db),
     system_margin_db: text(c.system_margin_db),
+    pilots: c.pilots === true,
 
     // solve_for = availability — доступность искали (AUTO): введённое число было лишь стартовым и значения не имело
     overall_availability_pct: r.solve_for === 'availability' ? '' : text(r.availability.overall_pct),
     uplink_availability_pct: text(r.availability.uplink_pct),
+    downlink_availability_pct: text(r.availability.downlink_pct),
     rainfall_map: r.rainfall_map,
     typical_neighbours: r.typical_neighbours === true,
 

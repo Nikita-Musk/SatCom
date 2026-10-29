@@ -14,6 +14,13 @@ import { Tabs } from './Tabs'
 const SECTIONS = ['Быстрый расчёт', 'Бюджет линии', 'Сеть', 'Анализ', 'Сценарии', 'Сверка SatMaster'] as const
 type Section = (typeof SECTIONS)[number]
 
+/**
+ * Форма, сохранённая до 2026-10-29 (в ней ещё нет поля pilots): тогда C/IM одной несущей по умолчанию был выключен,
+ * а теперь включён, как у SatMaster, — старое «выключено» было умолчанием, а не выбором, и заменяется новым умолчанием.
+ */
+const upgradeStoredBudgetForm = (stored: Record<string, unknown>) =>
+  'pilots' in stored ? stored : { ...stored, c_over_im_for_lone_carrier: defaultBudgetForm.c_over_im_for_lone_carrier }
+
 const storedSection = (): Section => {
   const section = loadStored<string>('section', SECTIONS[0])
   return (SECTIONS as readonly string[]).includes(section) ? (section as Section) : SECTIONS[0]
@@ -23,7 +30,7 @@ export default function App() {
   const [section, setSection] = useState<Section>(storedSection)
   // Состояние общее: быстрый расчёт и полный бюджет — два вида одной формы и одного движка;
   // анализ и сценарии работают с теми же введёнными данными. Формы и раздел запоминаются в браузере.
-  const [form, setForm] = useState<BudgetForm>(() => loadStored('budgetForm', defaultBudgetForm))
+  const [form, setForm] = useState<BudgetForm>(() => loadStored('budgetForm', defaultBudgetForm, upgradeStoredBudgetForm))
   const [response, setResponse] = useState<BudgetResponse | null>(null)
   // данные, по которым посчитан показанный результат: если форма с тех пор изменилась, результат устарел
   const [responseForm, setResponseForm] = useState<BudgetForm | null>(null)

@@ -92,7 +92,8 @@ class TestFormula:
         # форма кривой — закон C при IBO × 1.165 (сам он отходит от точек Ku не более 0.35 дБ); у насыщения он и есть
         for ibo, c_over_im in [(4.48, 17.44), (5.0, 18.62), (7.0, 24.36), (9.0, 31.30), (11.0, 38.14)]:
             assert c_over_im_at_ibo_db(ibo * KU_C_OVER_IM_IBO_SCALE, "LTWTA", "C") == pytest.approx(c_over_im, abs=0.35)
-        assert c_over_im_at_ibo_db(2.0, "LTWTA", "Ku") == pytest.approx(c_over_im_at_ibo_db(2.0 * KU_C_OVER_IM_IBO_SCALE, "LTWTA", "C"), abs=0.02)
+        # между IBO 0 и первой точкой Ku (3.63, отчёт 92) поправка меньше 0.08 дБ
+        assert c_over_im_at_ibo_db(2.0, "LTWTA", "Ku") == pytest.approx(c_over_im_at_ibo_db(2.0 * KU_C_OVER_IM_IBO_SCALE, "LTWTA", "C"), abs=0.05)
         assert c_over_im_at_ibo_db(0.0, "LTWTA", "Ku") == pytest.approx(10.60, abs=0.02)
 
     def test_ku_is_smooth_and_grows_with_the_input_back_off(self):
@@ -119,11 +120,14 @@ class TestFormula:
 
 
 class TestMultiCarrierTransponder:
-    def test_one_carrier_has_no_intermodulation(self, client, automatic):
+    def test_one_carrier_has_the_c_over_im_of_the_law_unless_switched_off(self, client, automatic):
         automatic["satellite"]["transponder"]["carriers"] = 1
         body = post(client, automatic)
         assert body["derived"]["transponder_backoff_source"] == "spare_power"  # линии нужно мало мощности
-        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] is None
+        ibo = body["derived"]["transponder_ibo_db"]
+        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(c_over_im_at_ibo_db(ibo, "TWTA", "Ku"), abs=0.02)
+        automatic["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False
+        assert post(client, automatic)["cases"][0]["downlink"]["interference"]["intermodulation_db"] is None
 
     def test_several_carriers_get_a_balanced_point_and_its_intermodulation(self, client, demanding):
         demanding["satellite"]["transponder"]["carriers"] = 4
@@ -193,7 +197,7 @@ class TestMultiCarrierTransponder:
 
     def test_the_intermodulation_costs_power_at_the_same_operating_point(self, client, automatic):
         # то же IBO/OBO, но без интермодуляции (одна несущая) и с ней (несколько несущих)
-        automatic["satellite"]["transponder"] |= {"ibo_total_db": 6.0, "obo_total_db": 3.5, "carriers": 1}
+        automatic["satellite"]["transponder"] |= {"ibo_total_db": 6.0, "obo_total_db": 3.5, "carriers": 1, "c_over_im_for_lone_carrier": False}
         without = post(client, automatic)["station_power"]["hpa_power_w"]
         automatic["satellite"]["transponder"]["carriers"] = 4
         assert post(client, automatic)["station_power"]["hpa_power_w"] > without
@@ -245,7 +249,8 @@ class TestSingleOrSharedDecidedByTheBand:
         assert d["transponder_backoff_source"] == "spare_power"  # линии 2.4 м нужно мало мощности
         notes = assumptions(body)
         assert "одна" in notes["transponder.carriers"]["value"]
-        assert "transponder.c_over_im_db" in notes and notes["transponder.c_over_im_db"]["value"] is None  # интермодуляции нет
+        # одна несущая: C/IM по закону усилителя для её IBO, как у SatMaster
+        assert notes["transponder.c_over_im_db"]["value"] is not None
 
     def test_a_lone_carrier_that_needs_the_power_has_the_equivalent_bandwidth_of_the_transponder(self, client, automatic):
         automatic["downlink"]["site"]["antenna_diameter_m"] = 0.6
@@ -280,7 +285,9 @@ class TestSingleOrSharedDecidedByTheBand:
         automatic["satellite"]["transponder"]["carriers"] = 1
         body = post(client, automatic)  # узкая несущая, но пользователь сказал «одна»
         assert body["derived"]["transponder_backoff_source"] == "spare_power" and "transponder.carriers" not in assumptions(body)
-        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] is None  # пользователь сказал «одна»: интермодуляции нет
+        # пользователь сказал «одна»: интермодуляции других несущих нет, C/IM — собственные искажения по закону (как SatMaster)
+        ibo = body["derived"]["transponder_ibo_db"]
+        assert body["cases"][0]["downlink"]["interference"]["intermodulation_db"] == pytest.approx(c_over_im_at_ibo_db(ibo, "TWTA", "Ku"), abs=0.02)
 
     def test_while_the_rate_is_searched_the_decision_does_not_jump(self, client, automatic):
         automatic["carrier"]["information_rate_mbps"] = None

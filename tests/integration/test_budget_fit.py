@@ -254,10 +254,17 @@ class TestContinuityOfTheOperatingPoint:
             ibos.append(body["derived"]["transponder_ibo_db"])
         # запас растёт вместе с EIRP. У транспондера с несколькими несущими, пока рабочая точка следует за линией, интермодуляция
         # (закон SatMaster: 2.8–3.2 дБ C/IM на дБ OBO) растёт быстрее несущей, и на узком участке перед пределом ModCod запас
-        # чуть проседает (сотые доли дБ); у одной несущей интермодуляции нет и запас не падает
-        sag = 1e-6 if carriers == 1 else 0.05
-        for before, after in zip(margins, margins[1:], strict=False):
-            assert after >= before - sag
+        # чуть проседает (сотые доли дБ). У одной несущей её собственное C/IM (закон SatMaster) у насыщения падает быстрее, чем
+        # растёт несущая: запас растёт до наилучшего back-off и дальше плавно спадает — без скачков
+        steps = list(zip(margins, margins[1:], strict=False))
+        if carriers == 1:
+            peak = margins.index(max(margins))
+            assert 0 < peak < len(margins) - 1
+            assert all(after >= before - 1e-6 for before, after in steps[:peak])
+            assert all(abs(after - before) < 0.5 for before, after in steps)
+        else:
+            for before, after in steps:
+                assert after >= before - 0.05
         # ни IBO, ни OBO не прыгают: за шаг 0.5 дБ они меняются не больше, чем на 0.5 дБ, и не растут
         for before, after in zip(obos, obos[1:], strict=False):
             assert -0.5 - 1e-6 <= after - before <= 1e-6

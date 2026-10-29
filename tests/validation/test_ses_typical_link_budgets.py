@@ -128,6 +128,8 @@ def request_for(link: Link, other_losses_db: tuple[float, float] = (0.0, 0.0), s
     transponder: dict = {
         "sfd_reference_dbw_m2": sfd_dbw_m2, "g_over_t_reference_db_k": link.satellite_g_over_t_db_k, "g_over_t_uplink_db_k": link.satellite_g_over_t_db_k,
         "eirp_saturation_dbw": link.satellite_eirp_dbw, "bandwidth_mhz": 108.0, "carriers": 1, "ibo_total_db": 0.0, "obo_total_db": 0.0,
+        # у одной несущей в заявке SES интермодуляции нет (в отличие от AUTO SatMaster)
+        "c_over_im_for_lone_carrier": False,
     }
     if link.eb_im_db is not None:
         transponder.update(carriers=2, c_over_im_db=link.eb_im_db + eta_db)
@@ -271,6 +273,7 @@ def test_the_tv_fm_carriers(link):
                     "transponder": {
                         "sfd_reference_dbw_m2": sfd, "g_over_t_reference_db_k": link.satellite_g_over_t_db_k, "g_over_t_uplink_db_k": link.satellite_g_over_t_db_k,
                         "eirp_saturation_dbw": link.satellite_eirp_dbw, "bandwidth_mhz": 108.0, "carriers": 1, "ibo_total_db": 0.0, "obo_total_db": 0.0,
+                        "c_over_im_for_lone_carrier": False,
                     },
                 },
                 # an FM carrier: the noise bandwidth is the 36 MHz of the filing, the threshold is its C/N of 11 dB

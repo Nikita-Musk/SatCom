@@ -135,7 +135,12 @@ class TestAssumptions:
         assert "transponder.operating_point" not in found
         assert found["transponder.c_over_im_db"]["source"] == "computed"  # по закону усилителя для IBO фиксированной точки
         alone = assumptions(post(client, single_carrier(minimal())))
-        assert alone["transponder.c_over_im_db"]["source"] == "not_accounted" and alone["transponder.c_over_im_db"]["value"] is None
+        # одна несущая: как у SatMaster, C/IM по закону усилителя (её собственные искажения)
+        assert alone["transponder.c_over_im_db"]["source"] == "computed" and alone["transponder.c_over_im_db"]["value"] is not None
+        switched_off = single_carrier(minimal())
+        switched_off["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False
+        found = assumptions(post(client, switched_off))
+        assert found["transponder.c_over_im_db"]["source"] == "not_accounted" and found["transponder.c_over_im_db"]["value"] is None
 
     def test_neutral_zero_defaults_are_not_listed(self, client):
         found = assumptions(post(client, minimal()))

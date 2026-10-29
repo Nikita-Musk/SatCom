@@ -213,11 +213,14 @@ class TestAutomaticBackoff:
         assert ss["power_used_pct"] < ss["bandwidth_used_pct"]  # мощности нужно меньше, чем полосы
         assert body["link_works"] is True and ss["fits_transponder"] is True
 
-    def test_there_is_no_intermodulation_without_c_over_im(self, client, automatic):
+    def test_a_lone_carrier_gets_the_c_over_im_of_the_law_as_in_satmaster(self, client, automatic):
         body = post(client, automatic)
         for case in body["cases"]:
-            assert case["downlink"]["interference"]["intermodulation_db"] is None
+            assert case["downlink"]["interference"]["intermodulation_db"] is not None
         assert body["cases"][0]["uplink"]["interference"]["intermodulation_db"] is not None  # HPA станции
+        automatic["satellite"]["transponder"]["c_over_im_for_lone_carrier"] = False  # уточнение программы: интермодуляции нет
+        for case in post(client, automatic)["cases"]:
+            assert case["downlink"]["interference"]["intermodulation_db"] is None
 
     def test_the_back_off_is_never_closer_to_saturation_than_the_modcod_allows(self, client, automatic):
         qpsk = post(client, automatic)

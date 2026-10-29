@@ -78,8 +78,8 @@ describe('required fields and AUTO', () => {
   it('shows the optional fields with an AUTO placeholder in the full form', () => {
     const uplink = text(renderToString(<BudgetUplinkInputs {...props} />))
     for (const label of ['КПД антенны', 'HPA C/IMo', 'Csat/ACIo']) expect(uplink).toContain(label)
-    // coupling loss и ошибка наведения — под капотом: пользователь выбирает только VSAT или HUB
-    for (const hidden of ['Coupling loss', 'Antenna mispoint loss', 'Ошибка наведения антенны']) expect(uplink, hidden).not.toContain(hidden)
+    // в полном виде — все поля SatMaster, и coupling loss с ошибкой наведения тоже (AUTO — по типу станции и диаметру)
+    for (const label of ['Coupling loss', 'Antenna mispoint loss']) expect(uplink, label).toContain(label)
     expect(uplink).toContain('placeholder="AUTO"')
     expect(uplink).toContain('AUTO (SSPA)')
     const downlink = text(renderToString(<BudgetDownlinkInputs {...props} />))

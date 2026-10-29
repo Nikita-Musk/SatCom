@@ -309,7 +309,8 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
     unfaded, faded = result.case("Clear"), result.case("Rain Up")
     intermodulation = faded.end_to_end.interference.intermodulation_db
     fade_db = faded.uplink.attenuation.total_db - unfaded.uplink.attenuation.total_db
-    if math.isfinite(intermodulation) and fade_db > 0 and not budget.transponder.c_over_im_falls_with_fade:
+    shared = budget.transponder.carrier_count > 1  # у одной несущей нет других несущих, которые бы не замирали
+    if shared and math.isfinite(intermodulation) and fade_db > 0 and not budget.transponder.c_over_im_falls_with_fade:
         end = faded.end_to_end
         interference = end.interference
         falling = combine_cn_db(
@@ -346,7 +347,7 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
                     "warning" if effect_db >= LONE_CARRIER_IM_EFFECT_WARNING_DB else "info",
                     "Одна несущая в транспондере: интермодуляции других несущих нет, её собственную нелинейность учитывает предел ModCod по IBO "
                     f"(замеры EBU). SatMaster считает и ей конечное C/IM по закону усилителя ({law_db:.1f} дБ при IBO {backoff.ibo_db:.1f} дБ) — "
-                    f"у него запас в ясную погоду ниже примерно на {effect_db:.1f} дБ. Включите «C/IM одной несущей как у SatMaster», чтобы считать так.",
+                    f"у него запас в ясную погоду ниже примерно на {effect_db:.1f} дБ. Отметьте «C/IM и у одной несущей (как SatMaster)», чтобы считать так.",
                 )
             )
 

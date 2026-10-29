@@ -465,7 +465,11 @@ REAL = real_reports()
 
 def beyond_the_model(report) -> bool:
     """The overall availability of the report is above what ITU-R P.618 (each leg to 99.999 %) allows: only the printed weather."""
-    return report.number("Link Input Parameters", "Overall availability (average year)") > 99.99 and not is_loading_plan(report)
+    if report.has("Link Input Parameters", "Overall availability (average year)"):
+        overall = report.number("Link Input Parameters", "Overall availability (average year)")
+    else:  # своя доступность у каждой линии (отчёт 92): общая — их произведение
+        overall = report.number("Link Input Parameters", "Availability (average year)") * report.number("Link Input Parameters", "Availability (average year)", 1) / 100
+    return overall > 99.99 and not is_loading_plan(report)
 
 
 def link_is_hopeless(report) -> bool:
