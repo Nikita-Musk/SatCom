@@ -38,11 +38,13 @@ def satellites(db_session):
 @pytest.fixture
 def places(db_session):
     SqlAlchemyPlaceCatalog(db_session).replace_all(
-        [Country("RU", "Россия", "Russia", "EU"), Country("KE", "Кения", "Kenya", "AF")],
+        [Country("RU", "Россия", "Russia", "EU"), Country("KE", "Кения", "Kenya", "AF"), Country("GB", "Британия", "United Kingdom", "EU")],
         [
             Place(1, "RU", "Москва", "Moscow", 55.75, 37.62, 151.0, 10_000_000),
             Place(2, "RU", "Санкт-Петербург", "Saint Petersburg", 59.93, 30.31, None, 5_000_000),
             Place(3, "KE", "Найроби", "Nairobi", -1.28, 36.82, 1661.0, 2_700_000),
+            Place(4, "RU", "Екатеринбург", "Yekaterinburg", 56.84, 60.61, 237.0, 1_500_000),
+            Place(5, "RU", "Солнечногорск", "gorod Solnetchnogorsk", 56.18, 36.98, None, 50_000),
         ],
     )
 
@@ -75,21 +77,25 @@ class TestSatellites:
 class TestPlaces:
     def test_countries(self, client, places):
         body = client.get("/api/v1/countries").json()
-        assert [c["iso"] for c in body] == ["KE", "RU"]  # по названию: Кения, Россия
+        assert [c["iso"] for c in body] == ["KE", "RU", "GB"]  # по английскому названию: Kenya, Russia, United Kingdom
         assert body[1] == {"iso": "RU", "name": "Россия", "name_en": "Russia", "continent": "EU"}
 
     def test_cities_of_a_country_with_coordinates(self, client, places):
         body = client.get("/api/v1/countries/RU/places").json()
-        assert [p["name"] for p in body] == ["Москва", "Санкт-Петербург"]
-        assert body[0]["latitude_deg"] == 55.75 and body[0]["longitude_deg"] == 37.62 and body[0]["elevation_m"] == 151.0
-        assert body[1]["elevation_m"] is None
+        assert [p["name_en"] for p in body] == ["gorod Solnetchnogorsk", "Moscow", "Saint Petersburg", "Yekaterinburg"]  # по английскому, без учёта регистра
+        assert body[1]["latitude_deg"] == 55.75 and body[1]["longitude_deg"] == 37.62 and body[1]["elevation_m"] == 151.0
+        assert body[2]["elevation_m"] is None
 
     def test_country_code_is_case_insensitive(self, client, places):
-        assert len(client.get("/api/v1/countries/ru/places").json()) == 2
+        assert len(client.get("/api/v1/countries/ru/places").json()) == 4
 
     def test_search_in_russian_and_english(self, client, places):
         assert [p["name"] for p in client.get("/api/v1/countries/RU/places", params={"q": "моск"}).json()] == ["Москва"]
         assert [p["name"] for p in client.get("/api/v1/countries/RU/places", params={"q": "petersb"}).json()] == ["Санкт-Петербург"]
+
+    def test_the_whole_country_comes_by_default_and_a_limit_cuts_the_alphabetical_list(self, client, places):
+        assert [p["name_en"] for p in client.get("/api/v1/countries/RU/places", params={"limit": 2}).json()] == ["gorod Solnetchnogorsk", "Moscow"]
+        assert len(client.get("/api/v1/countries/RU/places").json()) == 4
 
     def test_other_country_cities_are_not_mixed_in(self, client, places):
         assert [p["name_en"] for p in client.get("/api/v1/countries/KE/places").json()] == ["Nairobi"]

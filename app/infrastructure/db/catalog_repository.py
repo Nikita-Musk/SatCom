@@ -116,13 +116,16 @@ class SqlAlchemyPlaceCatalog:
         self._session = session
 
     def countries(self) -> list[Country]:
-        rows = self._session.scalars(select(CountryRow).order_by(CountryRow.name))
+        # списки в интерфейсе — на английском, поэтому и порядок по английскому названию
+        rows = sorted(self._session.scalars(select(CountryRow)), key=lambda r: r.name_en.casefold())
         return [Country(r.iso, r.name, r.name_en, r.continent) for r in rows]
 
-    def places(self, country_iso: str, query: str = "", limit: int = 500) -> list[Place]:
+    def places(self, country_iso: str, query: str = "", limit: int = 5000) -> list[Place]:
         # Фильтр в Python: lower() в SQLite не понимает кириллицу, а городов в стране от десятков до сотен
-        rows = self._session.scalars(
-            select(PlaceRow).where(PlaceRow.country_iso == country_iso.upper()).order_by(PlaceRow.name)
+        # порядок без учёта регистра: «gorod Solnetchnogorsk» стоит на «g», а не после всех заглавных
+        rows = sorted(
+            self._session.scalars(select(PlaceRow).where(PlaceRow.country_iso == country_iso.upper())),
+            key=lambda r: r.name_en.casefold(),
         )
         needle = query.strip().casefold()
         found = [_place(r) for r in rows if not needle or needle in r.name.casefold() or needle in r.name_en.casefold()]

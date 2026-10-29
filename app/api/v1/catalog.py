@@ -95,7 +95,8 @@ def list_countries(catalog: PlaceCatalog = Depends(get_place_catalog)) -> list[C
 def list_places(
     iso: str,
     q: str = Query("", description="Part of the city name (Russian or English)"),
-    limit: int = Query(500, ge=1, le=2000),
+    # вся страна целиком: в списке по алфавиту обрезка теряла бы города в конце (больше всего — 3780 у Индии)
+    limit: int = Query(5000, ge=1, le=5000),
     catalog: PlaceCatalog = Depends(get_place_catalog),
 ) -> list[PlaceInfo]:
     """Cities of the country with their coordinates."""

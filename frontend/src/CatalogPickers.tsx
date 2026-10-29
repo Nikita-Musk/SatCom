@@ -7,7 +7,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export const formatSlot = (longitude: number) => `${Number(Math.abs(longitude).toFixed(2))}°${longitude >= 0 ? 'E' : 'W'}`
 
-/** Выбор станции из базы: страна → город; подставляет координаты в поля станции. */
+/** Выбор станции из базы: страна → город (названия на английском, поиск и по-русски); подставляет координаты в поля станции. */
 export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: string, place: PlaceInfo) => void }) {
   const [countries, setCountries] = useState<CountryInfo[]>([])
   const [iso, setIso] = useState('')
@@ -59,7 +59,7 @@ export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: 
           >
             <option value="">— выбрать страну —</option>
             {countries.map((c) => (
-              <option key={c.iso} value={c.iso}>{c.name}</option>
+              <option key={c.iso} value={c.iso}>{c.name_en}</option>
             ))}
           </select>
         </label>
@@ -67,14 +67,14 @@ export function PlacePicker({ onPick }: { onPick: (latitude: string, longitude: 
           <>
             <label className="field">
               <span className="field-label">Поиск города</span>
-              <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="часть названия" />
+              <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Moscow или Москва" />
             </label>
             <label className="field">
               <span className="field-label">Город</span>
               <select value={chosen} onChange={(e) => choose(e.target.value)}>
                 <option value="">— выбрать город ({places.length}) —</option>
                 {places.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
+                  <option key={p.id} value={p.id}>{p.name_en}</option>
                 ))}
               </select>
             </label>
