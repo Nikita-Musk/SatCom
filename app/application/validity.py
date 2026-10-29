@@ -216,8 +216,8 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
     if im is not None and im.value is not None and im.source in ("typical", "computed"):
         band = budget.transponder.c_over_im_band
         measured_types = C_OVER_IM_MEASURED.get(band or "", ())
-        points = C_OVER_IM_KU_BY_IBO.get(kind, {}) if band == "Ku" and kind in measured_types else C_OVER_IM_BY_IBO.get(kind, {})
-        ibos = sorted(points)
+        points = C_OVER_IM_KU_BY_IBO.get(kind) if band == "Ku" else None
+        ibos = sorted(points or C_OVER_IM_BY_IBO.get(kind, {}))
         if ibos and backoff.ibo_db > ibos[-1]:
             notes.append(
                 ValidityNote(
@@ -229,11 +229,7 @@ def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tup
             )
         if kind not in measured_types:
             where = f"в {band}-диапазоне" if band else "вне C и Ku"
-            rule = (
-                "по правилу, снятому для LTWTA в Ku (закон C-диапазона при IBO × 1.17)"
-                if band == "Ku"
-                else "по закону C-диапазона"
-            )
+            rule = "по закону C-диапазона (у TWTA и SSPA он одинаков в C и Ku, у LTWTA в Ku выше)"
             notes.append(
                 ValidityNote(
                     "transponder.c_over_im_band",
