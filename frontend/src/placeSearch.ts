@@ -38,6 +38,13 @@ export function matchRange(name: string, query: string): [number, number] | null
   return [origins[at], lastOrigin + (lastChar > 0xffff ? 2 : 1)]
 }
 
+/** «Moscow, US» → ["Moscow", " US"]: после последней запятой страна (как на сервере, domain.catalog.split_city_country). */
+export function splitCityCountry(query: string): [string, string | null] {
+  const comma = query.lastIndexOf(',')
+  if (comma < 0 || normalizeName(query.slice(0, comma)) === '') return [query, null]
+  return [query.slice(0, comma), query.slice(comma + 1)]
+}
+
 /** Население коротко: 12,6 млн · 250 тыс. · 9 800. */
 export function formatPopulation(population: number): string {
   if (population >= 1_000_000) return `${(population / 1_000_000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} млн`

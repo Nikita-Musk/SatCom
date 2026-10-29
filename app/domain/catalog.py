@@ -92,6 +92,18 @@ def name_words(text: str) -> list[str]:
     return [w for w in (normalize_name(part) for part in re.split(r"[\W_]+", joined)) if w]
 
 
+def split_city_country(query: str) -> tuple[str, str | None]:
+    """«Moscow, US» → ("Moscow", "US"): after the last comma the country (its name in English or Russian, or the ISO code)."""
+    city, comma, country = query.rpartition(",")
+    return (city, country) if comma and normalize_name(city) else (query, None)
+
+
+def country_matches(country: "Country", typed: str) -> bool:
+    """The country the user typed after the comma: the ISO code, or the beginning of the English or Russian name."""
+    needle = normalize_name(typed)
+    return bool(needle) and (needle == country.iso.casefold() or any(normalize_name(n).startswith(needle) for n in (country.name_en, country.name)))
+
+
 def search_key(place: "Place") -> str:
     """The stored search key of a place: its English and Russian names normalised, separated by a space."""
     return f"{normalize_name(place.name_en)} {normalize_name(place.name)}"
@@ -129,7 +141,10 @@ class PlaceCatalog(Protocol):
     def places(self, country_iso: str, query: str = "", limit: int = 5000) -> list[Place]: ...
 
     def search(self, query: str, country_iso: str | None = None, limit: int = 20) -> list[PlaceMatch]:
-        """Places whose name contains the query (see `normalize_name`), the best match and the largest city first."""
+        """
+        Places whose name contains the query (see `normalize_name`), the best match and the largest city first; a country
+        after a comma narrows it («moscow, us», «москва, россия»), as does `country_iso`.
+        """
         ...
 
     def get_place(self, place_id: int) -> Place | None: ...

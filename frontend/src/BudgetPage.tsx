@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ActionBar, StaleNotice, submitOnCtrlEnter } from './ActionBar'
+import { ActionBar, StaleNotice } from './ActionBar'
+import { submitOnCtrlEnter } from './formKeys'
 import { analyseSensitivity, calculateBudget, fetchModCods, fetchModems } from './api'
 import { BudgetDownlinkInputs, BudgetGeneralInputs, BudgetUplinkInputs, QuickInputs } from './BudgetInputs'
 import { BudgetReportView } from './BudgetReportView'

@@ -282,6 +282,18 @@ class TestPlaceSearch:
         assert self.names(client, "moscow", country="us") == [("Moscow", "US")]
         assert len(self.names(client, "o", limit=2)) == 2
 
+    @pytest.mark.parametrize("typed", ["moscow, us", "Moscow, United States", "moscow,united", "moscow, сша", "Moscow, United States "])
+    def test_a_country_after_a_comma_narrows_the_search(self, client, world, typed):
+        assert self.names(client, typed) == [("Moscow", "US")]
+
+    def test_the_label_of_a_picked_city_finds_it_again(self, client, world):
+        assert self.names(client, "Saint Petersburg, Russia") == [("Saint Petersburg", "RU")]
+        assert self.names(client, "Cox’s Bāzār, Bangladesh") == [("Cox’s Bāzār", "BD")]
+
+    def test_a_comma_without_a_country_yet_and_an_unknown_country(self, client, world):
+        assert self.names(client, "moscow,") == [("Moscow", "RU"), ("Moscow", "US")]
+        assert self.names(client, "moscow, atlantis") == []
+
     def test_the_answer_carries_the_country_and_the_coordinates(self, client, world):
         first = client.get("/api/v1/places/search", params={"q": "moscow"}).json()[0]
         assert (first["country_name_en"], first["latitude_deg"], first["longitude_deg"], first["elevation_m"]) == ("Russia", 55.75, 37.62, 151.0)

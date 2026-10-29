@@ -2,8 +2,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { fetchCountries, fetchSatellites, searchPlaces } from './api'
 import type { CountryInfo, PlaceMatchInfo, SatelliteInfo } from './budgetTypes'
 import { formatCoordinate } from './coordinates'
+import { Info } from './Field'
 import { loadStored, saveStored } from './persist'
-import { formatPopulation, matchRange, normalizeName } from './placeSearch'
+import { formatPopulation, matchRange, normalizeName, splitCityCountry } from './placeSearch'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -26,17 +27,20 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   )
 }
 
+const SEARCH_INFO =
+  'Английское или русское название, по всему миру; регистр, апострофы, пробелы и дефисы не важны (almetyevsk = Al’met’yevsk). ' +
+  'Страну можно уточнить через запятую: «moscow, ru», «лондон, gb», «москва, россия». Стрелки — выбор, Enter — подставить координаты, Esc — закрыть.'
+
 const placeLabel = (p: PlaceMatchInfo) => `${p.name_en}, ${p.country_name_en}`
 
 /**
  * Поиск города по всему миру по мере ввода: английское или русское название, регистр, апострофы, пробелы и дефисы
- * не важны (almetyevsk = Al’met’yevsk). Стрелки — выбор, Enter — подставить, Esc — закрыть; без запроса показываются
- * недавние города. Подставляет координаты в поля станции.
+ * не важны (almetyevsk = Al’met’yevsk); страна уточняется через запятую («moscow, us», «москва, россия»). Стрелки — выбор,
+ * Enter — подставить, Esc — закрыть; без запроса показываются недавние города. Подставляет координаты в поля станции.
  */
 export function CitySearch({ onPick }: { onPick: (latitude: string, longitude: string, place: PlaceMatchInfo) => void }) {
   const listId = useId()
-  const [countries, setCountries] = useState<CountryInfo[]>([])
-  const [country, setCountry] = useState('')
+  const [countries, setCountries] = useState<CountryInfo[] | null>(null)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<PlaceMatchInfo[]>([])
   const [recent, setRecent] = useState<PlaceMatchInfo[]>(() => loadStored<PlaceMatchInfo[]>(RECENT_KEY, []))
@@ -60,14 +64,11 @@ export function CitySearch({ onPick }: { onPick: (latitude: string, longitude: s
   // запрос уходит после короткой паузы в наборе; ответ на устаревший запрос отбрасывается
   useEffect(() => {
     const typed = query.trim()
-    if (normalizeName(typed) === '' || (picked && typed === placeLabel(picked))) {
-      setResults([])
-      setSearched('')
-      return
-    }
+    // пустой запрос и подпись выбранного города не ищутся: тогда показываются недавние, прежний ответ не нужен
+    if (normalizeName(typed) === '' || (picked && typed === placeLabel(picked))) return
     const id = ++request.current
     const timer = window.setTimeout(() => {
-      searchPlaces(typed, country)
+      searchPlaces(typed)
         .then((list) => {
           if (id !== request.current) return
           setResults(list)
@@ -78,9 +79,11 @@ export function CitySearch({ onPick }: { onPick: (latitude: string, longitude: s
         .catch((e) => id === request.current && setError(message(e)))
     }, SEARCH_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [query, country, picked])
+  }, [query, picked])
 
   const typing = normalizeName(query) !== '' && !(picked && query === placeLabel(picked))
+  // подсвечивается только название города: страна после запятой — уточнение
+  const [cityPart, countryPart] = splitCityCountry(query)
   const options = typing ? results : recent
   const choose = (place: PlaceMatchInfo) => {
     setPicked(place)
@@ -109,84 +112,74 @@ export function CitySearch({ onPick }: { onPick: (latitude: string, longitude: s
 
   const showList = open && (options.length > 0 || (typing && searched !== ''))
   return (
-    <div className="picker city-search">
-      <div className="city-row">
-        <div className="field city-query">
-          <label className="field-label" htmlFor={`${listId}-input`}>
-            Город (из базы)
-          </label>
-          <div className="city-box">
-            <input
-              id={`${listId}-input`}
-              type="search"
-              role="combobox"
-              aria-expanded={showList}
-              aria-controls={listId}
-              aria-autocomplete="list"
-              aria-activedescendant={showList && options[active] ? `${listId}-${active}` : undefined}
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              placeholder="Начните вводить: Moscow, Москва, almetyevsk…"
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setPicked(null)
-                setOpen(true)
-                setActive(0)
-              }}
-              onFocus={() => setOpen(true)}
-              onBlur={() => setOpen(false)}
-              onKeyDown={onKeyDown}
-            />
-            {showList && (
-              <ul className="city-list" role="listbox" id={listId}>
-                {!typing && <li className="city-list-title" role="presentation">Недавние</li>}
-                {options.map((place, index) => (
-                  <li
-                    key={place.id}
-                    id={`${listId}-${index}`}
-                    role="option"
-                    aria-selected={index === active}
-                    className={index === active ? 'active' : undefined}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => setActive(index)}
-                    onClick={() => choose(place)}
-                  >
-                    <span className="city-name">
-                      <Highlighted text={place.name_en} query={typing ? query : ''} />
-                      {place.name !== place.name_en && (
-                        <span className="city-alias">
-                          {' '}
-                          · <Highlighted text={place.name} query={typing ? query : ''} />
-                        </span>
-                      )}
-                    </span>
-                    <span className="city-meta">
-                      {place.country_name_en}
-                      {place.population > 0 && ` · ${formatPopulation(place.population)}`}
-                      {' · '}
-                      {formatCoordinate(place.latitude_deg, 'lat')} {formatCoordinate(place.longitude_deg, 'lon')}
-                    </span>
-                  </li>
-                ))}
-                {typing && searched !== '' && options.length === 0 && (
-                  <li className="city-empty" role="presentation">
-                    Ничего не найдено{country ? ' в этой стране' : ''}. Проверьте написание или введите координаты вручную.
-                  </li>
-                )}
-              </ul>
-            )}
-          </div>
-        </div>
-        <label className="field city-country">
-          <span className="field-label">Страна</span>
-          <select value={country} onChange={(e) => setCountry(e.target.value)}>
-            <option value="">Все страны</option>
-            {countries.map((c) => (
-              <option key={c.iso} value={c.iso}>{c.name_en}</option>
-            ))}
-          </select>
+    <div className="city-search">
+      <div className="field city-query">
+        <label className="field-label" htmlFor={`${listId}-input`}>
+          Поиск города
+          <Info text={SEARCH_INFO} />
         </label>
+        <div className="city-box">
+          <input
+            id={`${listId}-input`}
+            type="search"
+            role="combobox"
+            aria-expanded={showList}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={showList && options[active] ? `${listId}-${active}` : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            placeholder="Например: Moscow или москва, ru"
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setPicked(null)
+              setOpen(true)
+              setActive(0)
+            }}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            onKeyDown={onKeyDown}
+          />
+          {showList && (
+            <ul className="city-list" role="listbox" id={listId}>
+              {!typing && <li className="city-list-title" role="presentation">Недавние</li>}
+              {options.map((place, index) => (
+                <li
+                  key={place.id}
+                  id={`${listId}-${index}`}
+                  role="option"
+                  aria-selected={index === active}
+                  className={index === active ? 'active' : undefined}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => choose(place)}
+                >
+                  <span className="city-name">
+                    <Highlighted text={place.name_en} query={typing ? cityPart : ''} />
+                    {place.name !== place.name_en && (
+                      <span className="city-alias">
+                        {' '}
+                        · <Highlighted text={place.name} query={typing ? cityPart : ''} />
+                      </span>
+                    )}
+                  </span>
+                  <span className="city-meta">
+                    {place.country_name_en}
+                    {place.population > 0 && ` · ${formatPopulation(place.population)}`}
+                    {' · '}
+                    {formatCoordinate(place.latitude_deg, 'lat')} {formatCoordinate(place.longitude_deg, 'lon')}
+                  </span>
+                </li>
+              ))}
+              {typing && searched !== '' && options.length === 0 && (
+                <li className="city-empty" role="presentation">
+                  Ничего не найдено{countryPart?.trim() ? ` в стране «${countryPart.trim()}»` : ''}. Проверьте написание или введите координаты вручную.
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
       </div>
       {picked && (
         <p className="hint">
@@ -195,7 +188,7 @@ export function CitySearch({ onPick }: { onPick: (latitude: string, longitude: s
         </p>
       )}
       {error && <p className="hint hint-error">{error}</p>}
-      {!error && countries.length === 0 && (
+      {!error && countries !== null && countries.length === 0 && (
         <p className="hint">База городов пуста: загрузите её командой <code>python -m app.infrastructure.catalog_import places</code>.</p>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPopulation, matchRange, normalizeName } from './placeSearch'
+import { formatPopulation, matchRange, normalizeName, splitCityCountry } from './placeSearch'
 
 describe('names as the city search compares them', () => {
   it('ignores case, diacritics, apostrophes, spaces and hyphens, like the server', () => {
@@ -19,6 +19,13 @@ describe('names as the city search compares them', () => {
     expect('Санкт-Петербург'.slice(...matchRange('Санкт-Петербург', 'петер')!)).toBe('Петер')
     expect(matchRange('Moscow', 'kiev')).toBeNull()
     expect(matchRange('Moscow', '')).toBeNull()
+  })
+
+  it('takes the country after the last comma, like the server', () => {
+    expect(splitCityCountry('Moscow, US')).toEqual(['Moscow', ' US'])
+    expect(splitCityCountry('Cox’s Bāzār, Bangladesh')).toEqual(['Cox’s Bāzār', ' Bangladesh'])
+    expect(splitCityCountry('Moscow')).toEqual(['Moscow', null])
+    expect(splitCityCountry(', US')).toEqual([', US', null])
   })
 
   it('shows the population briefly', () => {

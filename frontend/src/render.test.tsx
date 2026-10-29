@@ -282,27 +282,30 @@ describe('analysis and scenarios sections', () => {
 })
 
 describe('catalog pickers', () => {
-  it('the station picker is one search field over the whole world, a country only narrows it', () => {
+  it('the station picker is one search field over the whole world, a country after a comma narrows it', () => {
     const html = text(renderToString(<CitySearch onPick={noop} />))
-    expect(html).toContain('Город (из базы)')
+    expect(html).toContain('Поиск города')
     expect(html).toContain('role="combobox"')
-    expect(html).toContain('Начните вводить: Moscow, Москва, almetyevsk…')
-    expect(html).toContain('Все страны')
-    expect(html).toContain('База городов пуста')
+    expect(html).toContain('Например: Moscow или москва, ru')
+    expect(html).toContain('Страну можно уточнить через запятую')
+    // отдельного списка стран нет: страна уточняется в той же строке, через запятую
+    expect(html).not.toContain('<select')
+    // «база пуста» — только когда сервер так ответил, а не пока список ещё не пришёл
+    expect(html).not.toContain('База городов пуста')
   })
 
   it('both stations and the satellite can be taken from the base in the full form', () => {
     const html = text(renderToString(<BudgetUplinkInputs {...props} />))
-    expect(html).toContain('Город (из базы)')
+    expect(html).toContain('Поиск города')
     const down = text(renderToString(<BudgetDownlinkInputs {...props} />))
-    expect(down).toContain('Город (из базы)')
+    expect(down).toContain('Поиск города')
     const general = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(general).toContain('Спутник (из каталога)')
   })
 
   it('the quick form has the pickers too', () => {
     const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
-    expect(html.match(/Город \(из базы\)/g)?.length).toBe(2)
+    expect(html.match(/Поиск города/g)?.length).toBe(2)
     expect(html).toContain('Спутник (из каталога)')
   })
 
@@ -921,6 +924,6 @@ describe('comfort of the budget page', () => {
 describe('city search in the network', () => {
   it('each station of the network can be found by its city', () => {
     const html = text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))
-    expect(html.match(/Город \(из базы\)/g)?.length).toBe(2)
+    expect(html.match(/Поиск города/g)?.length).toBe(2)
   })
 })

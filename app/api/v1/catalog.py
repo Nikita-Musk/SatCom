@@ -119,7 +119,11 @@ def list_places(
 
 @router.get("/places/search", response_model=list[PlaceMatchInfo])
 def search_places(
-    q: str = Query(..., description="Part of the name in English or Russian; case, diacritics, apostrophes, spaces and hyphens do not matter"),
+    q: str = Query(
+        ...,
+        description="Part of the name in English or Russian; case, diacritics, apostrophes, spaces and hyphens do not matter; "
+        "a country after a comma narrows it (its name or ISO code: «moscow, us», «москва, россия»)",
+    ),
     country: str | None = Query(None, description="Only this country (ISO 3166-1 alpha-2)"),
     limit: int = Query(20, ge=1, le=100),
     catalog: PlaceCatalog = Depends(get_place_catalog),

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ActionBar, StaleNotice, submitOnCtrlEnter } from './ActionBar'
+import { ActionBar, StaleNotice } from './ActionBar'
+import { submitOnCtrlEnter } from './formKeys'
 import { calculateNetwork, fetchModCods, fetchModems } from './api'
 import { CitySearch } from './CatalogPickers'
 import { RAINFALL_CHOICES, ROLL_OFFS, STANDARDS, STATION_TYPE_CHOICES, TRANSPONDER_TYPES } from './budgetForm'
