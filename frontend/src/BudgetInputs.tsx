@@ -1,5 +1,5 @@
 import { deleteSatelliteProfile, fetchNeighbourCandidates, saveSatelliteProfile } from './api'
-import { PlacePicker, SatellitePicker } from './CatalogPickers'
+import { CitySearch, SatellitePicker } from './CatalogPickers'
 import { useState } from 'react'
 import { CheckboxField, ChoiceField, CoordinateField, Info, NumberField, RadioField, SelectField } from './Field'
 import {
@@ -151,7 +151,7 @@ function SiteFields({ site, onChange, full }: { site: SiteForm; onChange: (site:
   const text = (key: keyof SiteForm) => ({ value: site[key], onChange: (value: string) => onChange({ ...site, [key]: value }) })
   return (
     <>
-      <PlacePicker onPick={(latitude, longitude) => onChange({ ...site, latitude, longitude })} />
+      <CitySearch onPick={(latitude, longitude) => onChange({ ...site, latitude, longitude })} />
       <CoordinateField label="Широта" axis="lat" required {...text('latitude')} />
       <CoordinateField label="Долгота" axis="lon" required {...text('longitude')} />
       <NumberField label="Частота" unit="ГГц" required hint={bandHint(site.frequency_ghz)} {...text('frequency_ghz')} />

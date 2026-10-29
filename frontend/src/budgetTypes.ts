@@ -434,6 +434,12 @@ export interface PlaceInfo {
   population: number
 }
 
+/** Город, найденный поиском, со страной. */
+export interface PlaceMatchInfo extends PlaceInfo {
+  country_iso: string
+  country_name_en: string
+}
+
 /** Спутник каталога рядом со слотом: возможный сосед (в каталоге есть положения, но нет полос и покрытия). */
 export interface NeighbourCandidate {
   id: number

@@ -3,7 +3,7 @@ import type {
   BudgetResponse,
   CountryInfo,
   ModCodTable,
-  PlaceInfo,
+  PlaceMatchInfo,
   NeighbourCandidate,
   SatelliteInfo,
   SatelliteProfileData,
@@ -107,8 +107,11 @@ export const fetchNeighbourCandidates = (longitudeDeg: number, windowDeg = 6) =>
 
 export const fetchCountries = () => call<CountryInfo[]>('/api/v1/countries')
 
-export const fetchPlaces = (iso: string, query = '') =>
-  call<PlaceInfo[]>(`/api/v1/countries/${encodeURIComponent(iso)}/places?q=${encodeURIComponent(query)}`)
+/** Города всего мира по мере ввода (английское или русское название; регистр, апострофы, пробелы и дефисы не важны). */
+export const searchPlaces = (query: string, country = '', limit = 12) =>
+  call<PlaceMatchInfo[]>(
+    `/api/v1/places/search?q=${encodeURIComponent(query)}&limit=${limit}${country ? `&country=${encodeURIComponent(country)}` : ''}`,
+  )
 
 export const saveSatelliteProfile = (satelliteId: number, profile: SatelliteProfileData) =>
   call<SatelliteProfileData>(`/api/v1/satellites/${satelliteId}/profile`, { method: 'PUT', body: profile })

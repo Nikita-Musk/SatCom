@@ -227,3 +227,65 @@ class TestNeighbourCandidates:
     def test_a_bad_longitude_is_422(self, client):
         assert client.get("/api/v1/satellites/neighbours", params={"longitude_deg": 200}).status_code == 422
         assert client.get("/api/v1/satellites/neighbours").status_code == 422
+
+
+@pytest.fixture
+def world(db_session):
+    """Synthetic cities with the spellings the search has to see through."""
+    SqlAlchemyPlaceCatalog(db_session).replace_all(
+        [Country("RU", "Россия", "Russia", "EU"), Country("US", "США", "United States", "NA"), Country("BD", "Бангладеш", "Bangladesh", "AS")],
+        [
+            Place(1, "RU", "Альметьевск", "Al’met’yevsk", 54.90, 52.30, None, 150_000),
+            Place(2, "RU", "Санкт-Петербург", "Saint Petersburg", 59.93, 30.31, None, 5_000_000),
+            Place(3, "US", "Сент-Питерсберг", "Saint Petersburg", 27.77, -82.64, None, 260_000),
+            Place(4, "RU", "Москва", "Moscow", 55.75, 37.62, 151.0, 10_000_000),
+            Place(5, "RU", "Новомосковск", "Novomoskovsk", 54.01, 38.29, None, 120_000),
+            Place(6, "US", "Москоу", "Moscow", 46.73, -117.00, None, 25_000),
+            Place(7, "RU", "Королёв", "Korolëv", 55.92, 37.82, None, 220_000),
+            Place(8, "BD", "Кокс-Базар", "Cox’s Bāzār", 21.45, 91.97, None, 250_000),
+            Place(9, "RU", "Московский", "Moskovskiy", 55.60, 37.35, None, 30_000),
+        ],
+    )
+
+
+class TestPlaceSearch:
+    @staticmethod
+    def names(client, q, **params):
+        return [(p["name_en"], p["country_iso"]) for p in client.get("/api/v1/places/search", params={"q": q, **params}).json()]
+
+    @pytest.mark.parametrize("typed", ["almetyevsk", "Almet'yevsk", "ALMETYEVSK", "альметьевск", "almet"])
+    def test_apostrophes_case_and_language_do_not_matter(self, client, world, typed):
+        assert self.names(client, typed)[0] == ("Al’met’yevsk", "RU")
+
+    @pytest.mark.parametrize("typed", ["saintpetersburg", "saint-petersburg", "Saint Petersburg", "санкт петербург", "петербург"])
+    def test_spaces_and_hyphens_do_not_matter_and_the_larger_city_comes_first(self, client, world, typed):
+        found = self.names(client, typed)
+        assert found[0] == ("Saint Petersburg", "RU")
+        if typed.isascii():
+            assert ("Saint Petersburg", "US") in found
+
+    def test_e_with_diaeresis_and_diacritics(self, client, world):
+        assert self.names(client, "королев")[0] == ("Korolëv", "RU")
+        assert self.names(client, "korolev")[0] == ("Korolëv", "RU")
+        assert self.names(client, "coxs bazar")[0] == ("Cox’s Bāzār", "BD")
+
+    def test_the_exact_name_then_the_names_that_start_with_it_then_the_rest(self, client, world):
+        # «mosk»: Moscow не подходит; Moskovskiy начинается с запроса, Novomoskovsk — только содержит, хоть и крупнее
+        assert self.names(client, "mosk") == [("Moskovskiy", "RU"), ("Novomoskovsk", "RU")]
+        # «moscow»: точное совпадение в обеих странах, крупный город первым
+        assert self.names(client, "moscow") == [("Moscow", "RU"), ("Moscow", "US")]
+
+    def test_a_word_of_the_name_ranks_above_a_mere_substring(self, client, world):
+        assert self.names(client, "petersburg")[:2] == [("Saint Petersburg", "RU"), ("Saint Petersburg", "US")]
+
+    def test_the_country_filter_and_the_limit(self, client, world):
+        assert self.names(client, "moscow", country="us") == [("Moscow", "US")]
+        assert len(self.names(client, "o", limit=2)) == 2
+
+    def test_the_answer_carries_the_country_and_the_coordinates(self, client, world):
+        first = client.get("/api/v1/places/search", params={"q": "moscow"}).json()[0]
+        assert (first["country_name_en"], first["latitude_deg"], first["longitude_deg"], first["elevation_m"]) == ("Russia", 55.75, 37.62, 151.0)
+
+    def test_nothing_to_search_gives_nothing_and_a_bad_country_is_rejected(self, client, world):
+        assert self.names(client, " -’ ") == []
+        assert client.get("/api/v1/places/search", params={"q": "moscow", "country": "RUS"}).status_code == 422

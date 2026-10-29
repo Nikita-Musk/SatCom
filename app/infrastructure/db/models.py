@@ -87,6 +87,9 @@ class PlaceRow(Base):
     longitude_deg: Mapped[float] = mapped_column(Float)
     elevation_m: Mapped[float | None] = mapped_column(Float, nullable=True)
     population: Mapped[int] = mapped_column(Integer, default=0)
+    # нормализованные английское и русское названия через пробел (domain.catalog.search_key): поиск без регистра,
+    # диакритики, апострофов и пробелов одним LIKE
+    search_key: Mapped[str] = mapped_column(String(420), default="")
 
 
 class SatelliteProfileRow(Base):

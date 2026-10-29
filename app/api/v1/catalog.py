@@ -1,13 +1,25 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api.dependencies import get_place_catalog, get_satellite_catalog
-from app.domain.catalog import PlaceCatalog, SatelliteCatalog, SatelliteProfile
-from app.schemas.catalog import CountryInfo, NeighbourCandidate, PlaceInfo, SatelliteInfo, SatelliteProfileData
+from app.domain.catalog import Place, PlaceCatalog, SatelliteCatalog, SatelliteProfile
+from app.schemas.catalog import CountryInfo, NeighbourCandidate, PlaceInfo, PlaceMatchInfo, SatelliteInfo, SatelliteProfileData
 
 router = APIRouter(tags=["catalog"])
 
 # Ближе этого — тот же слот (сам спутник, который считаем)
 SAME_SLOT_DEG = 0.05
+
+
+def _place_info(p: Place) -> PlaceInfo:
+    return PlaceInfo(
+        id=p.id or 0,
+        name=p.name,
+        name_en=p.name_en,
+        latitude_deg=p.latitude_deg,
+        longitude_deg=p.longitude_deg,
+        elevation_m=p.elevation_m,
+        population=p.population,
+    )
 
 
 def _profile_data(profile: SatelliteProfile) -> SatelliteProfileData:
@@ -102,15 +114,20 @@ def list_places(
     """Cities of the country with their coordinates."""
     if len(iso) != 2 or not iso.isalpha():
         raise HTTPException(status_code=422, detail="Country code must be two letters (ISO 3166-1 alpha-2)")
+    return [_place_info(p) for p in catalog.places(iso, q, limit)]
+
+
+@router.get("/places/search", response_model=list[PlaceMatchInfo])
+def search_places(
+    q: str = Query(..., description="Part of the name in English or Russian; case, diacritics, apostrophes, spaces and hyphens do not matter"),
+    country: str | None = Query(None, description="Only this country (ISO 3166-1 alpha-2)"),
+    limit: int = Query(20, ge=1, le=100),
+    catalog: PlaceCatalog = Depends(get_place_catalog),
+) -> list[PlaceMatchInfo]:
+    """Cities of the whole world as you type: the exact name first, then names that start with it, then the largest cities."""
+    if country is not None and (len(country) != 2 or not country.isalpha()):
+        raise HTTPException(status_code=422, detail="Country code must be two letters (ISO 3166-1 alpha-2)")
     return [
-        PlaceInfo(
-            id=p.id or 0,
-            name=p.name,
-            name_en=p.name_en,
-            latitude_deg=p.latitude_deg,
-            longitude_deg=p.longitude_deg,
-            elevation_m=p.elevation_m,
-            population=p.population,
-        )
-        for p in catalog.places(iso, q, limit)
+        PlaceMatchInfo(**_place_info(m.place).model_dump(), country_iso=m.place.country_iso, country_name_en=m.country_name_en)
+        for m in catalog.search(q, country, limit)
     ]

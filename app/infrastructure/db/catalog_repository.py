@@ -1,7 +1,16 @@
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
-from app.domain.catalog import CatalogSatellite, Country, Place, SatelliteProfile
+from app.domain.catalog import (
+    CatalogSatellite,
+    Country,
+    Place,
+    PlaceMatch,
+    SatelliteProfile,
+    name_words,
+    normalize_name,
+    search_key,
+)
 from app.infrastructure.db.models import CountryRow, PlaceRow, SatelliteProfileRow, SatelliteRow
 
 
@@ -97,6 +106,22 @@ def _profile(row: SatelliteProfileRow) -> SatelliteProfile:
     return SatelliteProfile(satellite_id=row.satellite_id, **{name: getattr(row, name) for name in _PROFILE_FIELDS})
 
 
+# Сколько кандидатов на одно место в ответе берётся из базы перед окончательной сортировкой
+SEARCH_POOL_PER_LIMIT = 10
+
+
+def _rank(row: PlaceRow, needle: str) -> int:
+    """0 — название совпало целиком, 1 — с запроса начинается, 2 — с него начинается слово названия, 3 — просто вхождение."""
+    names = (row.name_en, row.name)
+    if any(normalize_name(n) == needle for n in names):
+        return 0
+    if any(normalize_name(n).startswith(needle) for n in names):
+        return 1
+    if any(w.startswith(needle) for n in names for w in name_words(n)):
+        return 2
+    return 3
+
+
 def _place(row: PlaceRow) -> Place:
     return Place(
         id=row.id,
@@ -131,6 +156,26 @@ class SqlAlchemyPlaceCatalog:
         found = [_place(r) for r in rows if not needle or needle in r.name.casefold() or needle in r.name_en.casefold()]
         return found[:limit]
 
+    def search(self, query: str, country_iso: str | None = None, limit: int = 20) -> list[PlaceMatch]:
+        needle = normalize_name(query)
+        if not needle:
+            return []
+        scope = select(PlaceRow)
+        if country_iso:
+            scope = scope.where(PlaceRow.country_iso == country_iso.upper())
+        # сначала названия, которые с запроса начинаются (английское — начало ключа, русское — после пробела), затем
+        # остальные вхождения; в каждой группе — крупные города, окончательный порядок задаёт _rank
+        starts = or_(PlaceRow.search_key.startswith(needle, autoescape=True), PlaceRow.search_key.contains(f" {needle}", autoescape=True))
+        pool = SEARCH_POOL_PER_LIMIT * limit
+        rows = list(self._session.scalars(scope.where(starts).order_by(PlaceRow.population.desc()).limit(pool)))
+        if len(rows) < pool:
+            seen = [r.id for r in rows]
+            rest = scope.where(PlaceRow.search_key.contains(needle, autoescape=True), PlaceRow.id.not_in(seen))
+            rows += self._session.scalars(rest.order_by(PlaceRow.population.desc()).limit(pool - len(rows)))
+        countries = {r.iso: r.name_en for r in self._session.scalars(select(CountryRow))}
+        best = sorted(rows, key=lambda r: (_rank(r, needle), -r.population, r.name_en.casefold()))[:limit]
+        return [PlaceMatch(_place(r), countries.get(r.country_iso, r.country_iso)) for r in best]
+
     def get_place(self, place_id: int) -> Place | None:
         row = self._session.get(PlaceRow, place_id)
         return _place(row) if row else None
@@ -150,6 +195,7 @@ class SqlAlchemyPlaceCatalog:
                 longitude_deg=p.longitude_deg,
                 elevation_m=p.elevation_m,
                 population=p.population,
+                search_key=search_key(p),
             )
             for p in places
         )

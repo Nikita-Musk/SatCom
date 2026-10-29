@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ActionBar, StaleNotice, submitOnCtrlEnter } from './ActionBar'
 import { calculateNetwork, fetchModCods, fetchModems } from './api'
+import { CitySearch } from './CatalogPickers'
 import { RAINFALL_CHOICES, ROLL_OFFS, STANDARDS, STATION_TYPE_CHOICES, TRANSPONDER_TYPES } from './budgetForm'
 import { ChoiceField, CoordinateField, NumberField, SelectField } from './Field'
 import {
@@ -40,6 +41,7 @@ function StationFields({
   return (
     <fieldset className="card">
       <legend>{title}</legend>
+      <CitySearch onPick={(latitude, longitude) => onChange({ ...station, latitude, longitude })} />
       <label className="field">
         <span className="field-label">
           Название<span className="required"> *</span>

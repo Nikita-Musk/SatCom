@@ -1,4 +1,6 @@
 """Reference catalogues: geostationary satellites and the places where stations can stand."""
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -71,6 +73,38 @@ class Place:
     id: int | None = None
 
 
+# Апострофы транслитерации (Al’met’yevsk, Cox’s Bāzār): при поиске их нет, буквы по обе стороны идут слитно
+APOSTROPHES = "'’‘ʼʹʻ`´"
+
+
+def normalize_name(text: str) -> str:
+    """
+    A name as the search compares it: lower case, without diacritics (ā = a), ё = е, without apostrophes, spaces,
+    hyphens and other punctuation — «Al’met’yevsk», «almetyevsk», «Saint-Petersburg» and «saintpetersburg» match.
+    """
+    decomposed = unicodedata.normalize("NFKD", text.casefold().replace("ё", "е"))
+    return "".join(ch for ch in decomposed if ch.isalnum())
+
+
+def name_words(text: str) -> list[str]:
+    """The words of a name, each normalised; an apostrophe joins the letters around it, it does not split the word."""
+    joined = text.translate({ord(a): None for a in APOSTROPHES})
+    return [w for w in (normalize_name(part) for part in re.split(r"[\W_]+", joined)) if w]
+
+
+def search_key(place: "Place") -> str:
+    """The stored search key of a place: its English and Russian names normalised, separated by a space."""
+    return f"{normalize_name(place.name_en)} {normalize_name(place.name)}"
+
+
+@dataclass(frozen=True)
+class PlaceMatch:
+    """A place found by the search with the country it lies in."""
+
+    place: Place
+    country_name_en: str
+
+
 class SatelliteCatalog(Protocol):
     def search(self, query: str = "", station_kept_only: bool = True, limit: int = 200) -> list[CatalogSatellite]: ...
 
@@ -93,6 +127,10 @@ class PlaceCatalog(Protocol):
     def countries(self) -> list[Country]: ...
 
     def places(self, country_iso: str, query: str = "", limit: int = 5000) -> list[Place]: ...
+
+    def search(self, query: str, country_iso: str | None = None, limit: int = 20) -> list[PlaceMatch]:
+        """Places whose name contains the query (see `normalize_name`), the best match and the largest city first."""
+        ...
 
     def get_place(self, place_id: int) -> Place | None: ...
 

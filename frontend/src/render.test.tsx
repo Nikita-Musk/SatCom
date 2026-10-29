@@ -13,7 +13,7 @@ import networkResponse from './fixtures/network-response.json'
 import { BudgetReportView } from './BudgetReportView'
 import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse, SatmasterCompareResult } from './budgetTypes'
-import { formatSlot, PlacePicker, SatellitePicker } from './CatalogPickers'
+import { CitySearch, formatSlot, SatellitePicker } from './CatalogPickers'
 import { Chart } from './Chart'
 import budgetResponse from './fixtures/budget-response.json'
 import { CompareReport, SatmasterCompare } from './SatmasterCompare'
@@ -282,25 +282,27 @@ describe('analysis and scenarios sections', () => {
 })
 
 describe('catalog pickers', () => {
-  it('the station picker asks for a country first and says how to fill an empty base', () => {
-    const html = text(renderToString(<PlacePicker onPick={noop} />))
-    expect(html).toContain('Страна (из базы)')
-    expect(html).toContain('выбрать страну')
-    expect(html).not.toContain('Поиск города')
+  it('the station picker is one search field over the whole world, a country only narrows it', () => {
+    const html = text(renderToString(<CitySearch onPick={noop} />))
+    expect(html).toContain('Город (из базы)')
+    expect(html).toContain('role="combobox"')
+    expect(html).toContain('Начните вводить: Moscow, Москва, almetyevsk…')
+    expect(html).toContain('Все страны')
+    expect(html).toContain('База городов пуста')
   })
 
   it('both stations and the satellite can be taken from the base in the full form', () => {
     const html = text(renderToString(<BudgetUplinkInputs {...props} />))
-    expect(html).toContain('Страна (из базы)')
+    expect(html).toContain('Город (из базы)')
     const down = text(renderToString(<BudgetDownlinkInputs {...props} />))
-    expect(down).toContain('Страна (из базы)')
+    expect(down).toContain('Город (из базы)')
     const general = text(renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />))
     expect(general).toContain('Спутник (из каталога)')
   })
 
   it('the quick form has the pickers too', () => {
     const html = text(renderToString(<QuickInputs {...props} modems={[]} modcods={[]} />))
-    expect(html.match(/Страна \(из базы\)/g)?.length).toBe(2)
+    expect(html.match(/Город \(из базы\)/g)?.length).toBe(2)
     expect(html).toContain('Спутник (из каталога)')
   })
 
@@ -913,5 +915,12 @@ describe('comfort of the budget page', () => {
     }
     expect(html).toContain('href="#report-uplink-calculation"')
     expect(html).toContain('id="report-uplink-calculation"')
+  })
+})
+
+describe('city search in the network', () => {
+  it('each station of the network can be found by its city', () => {
+    const html = text(renderToString(<NetworkPage form={defaultNetworkForm} onFormChange={noop} response={null} onResponse={noop} />))
+    expect(html.match(/Город \(из базы\)/g)?.length).toBe(2)
   })
 })

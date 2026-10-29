@@ -56,3 +56,10 @@ class PlaceInfo(BaseModel):
     longitude_deg: float
     elevation_m: float | None
     population: int
+
+
+class PlaceMatchInfo(PlaceInfo):
+    """A city found by the search, with its country."""
+
+    country_iso: str
+    country_name_en: str
