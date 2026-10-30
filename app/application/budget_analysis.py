@@ -41,7 +41,9 @@ PARAMETERS: dict[str, SweepParameter] = {
         SweepParameter("downlink_antenna_diameter_m", "Диаметр антенны Downlink", "м", "downlink.site.antenna_diameter_m"),
         SweepParameter("hpa_power_w", "Мощность HPA", "Вт", "uplink.hpa_power_w", ("uplink.eirp_dbw",)),
         SweepParameter("uplink_eirp_dbw", "EIRP несущей в ясную погоду", "дБВт", "uplink.eirp_dbw", ("uplink.hpa_power_w",)),
-        SweepParameter("overall_availability_pct", "Общая доступность", "%", "availability.overall_pct", ("availability.uplink_pct",)),
+        SweepParameter(
+            "overall_availability_pct", "Общая доступность", "%", "availability.overall_pct", ("availability.uplink_pct", "availability.downlink_pct")
+        ),
         SweepParameter("information_rate_mbps", "Информационная скорость", "Мбит/с", "carrier.information_rate_mbps", _RATES[1:]),
         SweepParameter("symbol_rate_msps", "Символьная скорость", "Мбод", "carrier.symbol_rate_msps", (_RATES[0], _RATES[2])),
         SweepParameter("transponder_bandwidth_mhz", "Полоса транспондера", "МГц", "satellite.transponder.bandwidth_mhz"),

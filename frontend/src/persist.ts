@@ -44,6 +44,16 @@ export function loadStored<T>(key: string, defaults: T, upgrade?: (stored: Recor
   }
 }
 
+/** Забыть всё, что приложение сохранило в этом браузере (формы, раздел, недавние города). */
+export function clearStored(): void {
+  try {
+    const keys = Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i)).filter((k) => k?.startsWith(PREFIX))
+    for (const key of keys) if (key) window.localStorage.removeItem(key)
+  } catch {
+    // хранилище недоступно: забывать нечего
+  }
+}
+
 export function saveStored(key: string, value: unknown): void {
   try {
     window.localStorage.setItem(PREFIX + key, JSON.stringify(value))

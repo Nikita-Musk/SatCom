@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { defaultBudgetForm } from './budgetForm'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { defaultBudgetForm, emptyNeighbour, upgradeStoredBudgetForm } from './budgetForm'
+import { ErrorBoundary } from './ErrorBoundary'
 import { defaultNetworkForm } from './networkForm'
 import { mergeDefaults } from './persist'
 
@@ -34,5 +37,35 @@ describe('a stored form over the defaults', () => {
     expect(mergeDefaults(defaultNetworkForm, { ...defaultNetworkForm, stations }).stations.map((s) => s.name)).toEqual(['S0', 'S1'])
     // три станции вместо двух — форма не той версии: остаются значения по умолчанию
     expect(mergeDefaults(defaultNetworkForm, { ...defaultNetworkForm, stations: [...stations, stations[0]] }).stations).toEqual(defaultNetworkForm.stations)
+  })
+})
+
+describe('a stored budget form of an older version', () => {
+  it('fills the fields a stored neighbour lacks, so the form cannot break on them', () => {
+    const stored = { ...defaultBudgetForm, pilots: false, neighbours: [{ longitude: '45E' }, 'junk'] }
+    const merged = mergeDefaults(defaultBudgetForm, upgradeStoredBudgetForm(JSON.parse(JSON.stringify(stored))))
+    expect(merged.neighbours).toEqual([{ ...emptyNeighbour(), longitude: '45E' }, emptyNeighbour()])
+  })
+
+  it('a form saved before the C/IM of a lone carrier became the SatMaster default gets the new default', () => {
+    const { pilots: _absent, ...older } = { ...defaultBudgetForm, c_over_im_for_lone_carrier: false }
+    expect(mergeDefaults(defaultBudgetForm, upgradeStoredBudgetForm(older)).c_over_im_for_lone_carrier).toBe(true)
+    // в новой форме это уже выбор пользователя
+    const newer = { ...defaultBudgetForm, c_over_im_for_lone_carrier: false }
+    expect(mergeDefaults(defaultBudgetForm, upgradeStoredBudgetForm(newer)).c_over_im_for_lone_carrier).toBe(false)
+  })
+})
+
+describe('the error screen', () => {
+  it('catches a render error instead of leaving an empty page', () => {
+    expect(ErrorBoundary.getDerivedStateFromError(new Error('boom'))).toEqual({ error: new Error('boom') })
+    const screen = renderToString(
+      createElement(class extends ErrorBoundary {
+        state = { error: new Error('boom') }
+      }, null, null),
+    )
+    expect(screen).toContain('Страница не смогла отобразиться')
+    expect(screen).toContain('Забыть сохранённые данные и перезагрузить')
+    expect(screen).toContain('boom')
   })
 })

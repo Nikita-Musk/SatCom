@@ -466,3 +466,18 @@ class TestTheBucSummary:
         b = next(x for x in buc.stations if x.station == "B")
         assert b.limit_w == 40.0 and 90.0 <= b.share_of_limit_pct <= 100.6
         assert next(x for x in buc.stations if x.station == "A").share_of_limit_pct is None
+
+
+class TestGivenModCodOutOfReach:
+    """A ModCod the user gave that no uplink power closes: the network shows the best effort, as a single budget does."""
+
+    def test_the_network_is_calculated_with_a_negative_margin_not_refused(self, network):
+        # 32APSK 9/10 требует Es/No около 16 дБ, а C/IM общего транспондера ниже: недостижимо при любой мощности
+        result = calculate(network, network_data(modcod_ab=("32APSK", "9/10"), modcod_ba=("QPSK", "3/4")))
+        ab = next(row for row in result.rows if row.direction.startswith("A"))
+        assert ab.link_works is False and ab.margin_db < 0
+        assert result.network_works is False
+        assert any("link.unreachable" in note.code for note in result.validity)
+
+    def test_the_auto_choice_still_leaves_such_a_modcod_out(self, auto):
+        assert auto.network_works and all(row.link_works for row in auto.rows)

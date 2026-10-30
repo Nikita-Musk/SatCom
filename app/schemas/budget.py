@@ -277,7 +277,12 @@ class AvailabilityParams(BaseModel):
             overall = up * down / 100.0
             if overall < 95.0:
                 raise ValueError(f"The overall availability {up:g} % × {down:g} % = {overall:.4f} % is below 95 %")
-            self.overall_pct = min(overall, MAX_OVERALL_PCT)
+            if overall > MAX_OVERALL_PCT:
+                # обрезать нельзя: доли перестали бы давать общую, и повторная проверка запроса (подбор, анализ) отвергла бы его
+                raise ValueError(
+                    f"The overall availability {up:g} % × {down:g} % = {overall:.4f} % is above {MAX_OVERALL_PCT} %, the highest the budget takes"
+                )
+            self.overall_pct = overall
         elif up is None:
             up = overall / down * 100.0
             if up > 99.999:

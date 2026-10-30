@@ -1,5 +1,6 @@
 import { formatCoordinate, parseCoordinate, type Axis } from './coordinates'
 import type { AntennaPattern, BudgetRequest, NeighbourCandidate, BudgetSite, InterferenceDensities, SatelliteProfileData, SolveFor } from './budgetTypes'
+import { mergeDefaults } from './persist'
 
 export type PowerMode = 'sized' | 'eirp' | 'hpa_power'
 export type RateKind = 'information_rate' | 'symbol_rate' | 'occupied_bandwidth'
@@ -722,3 +723,15 @@ export function profileFromForm(f: BudgetForm): SatelliteProfileData {
     note: '',
   }
 }
+
+/**
+ * Сохранённая форма бюджета перед слиянием со значениями по умолчанию:
+ *  * соседние спутники дополняются полями, которых в записи нет (у списка нет образца в умолчаниях — он пуст);
+ *  * форма, сохранённая до 2026-10-29 (в ней ещё нет поля pilots): тогда C/IM одной несущей по умолчанию был выключен,
+ *    а теперь включён, как у SatMaster, — старое «выключено» было умолчанием, а не выбором, и заменяется новым умолчанием.
+ */
+export const upgradeStoredBudgetForm = (stored: Record<string, unknown>) => ({
+  ...stored,
+  neighbours: Array.isArray(stored.neighbours) ? stored.neighbours.map((n) => mergeDefaults(emptyNeighbour(), n)) : [],
+  ...('pilots' in stored ? {} : { c_over_im_for_lone_carrier: defaultBudgetForm.c_over_im_for_lone_carrier }),
+})

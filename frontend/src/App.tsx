@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Analysis } from './Analysis'
 import { BudgetPage } from './BudgetPage'
-import { defaultBudgetForm, fromBudgetRequest, toBudgetRequest, type BudgetForm } from './budgetForm'
+import { defaultBudgetForm, fromBudgetRequest, toBudgetRequest, upgradeStoredBudgetForm, type BudgetForm } from './budgetForm'
 import type { BudgetResponse, ScenarioSummary } from './budgetTypes'
 import { defaultNetworkForm, type NetworkForm } from './networkForm'
 import { NetworkPage } from './NetworkPage'
@@ -13,13 +13,6 @@ import { Tabs } from './Tabs'
 
 const SECTIONS = ['Быстрый расчёт', 'Бюджет линии', 'Сеть', 'Анализ', 'Сценарии', 'Сверка SatMaster'] as const
 type Section = (typeof SECTIONS)[number]
-
-/**
- * Форма, сохранённая до 2026-10-29 (в ней ещё нет поля pilots): тогда C/IM одной несущей по умолчанию был выключен,
- * а теперь включён, как у SatMaster, — старое «выключено» было умолчанием, а не выбором, и заменяется новым умолчанием.
- */
-const upgradeStoredBudgetForm = (stored: Record<string, unknown>) =>
-  'pilots' in stored ? stored : { ...stored, c_over_im_for_lone_carrier: defaultBudgetForm.c_over_im_for_lone_carrier }
 
 const storedSection = (): Section => {
   const section = loadStored<string>('section', SECTIONS[0])

@@ -294,6 +294,15 @@ class TestPlaceSearch:
         assert self.names(client, "moscow,") == [("Moscow", "RU"), ("Moscow", "US")]
         assert self.names(client, "moscow, atlantis") == []
 
+    def test_a_comma_that_is_part_of_the_name(self, client, db_session):
+        SqlAlchemyPlaceCatalog(db_session).replace_all(
+            [Country("US", "США", "United States", "NA")],
+            [Place(1, "US", "Вашингтон", "Washington, D.C.", 38.9, -77.0, None, 700_000)],
+        )
+        # «D.C.» — не страна: ищется весь текст, запятая в названии не мешает
+        assert self.names(client, "washington, d.c.") == [("Washington, D.C.", "US")]
+        assert self.names(client, "washington, us") == [("Washington, D.C.", "US")]
+
     def test_the_answer_carries_the_country_and_the_coordinates(self, client, world):
         first = client.get("/api/v1/places/search", params={"q": "moscow"}).json()[0]
         assert (first["country_name_en"], first["latitude_deg"], first["longitude_deg"], first["elevation_m"]) == ("Russia", 55.75, 37.62, 151.0)

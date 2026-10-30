@@ -107,8 +107,12 @@ class _Calculation:
             transponder.obo_total_db = obo_db
         return transponder
 
-    def _evaluate(self, budget: BudgetRequest) -> BudgetResponse | None:
-        """The budget, or None when it cannot be calculated or when no uplink power reaches the required Es/No (the ModCod is out)."""
+    def _evaluate(self, budget: BudgetRequest, keep_unreachable: bool = False) -> BudgetResponse | None:
+        """
+        The budget, or None when it cannot be calculated. When no uplink power reaches the required Es/No the ModCod is out
+        of the AUTO choice (None); a ModCod the user gave has no alternative: like a single budget (and SatMaster) its best
+        effort with the negative margin is kept (`keep_unreachable`).
+        """
         key = budget.model_dump_json()
         if key not in self.cache:
             try:
@@ -116,12 +120,12 @@ class _Calculation:
             except ValueError as exc:
                 self.last_error, self.last_unreachable = str(exc), False
                 response = None
-            else:
-                if response is not None and any(note.code == UNREACHABLE_NOTE_CODE for note in response.validity):
-                    self.last_error, self.last_unreachable = _unreachable_text(response), True
-                    response = None
             self.cache[key] = response
-        return self.cache[key]
+        response = self.cache[key]
+        if response is not None and not keep_unreachable and any(note.code == UNREACHABLE_NOTE_CODE for note in response.validity):
+            self.last_error, self.last_unreachable = _unreachable_text(response), True
+            return None
+        return response
 
     def _source(self, i: int) -> NetworkStationParams:
         return next(s for s in self.network.stations if s.name == self.links[i].source)
@@ -132,9 +136,12 @@ class _Calculation:
     def _budget(self, i: int, modcod: ModCod, rate: float, obo_db: float | None, split: float | None = None) -> BudgetRequest:
         return link_request(self.network, self.links[i], (modcod.modulation, modcod.fec_rate), self._transponder(obo_db), rate, split)
 
+    def _given_modcod(self, i: int) -> bool:
+        return self.links[i].carrier.modulation is not None
+
     def _exact(self, i: int, modcod: ModCod, rate: float, obo_db: float | None) -> BudgetResponse | None:
         """The budget with the availability split found by the program."""
-        return self._evaluate(self._budget(i, modcod, rate, obo_db))
+        return self._evaluate(self._budget(i, modcod, rate, obo_db), keep_unreachable=self._given_modcod(i))
 
     def _fast(self, i: int, modcod: ModCod, rate: float, obo_db: float | None) -> BudgetResponse | None:
         """The budget with the availability split of this direction found once (sized stations): the same split suits every ModCod."""
@@ -150,7 +157,7 @@ class _Calculation:
                     break
             else:
                 return None
-        return self._evaluate(self._budget(i, modcod, rate, obo_db, self.splits[i]))
+        return self._evaluate(self._budget(i, modcod, rate, obo_db, self.splits[i]), keep_unreachable=self._given_modcod(i))
 
     # --- ModCods: the combination that uses the least ------------------------------------
 

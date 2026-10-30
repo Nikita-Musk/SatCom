@@ -57,7 +57,8 @@ def _variant(request: BudgetRequest, target: str, value: float) -> BudgetRequest
         if data["satellite"]["transponder"].get("carriers") is None:
             data["satellite"]["transponder"]["carriers"] = 1
     elif target == "availability":
-        data["availability"].update(overall_pct=value, uplink_pct=None)
+        # ищется общая доступность: доли обеих линий снимаются, иначе они задавали бы её сами
+        data["availability"].update(overall_pct=value, uplink_pct=None, downlink_pct=None)
     return BudgetRequest.model_validate(data)
 
 

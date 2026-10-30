@@ -168,9 +168,10 @@ class SqlAlchemyPlaceCatalog:
             scope = scope.where(PlaceRow.country_iso == country_iso.upper())
         if typed_country is not None and normalize_name(typed_country):
             wanted = [c.iso for c in self.countries() if country_matches(c, typed_country)]
-            if not wanted:
-                return []
-            scope = scope.where(PlaceRow.country_iso.in_(wanted))
+            if wanted:
+                scope = scope.where(PlaceRow.country_iso.in_(wanted))
+            else:  # после запятой не страна, а часть названия («Washington, D.C.»): ищется весь текст
+                needle = normalize_name(query)
         # сначала названия, которые с запроса начинаются (английское — начало ключа, русское — после пробела), затем
         # остальные вхождения; в каждой группе — крупные города, окончательный порядок задаёт _rank
         starts = or_(PlaceRow.search_key.startswith(needle, autoescape=True), PlaceRow.search_key.contains(f" {needle}", autoescape=True))
