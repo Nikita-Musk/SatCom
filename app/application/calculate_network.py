@@ -531,11 +531,17 @@ class CalculateNetwork:
         self._use_case = use_case
 
     def execute(self, request: NetworkRequest) -> NetworkResponse:
-        calculation = _Calculation(self._use_case, request)
+        calculation: _Calculation
+        if request.topology == "star":
+            from app.application.calculate_star import _StarCalculation
+
+            calculation = _StarCalculation(self._use_case, request)
+        else:
+            calculation = _Calculation(self._use_case, request)
         if request.task == "fill_transponder":
             point, _ = calculation.fill()
         else:
-            point = calculation.plan([link.carrier.information_rate_mbps or 0.0 for link in request.links])
+            point = calculation.plan([link.carrier.information_rate_mbps or 0.0 for link in calculation.links])
         return calculation.response(point)
 
 

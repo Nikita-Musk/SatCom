@@ -7,7 +7,7 @@ Conventions (ITU/SatMaster style):
     total input back-off of the transponder by the same amount as its output back-off per carrier
     differs from the total output back-off (linear operating region);
   * interference is given as a density at saturation (Csat/Io, dB·Hz) and scaled by the carrier's back-off.
-Formulas and their numerical verification: .claude/reference/satmaster_report_analysis.md
+Formulas and their numerical verification: .kimi/reference/satmaster_report_analysis.md
 """
 import math
 

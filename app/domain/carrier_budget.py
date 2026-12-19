@@ -3,7 +3,7 @@ End-to-end carrier budget through a transponder — the "SatMaster-style" link b
 
 A carrier is sent from one earth station to the satellite and received by another. The result is
 calculated for three situations: clear sky, rain on the uplink only and rain on the downlink only.
-Formulas and their numerical verification: .claude/reference/satmaster_report_analysis.md
+Formulas and their numerical verification: .kimi/reference/satmaster_report_analysis.md
 """
 import math
 from dataclasses import dataclass, replace

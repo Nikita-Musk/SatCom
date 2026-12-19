@@ -257,7 +257,7 @@ class TestTheApi:
             (lambda d: d["links"][0]["carrier"].pop("information_rate_mbps"), "needs an information rate"),
             (lambda d: d["links"][0]["carrier"].update(modulation="QPSK"), "together"),
             (lambda d: d.update(availability={}), "availability"),
-            (lambda d: d.update(topology="star"), "point_to_point"),
+            (lambda d: d.update(topology="star"), "hub"),
         ],
     )
     def test_a_wrong_network_is_refused_with_the_reason(self, client, change, text):

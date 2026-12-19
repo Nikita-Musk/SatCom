@@ -2,7 +2,7 @@
 A transponder shared by several carriers (FDMA / MCPC): the operating point is set by the bandwidth share and the
 intermodulation, not by the modulation of one carrier.
 
-What is physics and what is a typical value (the full logic: .claude/reference/transponder_operating_point.md):
+What is physics and what is a typical value (the full logic: .kimi/reference/transponder_operating_point.md):
   * The operating point without IBO/OBO from the user is the one of the methodology, as in SatMaster: a carrier sharing the
     transponder works at OBO 3 dB (SHARED_TRANSPONDER_OBO_DB) with the IBO from the amplifier curve, a lone carrier at the
     point its modulation allows (single_carrier.py). Fitting the point to the link (the carrier's share of the power equals

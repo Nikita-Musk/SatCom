@@ -42,12 +42,16 @@ def _site(station: NetworkStationParams, frequency_ghz: float) -> StationSitePar
 
 
 def _carrier(carrier: NetworkCarrierParams, modcod: tuple[str, str], information_rate_mbps: float | None) -> CarrierParams:
+    symbol_rate = carrier.symbol_rate_msps if information_rate_mbps is None else None
+    occupied_bandwidth = carrier.occupied_bandwidth_mhz if information_rate_mbps is None else None
     return CarrierParams(
         modem_id=carrier.modem_id,
         standard=carrier.standard,
         modulation=modcod[0],
         fec_rate=modcod[1],
         information_rate_mbps=information_rate_mbps,
+        symbol_rate_msps=symbol_rate,
+        occupied_bandwidth_mhz=occupied_bandwidth,
         roll_off=carrier.roll_off,
         spacing_factor=carrier.spacing_factor,
         overhead_pct=carrier.overhead_pct,

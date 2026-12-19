@@ -19,8 +19,9 @@ from app.schemas.budget import (
     ValidityNoteDto,
 )
 
-Topology = Literal["point_to_point"]
+Topology = Literal["point_to_point", "star"]
 Task = Literal["rates_given", "fill_transponder"]
+OutboundMode = Literal["CCM", "ACM"]
 
 
 class NetworkStationParams(BaseModel):
@@ -81,6 +82,8 @@ class NetworkCarrierParams(BaseModel):
     modulation: str | None = Field(None, description="AUTO (with fec_rate empty): the balanced ModCod of the standard or the modem")
     fec_rate: str | None = None
     information_rate_mbps: float | None = Field(None, gt=0, description="Useful bit rate, Mbit/s; required for the task `rates_given`")
+    symbol_rate_msps: float | None = Field(None, gt=0, description="Symbol rate, Msym/s; star outbound, especially ACM")
+    occupied_bandwidth_mhz: float | None = Field(None, gt=0, description="Occupied bandwidth, MHz; alternative to the symbol rate")
     roll_off: float | None = Field(None, ge=0, le=1, description="AUTO: 0.20; DVB-S2X (and many modems) also 0.15, 0.10, 0.05")
     spacing_factor: float | None = Field(None, gt=0)
     overhead_pct: float | None = Field(None, ge=0)
@@ -95,6 +98,9 @@ class NetworkCarrierParams(BaseModel):
     def _modcod_both_or_none(self) -> "NetworkCarrierParams":
         if (self.modulation is None) != (self.fec_rate is None):
             raise ValueError("Give modulation and fec_rate together, or neither of them (AUTO)")
+        rates = [self.information_rate_mbps, self.symbol_rate_msps, self.occupied_bandwidth_mhz]
+        if sum(rate is not None for rate in rates) > 1:
+            raise ValueError("Give at most one of information_rate_mbps, symbol_rate_msps, occupied_bandwidth_mhz")
         return self
 
 
@@ -108,6 +114,7 @@ class NetworkLinkParams(BaseModel):
         None, ge=95, le=99.99, description="Overall availability of this direction; omitted: the one of the network"
     )
     weight: float = Field(1.0, gt=0, description="Task `fill_transponder`: relative share of this direction in the information rate")
+    mode: OutboundMode = Field("CCM", description="Star outbound: constant ModCod (CCM) or adaptive per remote (ACM)")
 
 
 class NetworkRequest(BaseModel):
@@ -120,6 +127,7 @@ class NetworkRequest(BaseModel):
         ),
     )
     satellite: SatelliteBudgetParams
+    hub: str | None = Field(None, description="Name of the HUB station; required for the star topology")
     free_bandwidth_mhz: float | None = Field(
         None,
         gt=0,
@@ -129,8 +137,8 @@ class NetworkRequest(BaseModel):
             "used up by the carriers of the two directions together (one may take more band, the other more power)"
         ),
     )
-    stations: list[NetworkStationParams] = Field(..., min_length=2, max_length=2)
-    links: list[NetworkLinkParams] = Field(..., min_length=1, max_length=2)
+    stations: list[NetworkStationParams] = Field(..., min_length=2, max_length=33)
+    links: list[NetworkLinkParams] = Field(..., min_length=1, max_length=33)
     availability: AvailabilityParams = Field(default_factory=AvailabilityParams)
     adjacent_satellites: list[AdjacentSatelliteParams] = Field(default_factory=list)
     antenna_pattern: Literal["ITU-R S.580-6", "ITU-R S.465-6"] | None = None
@@ -144,9 +152,12 @@ class NetworkRequest(BaseModel):
         names = [s.name for s in self.stations]
         if len(set(names)) != len(names):
             raise ValueError("Station names must be unique")
+        if self.topology == "point_to_point" and (len(self.stations) != 2 or len(self.links) > 2):
+            raise ValueError("A point-to-point network has two stations and at most two directions")
         for link in self.links:
             for end in (link.source, link.destination):
-                if end not in names:
+                broadcast = self.topology == "star" and link.destination == "*" and end == "*"
+                if not broadcast and end not in names:
                     raise ValueError(f"The link {link.source} → {link.destination} names a station that does not exist: '{end}'")
             if link.source == link.destination:
                 raise ValueError("A link needs two different stations")
@@ -157,8 +168,36 @@ class NetworkRequest(BaseModel):
             overall = link.availability_pct if link.availability_pct is not None else self.availability.overall_pct
             if overall is None:
                 raise ValueError("Give the availability of the network or of every direction")
-            if self.task == "rates_given" and link.carrier.information_rate_mbps is None:
+            acm_outbound = self.topology == "star" and link.destination == "*" and link.mode == "ACM"
+            if self.task == "rates_given" and link.carrier.information_rate_mbps is None and not acm_outbound:
                 raise ValueError(f"The direction {link.source} → {link.destination} needs an information rate (task rates_given)")
+        return self
+
+    @model_validator(mode="after")
+    def _consistent_star(self) -> "NetworkRequest":
+        if self.topology != "star":
+            if self.hub is not None:
+                raise ValueError("The hub is used only by the star topology")
+            return self
+        if self.hub is None or self.hub not in {station.name for station in self.stations}:
+            raise ValueError("The star topology needs the name of an existing hub station")
+        if self.task == "fill_transponder":
+            raise ValueError("The task fill_transponder is not available for the star topology yet")
+        outbound = [link for link in self.links if link.source == self.hub and link.destination == "*"]
+        if len(outbound) != 1:
+            raise ValueError("The star needs exactly one outbound link: hub → *")
+        for link in self.links:
+            if link is outbound[0]:
+                continue
+            if link.destination != self.hub or link.source == self.hub:
+                raise ValueError("In a star every inbound link goes remote → hub; remote-to-remote links are not allowed")
+            if link.mode != "CCM":
+                raise ValueError("ACM is available only for the star outbound")
+            if link.carrier.symbol_rate_msps is not None or link.carrier.occupied_bandwidth_mhz is not None:
+                raise ValueError("Symbol rate and occupied bandwidth are available only for the star outbound")
+        carrier = outbound[0].carrier
+        if outbound[0].mode == "ACM" and carrier.symbol_rate_msps is None and carrier.occupied_bandwidth_mhz is None:
+            raise ValueError("The ACM outbound needs a symbol rate or an occupied bandwidth")
         return self
 
 
@@ -228,6 +267,24 @@ class BucSummary(BaseModel):
     max_station: str = Field(description="The station that needs it")
 
 
+class StarAcmRow(BaseModel):
+    """ModCod choices of one remote on the shared ACM outbound."""
+
+    station: str
+    peak_modcod: str
+    guaranteed_modcod: str
+    peak_efficiency_bps_hz: float
+    guaranteed_efficiency_bps_hz: float
+    clear_cni_db: float = Field(description="Available net Es/(N0+I0) in clear sky, dB")
+    availability_cni_db: float = Field(description="Available net Es/(N0+I0) in the worst rain case, dB")
+
+
+class StarAcm(BaseModel):
+    rows: list[StarAcmRow]
+    throughput_mbps: float = Field(description="Symbol rate times the mean guaranteed spectral efficiency of the remotes")
+    symbol_rate_msps: float
+
+
 class NetworkResponse(BaseModel):
     topology: Topology
     task: Task
@@ -235,6 +292,7 @@ class NetworkResponse(BaseModel):
     transponder: TransponderTotals
     buc: BucSummary
     links: list[BudgetResponse] = Field(description="The full budget of every carrier, in the order of the rows")
+    acm: StarAcm | None = Field(None, description="Per-remote ModCods and throughput of the star ACM outbound")
     notes: list[str] = Field(default_factory=list, description="What the program decided (ModCods, operating point, scaling of the rates)")
     validity: list[ValidityNoteDto] = Field(default_factory=list)
     network_works: bool = Field(description="Every direction closes and the carriers fit into the transponder")

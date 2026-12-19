@@ -7,7 +7,7 @@ Sidelobe envelopes (all gains in dBi, off-axis angle phi in degrees):
   S.731-1  — cross-polarized pattern
 Inside phi_min the main lobe is modelled as in S.1428-1:
   G = Gmax − 2.5e-3·(D·phi/λ)²,  not lower than the envelope value at phi_min.
-Formulas and sources: .claude/reference/itu_antenna_patterns.md
+Formulas and sources: .kimi/reference/itu_antenna_patterns.md
 """
 import math
 from collections.abc import Callable
