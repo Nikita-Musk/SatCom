@@ -52,9 +52,25 @@ poetry run python -m app.infrastructure.modem_import data/modems/uhp-200.json
 ```bash
 poetry run pytest          # тесты + покрытие
 poetry run ruff check .    # линтер
-poetry run mypy               # типы (strict)
+poetry run mypy            # типы (strict)
 cd frontend && npm test && npm run build && npm run lint
 ```
+
+Те же проверки гоняются в CI (`.github/workflows/ci.yml`) на каждый push и pull request.
+
+Установить git-хуки (ruff + mypy перед каждым коммитом):
+
+```bash
+poetry install --with dev
+poetry run pre-commit install
+```
+
+## Эксплуатация
+
+- `GET /health` — версия приложения и доступность БД (`status: ok/degraded`).
+- Логи — на stdout, уровень задаётся `LOG_LEVEL` (по умолчанию INFO).
+- Версия приложения — `app/version.py` (синхронно с `pyproject.toml`), отдаётся в `/health` и в заголовке `/docs`.
+- Источники всех формул — `docs/formulas.md` и docstring'и модулей.
 
 ## API
 

@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from app.infrastructure.db.repository import SqlAlchemyModemRepository
 from app.infrastructure.db.session import get_session
 from app.main import app
+from app.version import __version__
 
 
 @pytest.fixture
@@ -17,7 +18,7 @@ class TestHealth:
     def test_health(self, client):
         response = client.get("/health")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
+        assert response.json() == {"status": "ok", "version": __version__, "database": "ok"}
 
 
 class TestModCodsEndpoint:

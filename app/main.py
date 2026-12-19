@@ -1,5 +1,9 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.analysis import router as analysis_router
 from app.api.v1.budget import router as budget_router
@@ -9,8 +13,15 @@ from app.api.v1.modems import router as modems_router
 from app.api.v1.network import router as network_router
 from app.api.v1.satmaster import router as satmaster_router
 from app.api.v1.scenarios import router as scenarios_router
+from app.infrastructure.db.session import get_engine
+from app.logging_config import configure_logging
+from app.version import __version__
 
-app = FastAPI(title="SatCom API", version="0.1.0")
+logger = logging.getLogger(__name__)
+
+configure_logging()
+
+app = FastAPI(title="SatCom API", version=__version__)
 
 # Dev-сервер фронтенда (Vite)
 app.add_middleware(
@@ -36,8 +47,20 @@ def root() -> dict[str, str]:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, object]:
+    """Liveness/readiness: версия приложения и доступность БД."""
+    db_ok = True
+    try:
+        with get_engine().connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        db_ok = False
+        logger.exception("Health check: database is unreachable")
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "version": __version__,
+        "database": "ok" if db_ok else "unavailable",
+    }
 
 
 @app.get("/satellites")
