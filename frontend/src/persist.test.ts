@@ -30,13 +30,15 @@ describe('a stored form over the defaults', () => {
     expect(mergeDefaults(defaultBudgetForm, [1, 2])).toEqual(defaultBudgetForm)
   })
 
-  it('keeps the stored neighbours and the two stations of a network', () => {
+  it('keeps the stored neighbours and the stations of a network, any number of them', () => {
     const neighbour = { longitude: '45E', name: 'N', power_offset_db: '', bandwidth_mhz: '', center_offset_mhz: '', orthogonal: true }
     expect(mergeDefaults(defaultBudgetForm, { ...defaultBudgetForm, neighbours: [neighbour] }).neighbours).toEqual([neighbour])
     const stations = defaultNetworkForm.stations.map((s, i) => ({ ...s, name: `S${i}` }))
     expect(mergeDefaults(defaultNetworkForm, { ...defaultNetworkForm, stations }).stations.map((s) => s.name)).toEqual(['S0', 'S1'])
-    // три станции вместо двух — форма не той версии: остаются значения по умолчанию
-    expect(mergeDefaults(defaultNetworkForm, { ...defaultNetworkForm, stations: [...stations, stations[0]] }).stations).toEqual(defaultNetworkForm.stations)
+    // звезда: три и более станций — сохранённые remotes подставляются по образцу первой
+    const three = mergeDefaults(defaultNetworkForm, { ...defaultNetworkForm, stations: [...stations, stations[0]] }).stations
+    expect(three.map((s) => s.name)).toEqual(['S0', 'S1', 'S0'])
+    expect(three[2].tx_frequency_ghz).toBe(stations[0].tx_frequency_ghz)
   })
 })
 

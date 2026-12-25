@@ -1,7 +1,7 @@
-import { useState, type MouseEvent } from 'react'
+import { useId, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { describeCoordinate, parseCoordinate, type Axis } from './coordinates'
 
-/** Значок «?»: подробное пояснение открывается по клику, чтобы под полем оставалась одна короткая строка. */
+/** Значок «?»: подробное пояснение открывается по клику; короткая подсказка AUTO живёт в тултипе по наведению. */
 export function Info({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
   // кнопка внутри <label>: клик не должен переключать галочку или фокусировать поле
@@ -24,10 +24,19 @@ export function Info({ text }: { text: string }) {
   )
 }
 
-/** Подпись поля: звёздочка у обязательных. Необязательные при пустом значении считаются автоматически (AUTO). */
-function FieldLabel({ label, unit, required, info }: { label: string; unit?: string; required?: boolean; info?: string }) {
+/** Короткая подсказка AUTO: скрыта, всплывает при наведении на поле или фокусе в нём. */
+function HintTip({ id, text }: { id: string; text: string }) {
   return (
-    <span className="field-label">
+    <span id={id} className="hint-tip" role="tooltip">
+      {text}
+    </span>
+  )
+}
+
+/** Подпись поля: звёздочка у обязательных. Необязательные при пустом значении считаются автоматически (AUTO). */
+function FieldLabel({ id, label, unit, required, info }: { id?: string; label: string; unit?: string; required?: boolean; info?: string }) {
+  return (
+    <span className="field-label" id={id}>
       {label}
       {unit && <span className="unit">, {unit}</span>}
       {required && (
@@ -38,6 +47,21 @@ function FieldLabel({ label, unit, required, info }: { label: string; unit?: str
       {info && <Info text={info} />}
     </span>
   )
+}
+
+/** Aria-связи подписи и тултипа с контролом; Escape прячет тултип без смены фокуса, уход указателя возвращает его. */
+function useFieldA11y(hint: string | undefined) {
+  const id = useId()
+  const [dismissed, setDismissed] = useState(false)
+  return {
+    labelId: `${id}-label`,
+    tipId: hint ? `${id}-tip` : undefined,
+    dismissed,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDismissed(true)
+    },
+    onPointerLeave: () => setDismissed(false),
+  }
 }
 
 interface NumberFieldProps {
@@ -55,9 +79,10 @@ interface NumberFieldProps {
 /** Числовое поле. Значение хранится строкой, чтобы можно было спокойно печатать "1." и "-". */
 export function NumberField({ label, unit, value, onChange, hint, info, required }: NumberFieldProps) {
   const missing = required && value.trim() === ''
+  const a11y = useFieldA11y(hint)
   return (
-    <label className="field">
-      <FieldLabel label={label} unit={unit} required={required} info={info} />
+    <label className="field" data-tip-off={a11y.dismissed || undefined} onKeyDown={a11y.onKeyDown} onPointerLeave={a11y.onPointerLeave}>
+      <FieldLabel id={a11y.labelId} label={label} unit={unit} required={required} info={info} />
       <input
         type="text"
         inputMode="decimal"
@@ -65,10 +90,12 @@ export function NumberField({ label, unit, value, onChange, hint, info, required
         placeholder={required ? '' : 'AUTO'}
         aria-invalid={missing || undefined}
         aria-required={required || undefined}
+        aria-labelledby={a11y.labelId}
+        aria-describedby={a11y.tipId}
         onChange={(e) => onChange(e.target.value)}
       />
       {missing && <span className="hint hint-error">Обязательное поле</span>}
-      {hint && <span className="hint">{hint}</span>}
+      {hint && a11y.tipId && <HintTip id={a11y.tipId} text={hint} />}
     </label>
   )
 }
@@ -120,10 +147,17 @@ export function ChoiceField({
   hint?: string
   info?: string
 }) {
+  const a11y = useFieldA11y(hint)
   return (
-    <label className="field">
-      <FieldLabel label={label} required={required} info={info} />
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-required={required || undefined}>
+    <label className="field" data-tip-off={a11y.dismissed || undefined} onKeyDown={a11y.onKeyDown} onPointerLeave={a11y.onPointerLeave}>
+      <FieldLabel id={a11y.labelId} label={label} required={required} info={info} />
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-required={required || undefined}
+        aria-labelledby={a11y.labelId}
+        aria-describedby={a11y.tipId}
+      >
         {autoLabel !== undefined && <option value="">{autoLabel}</option>}
         {choices.map(([v, text]) => (
           <option key={v} value={v}>
@@ -131,7 +165,7 @@ export function ChoiceField({
           </option>
         ))}
       </select>
-      {hint && <span className="hint">{hint}</span>}
+      {hint && a11y.tipId && <HintTip id={a11y.tipId} text={hint} />}
     </label>
   )
 }
@@ -144,12 +178,13 @@ interface CoordinateFieldProps {
   required?: boolean
 }
 
-/** Координата с буквой полушария: 60W, 32N, 55°45'N. Под полем показывается, как значение понято. */
+/** Координата с буквой полушария: 60W, 32N, 55°45'N. Как значение понято, видно в тултипе по наведению. */
 export function CoordinateField({ label, axis, value, onChange, required }: CoordinateFieldProps) {
   const parsed = parseCoordinate(value, axis)
+  const a11y = useFieldA11y(parsed.ok ? describeCoordinate(parsed.value, axis) : undefined)
   return (
-    <label className="field">
-      <FieldLabel label={label} required={required} />
+    <label className="field" data-tip-off={a11y.dismissed || undefined} onKeyDown={a11y.onKeyDown} onPointerLeave={a11y.onPointerLeave}>
+      <FieldLabel id={a11y.labelId} label={label} required={required} />
       <input
         type="text"
         value={value}
@@ -157,9 +192,11 @@ export function CoordinateField({ label, axis, value, onChange, required }: Coor
         placeholder={axis === 'lat' ? '55.75N' : '37.62E'}
         aria-invalid={!parsed.ok}
         aria-required={required || undefined}
+        aria-labelledby={a11y.labelId}
+        aria-describedby={a11y.tipId}
       />
       {parsed.ok ? (
-        <span className="hint">{describeCoordinate(parsed.value, axis)}</span>
+        a11y.tipId && <HintTip id={a11y.tipId} text={describeCoordinate(parsed.value, axis)} />
       ) : (
         <span className="hint hint-error">{parsed.error}</span>
       )}
@@ -204,9 +241,19 @@ export function RadioField({
   hint?: string
   info?: string
 }) {
+  const a11y = useFieldA11y(hint)
   return (
-    <div className="field radio-field" role="radiogroup" aria-required={required || undefined}>
-      <FieldLabel label={label} required={required} info={info} />
+    <div
+      className="field radio-field"
+      role="radiogroup"
+      aria-required={required || undefined}
+      aria-labelledby={a11y.labelId}
+      aria-describedby={a11y.tipId}
+      data-tip-off={a11y.dismissed || undefined}
+      onKeyDown={a11y.onKeyDown}
+      onPointerLeave={a11y.onPointerLeave}
+    >
+      <FieldLabel id={a11y.labelId} label={label} required={required} info={info} />
       <div className="radio-row">
         {choices.map(([v, text]) => (
           <label key={v} className={`radio-option${value === v ? ' selected' : ''}`}>
@@ -215,7 +262,7 @@ export function RadioField({
           </label>
         ))}
       </div>
-      {hint && <span className="hint">{hint}</span>}
+      {hint && a11y.tipId && <HintTip id={a11y.tipId} text={hint} />}
     </div>
   )
 }

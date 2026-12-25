@@ -14,11 +14,13 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
  */
 export function mergeDefaults<T>(defaults: T, stored: unknown): T {
   if (Array.isArray(defaults)) {
-    if (!Array.isArray(stored)) return defaults
-    // массив фиксированной длины (две станции сети) остаётся той же длины; элементы дополняются по образцу
+    if (!Array.isArray(stored) || stored.length === 0) return defaults
     const template = defaults[0]
-    const items = stored.map((item, i) => (template === undefined ? item : mergeDefaults(defaults[i] ?? template, item)))
-    return (defaults.length > 0 && items.length !== defaults.length ? defaults : items) as T
+    // пустой массив по умолчанию (например соседи): хранимое берём как есть
+    if (template === undefined) return stored as T
+    // элементы дополняются по образцу; длина хранится (станций и направлений звезды — любое число)
+    const source = stored.length > 32 ? stored.slice(0, 32) : stored
+    return source.map((item, i) => mergeDefaults(defaults[i] ?? template, item)) as T
   }
   if (isPlainObject(defaults)) {
     if (!isPlainObject(stored)) return defaults

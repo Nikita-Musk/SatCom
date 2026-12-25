@@ -1,7 +1,9 @@
 import type { BudgetResponse, ValidityNote } from './budgetTypes'
 
 export type NetworkTask = 'rates_given' | 'fill_transponder'
-export type Topology = 'point_to_point'
+export type Topology = 'point_to_point' | 'star' | 'cnc' | 'mesh'
+export type OutboundMode = 'CCM' | 'ACM'
+export type MeshMode = 'one_hop' | 'via_hub'
 
 export interface NetworkStationParams {
   name: string
@@ -27,6 +29,8 @@ export interface NetworkCarrierParams {
   modulation?: string
   fec_rate?: string
   information_rate_mbps?: number
+  symbol_rate_msps?: number
+  occupied_bandwidth_mhz?: number
   roll_off?: number
 }
 
@@ -36,6 +40,8 @@ export interface NetworkLinkParams {
   carrier: NetworkCarrierParams
   availability_pct?: number
   weight?: number
+  /** Star outbound only: one constant ModCod (CCM) or adaptive per remote (ACM). */
+  mode?: OutboundMode
 }
 
 export interface NetworkRequest {
@@ -53,6 +59,9 @@ export interface NetworkRequest {
     }
   }
   free_bandwidth_mhz?: number
+  /** Star topology and mesh via the HUB: the name of the HUB station. */
+  hub?: string
+  mesh_mode?: MeshMode
   stations: NetworkStationParams[]
   links: NetworkLinkParams[]
   availability: { overall_pct?: number }
@@ -109,6 +118,62 @@ export interface BucSummary {
   max_station: string
 }
 
+/** ModCod choices of one remote on the shared ACM outbound. */
+export interface StarAcmRow {
+  station: string
+  peak_modcod: string
+  guaranteed_modcod: string
+  peak_efficiency_bps_hz: number
+  guaranteed_efficiency_bps_hz: number
+  clear_cni_db: number
+  availability_cni_db: number
+}
+
+/** Per-remote ModCods and throughput of the star ACM outbound; null for CCM. */
+export interface StarAcm {
+  rows: StarAcmRow[]
+  throughput_mbps: number
+  symbol_rate_msps: number
+}
+
+/** One communicating pair of the mesh: the worst of its hops, their product availability and summed delay. */
+export interface MeshPair {
+  source: string
+  destination: string
+  direction: string
+  hops: string[]
+  margin_db: number
+  availability_pct: number
+  delay_ms: number
+  information_rate_mbps: number
+  link_works: boolean
+}
+
+export interface MeshSummary {
+  mode: MeshMode
+  pairs: MeshPair[]
+  worst_pair: string
+  simultaneous_carriers: number
+}
+
+/** One direction of the CnC pair: the level ratio, the degradation and the margins with and without CnC. */
+export interface CncDirection {
+  direction: string
+  level_ratio_db: number
+  degradation_db: number
+  margin_db: number
+  margin_plain_db: number
+}
+
+/** The CnC pair against the plain duplex: the same two carriers without CnC, in parallel. */
+export interface CncSummary {
+  directions: CncDirection[]
+  duplex_bandwidth_mhz: number
+  cnc_bandwidth_mhz: number
+  bandwidth_saving_mhz: number
+  bandwidth_saving_pct: number
+}
+
 export interface NetworkResponse {
   topology: Topology
   task: NetworkTask
@@ -116,6 +181,9 @@ export interface NetworkResponse {
   transponder: TransponderTotals
   buc: BucSummary
   links: BudgetResponse[]
+  acm?: StarAcm | null
+  cnc?: CncSummary | null
+  mesh?: MeshSummary | null
   notes: string[]
   validity: ValidityNote[]
   network_works: boolean

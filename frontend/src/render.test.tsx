@@ -7,9 +7,14 @@ import { BudgetPage } from './BudgetPage'
 import { SensitivityView } from './SensitivityView'
 import { NetworkPage } from './NetworkPage'
 import { NetworkReport } from './NetworkReport'
-import { defaultNetworkForm } from './networkForm'
+import { defaultNetworkForm, emptyLink, emptyStation, type NetworkForm } from './networkForm'
 import type { NetworkResponse } from './networkTypes'
 import networkResponse from './fixtures/network-response.json'
+import starCcmResponse from './fixtures/network-star-ccm-response.json'
+import starAcmResponse from './fixtures/network-star-acm-response.json'
+import meshResponse from './fixtures/network-mesh-response.json'
+import meshViaHubResponse from './fixtures/network-mesh-via-hub-response.json'
+import cncResponse from './fixtures/network-cnc-response.json'
 import { BudgetReportView } from './BudgetReportView'
 import { defaultBudgetForm, toBudgetRequest, type BudgetForm } from './budgetForm'
 import type { BudgetResponse, SatmasterCompareResult } from './budgetTypes'
@@ -18,7 +23,7 @@ import { Chart } from './Chart'
 import budgetResponse from './fixtures/budget-response.json'
 import { CompareReport, SatmasterCompare } from './SatmasterCompare'
 import { Scenarios } from './Scenarios'
-import { CheckboxField, NumberField } from './Field'
+import { CheckboxField, CoordinateField, NumberField } from './Field'
 import budgetSolution from './fixtures/budget-solution.json'
 import satmasterCompare from './fixtures/satmaster-compare.json'
 
@@ -872,13 +877,200 @@ describe('the network report', () => {
   })
 })
 
+describe('the star network page', () => {
+  const starForm: NetworkForm = {
+    ...defaultNetworkForm,
+    topology: 'star',
+    hub: 'HUB',
+    stations: [
+      emptyStation({ name: 'HUB', latitude: '5.0N', longitude: '35.0E', antenna_diameter_m: '3.7', station_type: 'HUB' }),
+      emptyStation({ name: 'VSAT-1', latitude: '6.0N', longitude: '37.0E', antenna_diameter_m: '0.9' }),
+      emptyStation({ name: 'VSAT-2', latitude: '8.0N', longitude: '40.0E', antenna_diameter_m: '0.75' }),
+    ],
+    links: [emptyLink({ rate_mbps: '4' }), emptyLink({ rate_mbps: '2' }), emptyLink({ rate_mbps: '2' })],
+  }
+  const page = (form: NetworkForm) => text(renderToString(<NetworkPage form={form} onFormChange={noop} response={null} onResponse={noop} />))
+
+  it('is a form with the HUB, two remotes, the shared outbound and one SCPC inbound per remote', () => {
+    const html = page(starForm)
+    for (const part of ['HUB (центр звезды): HUB', 'Remote 1: VSAT-1', 'Remote 2: VSAT-2', 'Направление HUB → * (outbound, общая несущая)', 'Направление VSAT-1 → HUB (inbound, SCPC)', 'Направление VSAT-2 → HUB (inbound, SCPC)', 'CCM — один ModCod', 'ACM — ModCod выбирается', '+ Добавить remote']) {
+      expect(html, part).toContain(part)
+    }
+    // the hub is chosen from the station names
+    expect(html).toContain('<option value="HUB" selected="">HUB</option>')
+    // one city search per station: HUB + two remotes
+    expect(html.match(/Поиск города/g)?.length).toBe(3)
+  })
+
+  it('offers the information rate of the shared carrier in the CCM mode', () => {
+    const html = page(starForm)
+    const outbound = html.slice(html.indexOf('HUB → * (outbound'), html.indexOf('Направление VSAT-1 → HUB'))
+    expect(outbound).toContain('Информационная скорость')
+    expect(outbound).not.toContain('Символьная скорость')
+    // the inbound directions keep their own information rates
+    expect(html).toContain('Направление VSAT-1 → HUB (inbound, SCPC)')
+  })
+
+  it('asks for the symbol rate or the occupied bandwidth instead of the rate in the ACM mode', () => {
+    const acm = page({ ...starForm, links: [{ ...starForm.links[0], mode: 'ACM', rate_mbps: '', symbol_rate_msps: '8' }, starForm.links[1], starForm.links[2]] })
+    const outbound = acm.slice(acm.indexOf('HUB → * (outbound'), acm.indexOf('Направление VSAT-1 → HUB'))
+    expect(outbound).toContain('Символьная скорость')
+    expect(outbound).toContain('Занимаемая полоса')
+    expect(outbound).not.toContain('Информационная скорость')
+  })
+})
+
+describe('the star network report', () => {
+  const ccm = starCcmResponse as NetworkResponse
+  const acm = starAcmResponse as NetworkResponse
+
+  it('shows the shared outbound per remote and the SCPC inbounds as ordinary direction rows', () => {
+    const html = text(renderToString(<NetworkReport response={ccm} />))
+    for (const direction of ['HUB → VSAT-1', 'HUB → VSAT-2', 'VSAT-1 → HUB', 'VSAT-2 → HUB']) {
+      expect(html, direction).toContain(direction)
+    }
+    expect(html).toContain('Full budget: HUB → VSAT-2')
+    // CCM: one AUTO ModCod closes every remote, no ACM table
+    expect(html).not.toContain('ACM outbound')
+  })
+
+  it('shows the peak and guaranteed ModCods and the throughput of the ACM outbound', () => {
+    const html = text(renderToString(<NetworkReport response={acm} />))
+    for (const header of ['ACM outbound', 'Peak ModCod (clear sky)', 'Guaranteed ModCod (worst rain)', 'Peak efficiency, bit/s/Hz', 'Clear Es/(N0+I0), dB']) {
+      expect(html, header).toContain(header)
+    }
+    expect(html).toContain('QPSK 1/2')
+    expect(html).toContain('QPSK 1/4')
+    expect(html).toContain('8.000 Msym/s')
+    expect(html).toContain('3.922')
+    expect(html).toContain('VSAT-2')
+  })
+})
+
+describe('the mesh network page and report', () => {
+  const stations = [
+    emptyStation({ name: 'HUB', latitude: '5.0N', longitude: '35.0E', antenna_diameter_m: '3.7', station_type: 'HUB' }),
+    emptyStation({ name: 'R1', latitude: '6.0N', longitude: '37.0E', antenna_diameter_m: '0.9' }),
+    emptyStation({ name: 'R2', latitude: '8.0N', longitude: '40.0E', antenna_diameter_m: '0.75' }),
+  ]
+  const base: NetworkForm = {
+    ...defaultNetworkForm,
+    topology: 'mesh',
+    stations,
+    links: [emptyLink({ rate_mbps: '2', source: 'R1', destination: 'R2' })],
+  }
+  const page = (form: NetworkForm) => text(renderToString(<NetworkPage form={form} onFormChange={noop} response={null} onResponse={noop} />))
+
+  it('the topology selector offers mesh and the one-hop form has stations and a pair', () => {
+    expect(page(defaultNetworkForm)).toContain('Mesh: пары удалённых станций')
+    const html = page(base)
+    for (const part of ['Режим mesh', 'Один хоп: прямая несущая i → j', 'Через HUB: i → HUB и HUB → j', 'Пара R1 → R2', 'От станции (передатчик)', 'К станции (приёмник)', '+ Добавить станцию', '+ Добавить пару']) {
+      expect(html, part).toContain(part)
+    }
+    expect(html).not.toContain('HUB (ретранслятор mesh)')
+  })
+
+  it('the via_hub form has the relay HUB selector and pairs between the remotes', () => {
+    const html = page({ ...base, mesh_mode: 'via_hub', hub: 'HUB' })
+    expect(html).toContain('HUB (ретранслятор mesh)')
+    expect(html).toContain('<option value="HUB" selected="">HUB</option>')
+    expect(html).toContain('HUB (ретранслятор): HUB')
+    expect(html).toContain('Remote: R1')
+    expect(html).toContain('Remote: R2')
+  })
+
+  it('the one-hop report shows the pairs, the worst pair, K and the margin matrix', () => {
+    const html = text(renderToString(<NetworkReport response={meshResponse as NetworkResponse} />))
+    expect(html).toContain('Margin matrix, dB')
+    expect(html).toContain(`Worst pair: <strong>${(meshResponse as NetworkResponse).mesh?.worst_pair}</strong>`)
+    expect(html).toContain('simultaneous carriers K = 3')
+    expect(html).toContain('VSAT-1 → VSAT-2')
+  })
+
+  it('the via_hub report shows the hops, delay and availability of every pair', () => {
+    const response = meshViaHubResponse as NetworkResponse
+    const html = text(renderToString(<NetworkReport response={response} />))
+    expect(html).not.toContain('Margin matrix, dB')
+    expect(html).toContain('VSAT-1 → VSAT-2')
+    expect(html).toContain('VSAT-1 → HUB, HUB → VSAT-2')
+    expect(html).toContain(response.mesh?.pairs[0].delay_ms.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) ?? '')
+  })
+})
+
+describe('the cnc network page and report', () => {
+  const base: NetworkForm = {
+    ...defaultNetworkForm,
+    topology: 'cnc',
+    stations: [
+      emptyStation({ name: 'A', latitude: '5.0N', longitude: '35.0E', antenna_diameter_m: '1.8', tx_frequency_ghz: '14.2', rx_frequency_ghz: '11.5' }),
+      emptyStation({ name: 'B', latitude: '6.0N', longitude: '37.0E', antenna_diameter_m: '1.5', tx_frequency_ghz: '14.2', rx_frequency_ghz: '11.5' }),
+    ],
+    links: [emptyLink({ rate_mbps: '4' }), emptyLink({ rate_mbps: '2' })],
+  }
+  const page = (form: NetworkForm) => text(renderToString(<NetworkPage form={form} onFormChange={noop} response={null} onResponse={noop} />))
+
+  it('offers CnC in the topology selector and renders two stations and two directions', () => {
+    expect(page(defaultNetworkForm)).toContain('CnC: несущая в несущей')
+    const html = page(base)
+    for (const part of ['Станция A: A', 'Станция B: B', 'Направление A → B (CnC)', 'Направление B → A (CnC)']) {
+      expect(html, part).toContain(part)
+    }
+    expect(html).not.toContain('От станции (передатчик)')
+    expect(html).not.toContain('Режим mesh')
+    expect(html.match(/Поиск города/g)?.length).toBe(2)
+  })
+
+  it('offers adding the reverse direction when only one is given and removing it when both are given', () => {
+    const one = page({ ...base, links: [base.links[0]] })
+    expect(one).toContain('+ Добавить обратное направление (B → A)')
+    expect(one).not.toContain('Направление B → A (CnC)')
+    const two = page(base)
+    expect(two).not.toContain('+ Добавить обратное направление')
+    expect(two).toContain('Удалить')
+  })
+
+  it('the report shows the bandwidth saving and the per-direction ratio, degradation and margins', () => {
+    const response = cncResponse as NetworkResponse
+    expect(response.cnc).toBeTruthy()
+    const html = text(renderToString(<NetworkReport response={response} />))
+    const cnc = response.cnc!
+    const fmt = (v: number, digits = 2) => v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    for (const part of ['Carrier-in-carrier (CnC)', 'Level ratio r, dB', 'Degradation Δ(r), dB', 'Margin with CnC, dB', 'Margin without CnC (same HPA), dB', `${fmt(cnc.bandwidth_saving_mhz)} MHz (${fmt(cnc.bandwidth_saving_pct, 1)} %)`, 'Full budget: A → B', 'Full budget: B → A']) {
+      expect(html, part).toContain(part)
+    }
+    for (const d of cnc.directions) {
+      expect(html).toContain(fmt(d.level_ratio_db))
+      expect(html).toContain(fmt(d.degradation_db, 3))
+    }
+    expect(html).not.toContain('Margin matrix, dB')
+    expect(html).not.toContain('ACM outbound')
+  })
+})
+
 describe('explanations behind the question mark', () => {
-  it('a field keeps a one-line hint and puts the explanation behind a closed "?"', () => {
+  it('a field hint is a hover tooltip and the explanation stays behind a closed "?"', () => {
     const html = text(renderToString(<NumberField label="C/IM" value="" onChange={noop} hint="AUTO: по закону" info="Длинное пояснение закона" />))
-    expect(html).toContain('AUTO: по закону')
+    expect(html).toContain('class="hint-tip" role="tooltip">AUTO: по закону</span>')
+    expect(html).toContain('aria-labelledby=')
+    expect(html).toContain('aria-describedby=')
+    expect(html).not.toContain('<span class="hint">')
     expect(html).toContain('class="info-button"')
     expect(html).toContain('title="Длинное пояснение закона"')
     expect(html).not.toContain('info-pop')
+  })
+
+  it('a missing required value keeps its error visible inline, not in a tooltip', () => {
+    const html = renderToString(<NumberField label="Мощность" value="" onChange={noop} required hint="AUTO: 140" />)
+    expect(html).toContain('<span class="hint hint-error">Обязательное поле</span>')
+    expect(html).toContain('class="hint-tip"')
+  })
+
+  it('a parsed coordinate goes to a tooltip, a parse error stays inline', () => {
+    const good = renderToString(<CoordinateField label="Широта" axis="lat" value="55.75N" onChange={noop} />)
+    expect(good).toContain('class="hint-tip"')
+    expect(good).not.toContain('<span class="hint">')
+    const bad = renderToString(<CoordinateField label="Широта" axis="lat" value="abc" onChange={noop} />)
+    expect(bad).toContain('class="hint hint-error"')
   })
 
   it('a checkbox has a short label and its own "?"', () => {
@@ -887,11 +1079,12 @@ describe('explanations behind the question mark', () => {
     expect(html).toContain('title="Что значит галочка"')
   })
 
-  it('the full form has no paragraph-long hints left under the fields', () => {
+  it('the full form keeps its field hints in hover tooltips, each under 90 characters', () => {
     const html = renderToString(<BudgetGeneralInputs {...props} modems={[]} modcods={[]} />)
-    const hints = [...html.matchAll(/<span class="hint">([^<]*)<\/span>/g)].map((m) => m[1])
+    const hints = [...html.matchAll(/<span id="[^"]+" class="hint-tip" role="tooltip">([^<]*)<\/span>/g)].map((m) => m[1])
     expect(hints.length).toBeGreaterThan(10)
     for (const hint of hints) expect(hint.length, hint).toBeLessThan(90)
+    expect(html).not.toContain('<span class="hint">')
   })
 })
 

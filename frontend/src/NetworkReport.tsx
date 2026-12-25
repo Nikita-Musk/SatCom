@@ -44,8 +44,8 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
             </tr>
           </thead>
           <tbody>
-            {response.rows.map((row) => (
-              <tr key={row.direction}>
+            {response.rows.map((row, index) => (
+              <tr key={`${row.direction}-${index}`}>
                 <td>{row.direction}</td>
                 <td>{row.antennas_m}</td>
                 <td className="num">{num(row.overall_availability_pct, 4)}</td>
@@ -84,6 +84,147 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
           </tfoot>
         </table>
       </section>
+
+      {response.cnc && (
+        <section className="card">
+          <h3>Carrier-in-carrier (CnC)</h3>
+          <p className="verdict-margin">
+            Both carriers share ONE frequency: {num(response.cnc.cnc_bandwidth_mhz)} MHz of transponder band against {num(response.cnc.duplex_bandwidth_mhz)} MHz of the same pair as a plain duplex — saving{' '}
+            {num(response.cnc.bandwidth_saving_mhz)} MHz ({num(response.cnc.bandwidth_saving_pct, 1)} %). The price is the CDM-760 degradation added to the required Es/N0 of each carrier.
+          </p>
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th>Direction</th>
+                <th className="num">Level ratio r, dB</th>
+                <th className="num">Degradation Δ(r), dB</th>
+                <th className="num">Margin with CnC, dB</th>
+                <th className="num">Margin without CnC (same HPA), dB</th>
+              </tr>
+            </thead>
+            <tbody>
+              {response.cnc.directions.map((d) => (
+                <tr key={d.direction}>
+                  <td>{d.direction}</td>
+                  <td className="num">{num(d.level_ratio_db)}</td>
+                  <td className="num">{num(d.degradation_db, 3)}</td>
+                  <td className={d.margin_db >= -0.005 ? 'num cell-ok' : 'num cell-bad'}>{num(d.margin_db)}</td>
+                  <td className={d.margin_plain_db >= -0.005 ? 'num cell-ok' : 'num cell-bad'}>{num(d.margin_plain_db)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {response.mesh && (
+        <section className="card">
+          <h3>Mesh</h3>
+          <p className="verdict-margin">
+            {response.mesh.mode === 'via_hub'
+              ? 'Via HUB: two independent hops per pair (margin = worst hop, availability = product, delay = sum of four earth–satellite paths, rate = smaller hop).'
+              : 'One hop: direct pair budgets in the shared transponder.'}{' '}
+            Worst pair: <strong>{response.mesh.worst_pair}</strong>; simultaneous carriers K = {response.mesh.simultaneous_carriers}.
+          </p>
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th>Pair</th>
+                <th>Hops</th>
+                <th className="num">Margin, dB</th>
+                <th className="num">Availability, %</th>
+                <th className="num">Delay, ms</th>
+                <th className="num">Info rate, Mbit/s</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {response.mesh.pairs.map((pair) => (
+                <tr key={pair.direction}>
+                  <td>{pair.direction}</td>
+                  <td>{pair.hops.join(', ')}</td>
+                  <td className={pair.margin_db >= -0.005 && pair.link_works ? 'num cell-ok' : 'num cell-bad'}>{num(pair.margin_db)}</td>
+                  <td className="num">{num(pair.availability_pct, 4)}</td>
+                  <td className="num">{num(pair.delay_ms, 1)}</td>
+                  <td className="num">{num(pair.information_rate_mbps, 3)}</td>
+                  <td>{pair.link_works ? 'Works' : 'Does not work'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {response.mesh.mode === 'one_hop' && (
+            <>
+              <h4>Margin matrix, dB</h4>
+              {(() => {
+                const nodes = Array.from(new Set(response.mesh?.pairs.flatMap((p) => [p.source, p.destination]) ?? []))
+                return (
+                  <table className="report-table">
+                    <thead>
+                      <tr>
+                        <th>Tx \ Rx</th>
+                        {nodes.map((name) => (
+                          <th key={name} className="num">{name}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {nodes.map((source) => (
+                        <tr key={source}>
+                          <th>{source}</th>
+                          {nodes.map((destination) => {
+                            const pair = response.mesh?.pairs.find((p) => p.source === source && p.destination === destination)
+                            return (
+                              <td key={destination} className="num">
+                                {pair ? num(pair.margin_db) : '—'}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )
+              })()}
+            </>
+          )}
+        </section>
+      )}
+
+      {response.acm && (
+        <section className="card">
+          <h3>ACM outbound</h3>
+          <p className="verdict-margin">
+            One shared carrier at {num(response.acm.symbol_rate_msps, 3)} Msym/s; guaranteed mean throughput {num(response.acm.throughput_mbps, 3)}{' '}
+            Mbit/s (the sum of the guaranteed spectral efficiencies of the remotes).
+          </p>
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th>Remote</th>
+                <th>Peak ModCod (clear sky)</th>
+                <th>Guaranteed ModCod (worst rain)</th>
+                <th className="num">Peak efficiency, bit/s/Hz</th>
+                <th className="num">Guaranteed efficiency, bit/s/Hz</th>
+                <th className="num">Clear Es/(N0+I0), dB</th>
+                <th className="num">Worst rain Es/(N0+I0), dB</th>
+              </tr>
+            </thead>
+            <tbody>
+              {response.acm.rows.map((row) => (
+                <tr key={row.station}>
+                  <td>{row.station}</td>
+                  <td>{row.peak_modcod}</td>
+                  <td>{row.guaranteed_modcod}</td>
+                  <td className="num">{num(row.peak_efficiency_bps_hz, 3)}</td>
+                  <td className="num">{num(row.guaranteed_efficiency_bps_hz, 3)}</td>
+                  <td className="num">{num(row.clear_cni_db)}</td>
+                  <td className="num">{num(row.availability_cni_db)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       <section className="card">
         <h3>BUC power</h3>
@@ -154,7 +295,7 @@ export function NetworkReport({ response }: { response: NetworkResponse }) {
       )}
 
       {response.links.map((link, index) => (
-        <details key={response.rows[index].direction} className="card link-details">
+        <details key={`${response.rows[index].direction}-${index}`} className="card link-details">
           <summary>Full budget: {response.rows[index].direction}</summary>
           <BudgetReportView response={link} />
         </details>

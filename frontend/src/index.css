@@ -13,6 +13,7 @@
   --series-up: #d9822b;
   --series-down: #2a9d8f;
   --best-bg: #e4f5ec;
+  --btn-text: #ffffff;
   color-scheme: light dark;
 }
 
@@ -32,6 +33,7 @@
     --series-up: #f0a45a;
     --series-down: #55c4b6;
     --best-bg: #12301f;
+    --btn-text: #10141c;
   }
 }
 
@@ -51,8 +53,8 @@ main {
 }
 
 header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
-header h1 { margin: 0; font-size: 26px; }
-header p { margin: 0; color: var(--muted); }
+header h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+header p { margin: 0; color: var(--muted); font-size: 14px; }
 
 .grid {
   display: grid;
@@ -63,9 +65,10 @@ header p { margin: 0; color: var(--muted); }
 .card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 16px;
+  border-radius: 12px;
+  padding: 18px;
   margin: 0;
+  box-shadow: 0 1px 3px rgb(16 24 40 / 0.05);
 }
 
 .card h3, legend {
@@ -75,12 +78,39 @@ header p { margin: 0; color: var(--muted); }
   padding: 0 4px;
 }
 
-.field { display: block; margin-bottom: 10px; }
+/* удаление remote звезды — маленькая кнопка в заголовке карточки станции */
+legend .station-remove { float: right; padding: 1px 10px; font-size: 12px; font-weight: 500; }
+.add-remote { margin: 0 0 12px; }
+
+.field { display: block; margin-bottom: 10px; position: relative; }
 .field-label { display: block; font-size: 13px; margin-bottom: 3px; }
 .unit { color: var(--muted); }
 .hint-error { color: var(--bad); }
 input[aria-invalid="true"] { border-color: var(--bad); }
 .hint { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+/* Подсказка поля: скрыта, всплывает при наведении на поле или фокусе в нём; Escape прячет до ухода указателя */
+.hint-tip {
+  position: absolute; z-index: 18; top: 100%; left: 0;
+  max-width: min(320px, 82vw); padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: 7px;
+  background: var(--card); color: var(--text);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  font-size: 12px; line-height: 1.4;
+  opacity: 0; visibility: hidden; transform: translateY(-3px);
+  transition: opacity 0.15s, transform 0.15s, visibility 0.15s;
+}
+.field:hover .hint-tip, .field:focus-within .hint-tip { opacity: 1; visibility: visible; transform: translateY(0); }
+.field[data-tip-off] .hint-tip, .field[data-tip-off]:hover .hint-tip, .field[data-tip-off]:focus-within .hint-tip { opacity: 0; visibility: hidden; }
+/* На сенсорных экранах hover нет: подсказка остаётся обычной строкой под полем */
+@media (hover: none) {
+  .hint-tip {
+    position: static; display: block; max-width: none; margin-top: 2px; padding: 0;
+    border: 0; box-shadow: none; background: transparent; color: var(--muted);
+    opacity: 1; visibility: visible; transform: none; pointer-events: none;
+  }
+}
+@media print { .hint-tip { display: none; } }
 
 input, select {
   width: 100%;
@@ -91,7 +121,10 @@ input, select {
   background: var(--bg);
   color: var(--text);
   font: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
+input:focus, select:focus { border-color: var(--accent); }
+input[aria-invalid="true"]:focus { border-color: var(--bad); }
 input:focus, select:focus, button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -104,12 +137,15 @@ button {
   border: 0;
   border-radius: 6px;
   background: var(--accent);
-  color: #fff;
+  color: var(--btn-text);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
+button:not(.tab):not(.info-button):not(.secondary):hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, #000); }
 button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+button.secondary:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 button:disabled { opacity: 0.6; cursor: progress; }
 
 .error {
@@ -149,6 +185,7 @@ td.unit-cell { color: var(--muted); padding-left: 8px; width: 4.5em; }
 }
 @media (max-width: 600px) { .tab { padding: 8px 12px; } }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.tab:hover { color: var(--text); }
 
 input[type='checkbox'], input[type='radio'] { width: auto; margin: 0; flex: none; accent-color: var(--accent); }
 .checkbox { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 12px; font-size: 14px; cursor: pointer; }
@@ -275,8 +312,10 @@ textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--border); borde
 .network-report details.link-details summary { cursor: pointer; font-weight: 600; }
 .network-report ul.notes { margin: 0; padding-left: 1.2em; font-size: 14px; }
 
-/* Широкие таблицы прокручиваются внутри своей карточки, страница не шире экрана */
-section.card, details.card { min-width: 0; overflow-x: auto; }
+/* Широкие таблицы прокручиваются внутри своей карточки на узких экранах;
+   на широких карточка не обрезает всплывающие подсказки полей */
+section.card, details.card { min-width: 0; }
+@media (max-width: 900px) { section.card, details.card { overflow-x: auto; } }
 @media (max-width: 600px) {
   main { padding: 16px 12px 48px; }
   .card { padding: 12px; }
