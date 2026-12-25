@@ -163,6 +163,7 @@ cython_debug/
 .vscode/
 data/
 
-# Claude Code
-.claude/
-CLAUDE.md
+# Kimi Code
+.kimi/
+.kimi-code/
+AGENTS.md
