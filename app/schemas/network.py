@@ -19,7 +19,7 @@ from app.schemas.budget import (
     ValidityNoteDto,
 )
 
-Topology = Literal["point_to_point", "star", "mesh"]
+Topology = Literal["point_to_point", "star", "cnc", "mesh"]
 Task = Literal["rates_given", "fill_transponder"]
 OutboundMode = Literal["CCM", "ACM"]
 MeshMode = Literal["one_hop", "via_hub"]
@@ -210,6 +210,27 @@ class NetworkRequest(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _consistent_cnc(self) -> "NetworkRequest":
+        if self.topology != "cnc":
+            return self
+        if len(self.stations) != 2:
+            raise ValueError("The CnC topology is a pair: exactly two stations")
+        if not 1 <= len(self.links) <= 2:
+            raise ValueError("The CnC topology needs one or two directions")
+        if self.task == "fill_transponder":
+            raise ValueError("The task fill_transponder is not available for the CnC topology yet")
+        if any(link.mode != "CCM" for link in self.links):
+            raise ValueError("ACM is available only for the star outbound")
+        if len(self.links) == 2:
+            first, second = self.links
+            if first.source != second.destination or first.destination != second.source:
+                raise ValueError("The CnC pair is the two opposite directions A → B and B → A")
+        one, other = self.stations
+        if one.tx_frequency_ghz != other.tx_frequency_ghz or one.rx_frequency_ghz != other.rx_frequency_ghz:
+            raise ValueError("The CnC pair works on ONE frequency: both stations need the same tx and the same rx frequency")
+        return self
+
+    @model_validator(mode="after")
     def _consistent_mesh(self) -> "NetworkRequest":
         if self.topology != "mesh":
             if self.mesh_mode != "one_hop":
@@ -315,6 +336,26 @@ class StarAcm(BaseModel):
     symbol_rate_msps: float
 
 
+class CncDirection(BaseModel):
+    """One direction of the CnC pair: the level ratio, the degradation (the price) and the margins with and without CnC."""
+
+    direction: str
+    level_ratio_db: float = Field(description="r = foreign carrier level − own loop-back level at the demodulator input (clear sky), dB")
+    degradation_db: float = Field(description="Δ(r) of CDM-760 added to the required Es/N0 (clear sky), dB")
+    margin_db: float = Field(description="Worst excess margin of the two rain situations with CnC, dB")
+    margin_plain_db: float = Field(description="Worst margin of the same carrier without CnC (a plain duplex direction), dB")
+
+
+class CncSummary(BaseModel):
+    """The CnC pair against the plain duplex: the same two carriers without CnC, in parallel."""
+
+    directions: list[CncDirection]
+    duplex_bandwidth_mhz: float = Field(description="Allocated bandwidth of the pair without CnC: the two carriers add up")
+    cnc_bandwidth_mhz: float = Field(description="The pair on ONE frequency: the transponder band counts once (the wider of the two carriers)")
+    bandwidth_saving_mhz: float
+    bandwidth_saving_pct: float = Field(description="Of the duplex bandwidth")
+
+
 class MeshPair(BaseModel):
     """One communicating pair of the mesh: the worst of its hops, their combined availability and delay."""
 
@@ -346,6 +387,7 @@ class NetworkResponse(BaseModel):
     buc: BucSummary
     links: list[BudgetResponse] = Field(description="The full budget of every carrier, in the order of the rows")
     acm: StarAcm | None = Field(None, description="Per-remote ModCods and throughput of the star ACM outbound")
+    cnc: CncSummary | None = Field(None, description="The CnC pair against the plain duplex (bandwidth saving, price, margins, level ratios)")
     mesh: MeshSummary | None = Field(None, description="The mesh: one entry per communicating pair (margin, availability, delay, rate), the worst pair")
     notes: list[str] = Field(default_factory=list, description="What the program decided (ModCods, operating point, scaling of the rates)")
     validity: list[ValidityNoteDto] = Field(default_factory=list)

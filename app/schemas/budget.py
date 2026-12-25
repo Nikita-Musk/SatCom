@@ -238,6 +238,41 @@ class CarrierParams(BaseModel):
             "FEC code rate 0.7258 as SatMaster prints it), the threshold stays. AUTO: no pilots (the ETSI table). Not for a modem"
         ),
     )
+    carrier_in_carrier: bool = Field(
+        False,
+        description=(
+            "Carrier-in-carrier (DoubleTalk, CDM-760): own carrier looped back through a non-processing satellite interferes "
+            "with the wanted one; residual degradation Δ(r) = Δ0(modulation) + 0.03·max(0, r) dB is added to required Es/N0 "
+            "(Δ0 of CDM-760 for the modulation of the carrier, modem or standard). Outside r ±7 dB, symbol rate ratio > 3:1 "
+            "or loop-back delay outside 0–300 ms the result gets a CnC unsupported validity note (not an input error)"
+        ),
+    )
+    cnc_other_downlink_eirp_dbw: float | None = Field(
+        None,
+        allow_inf_nan=False,
+        description=(
+            "Downlink EIRP of the foreign carrier (the other direction of the CnC pair) at the satellite output, dBW; "
+            "from the partner's budget. AUTO: equal to this carrier's EIRP at the satellite (equal levels, r = 0 dB). "
+            "Only used when carrier_in_carrier is true"
+        ),
+    )
+    cnc_other_symbol_rate_msps: float | None = Field(
+        None,
+        gt=0,
+        allow_inf_nan=False,
+        description=(
+            "Symbol rate of the foreign carrier, Msym/s; ratio to own symbol rate above 3:1 (in either direction) is CnC "
+            "unsupported. AUTO: same as own symbol rate (ratio 1:1). Only used when carrier_in_carrier is true"
+        ),
+    )
+    cnc_loop_delay_ms: float | None = Field(
+        None,
+        allow_inf_nan=False,
+        description=(
+            "Loop-back delay of the own carrier through the satellite, ms (CDM-760 range 0–300 ms). "
+            "AUTO: from the budget geometry (uplink + downlink path). Only used when carrier_in_carrier is true"
+        ),
+    )
 
 
 # Общая доступность, которую принимает бюджет (решение владельца: выше не поднимать)
@@ -462,6 +497,8 @@ class EndToEndResult(BaseModel):
     net_es_over_nio_db: float
     required_es_over_nio_db: float
     excess_margin_db: float
+    cnc_level_ratio_db: float | None = None
+    cnc_degradation_db: float | None = None
 
 
 class EirpDensityResult(BaseModel):

@@ -11,6 +11,7 @@ from typing import Protocol
 
 from app.calculations.antenna import calculate_antenna_gain
 from app.calculations.cn import combine_cn_db
+from app.calculations.cnc import cnc_degradation_db, cnc_support_reasons
 from app.calculations.constants import (
     COSMIC_BACKGROUND_K,
     DEFAULT_LNB_NOISE_FIGURE_DB,
@@ -280,6 +281,27 @@ class TransponderSpec:
 
 
 @dataclass(frozen=True)
+class CarrierInCarrierSpec:
+    """
+    Carrier-in-carrier (DoubleTalk, CDM-760): the carrier returns through a non-processing satellite
+    (loop-back) and interferes with the wanted carrier at the same demodulator. The modem cancels it
+    with a residual degradation Δ(r) added to the required Es/N0 (not an extra C/I term).
+    """
+
+    other_downlink_eirp_dbw: float | None = None  # EIRP чужой несущей на выходе транспондера; None → равна своей (r = 0)
+    other_symbol_rate_sps: float | None = None  # None → равна символьной скорости своей (отношение 1:1)
+    loop_delay_ms: float | None = None  # None → задержка loop-back по геометрии бюджета (путь туда и обратно)
+
+    def __post_init__(self) -> None:
+        if self.other_downlink_eirp_dbw is not None:
+            validate_finite(other_downlink_eirp_dbw=self.other_downlink_eirp_dbw)
+        if self.other_symbol_rate_sps is not None:
+            validate_positive_finite(other_symbol_rate_sps=self.other_symbol_rate_sps)
+        if self.loop_delay_ms is not None:
+            validate_finite(loop_delay_ms=self.loop_delay_ms)
+
+
+@dataclass(frozen=True)
 class CarrierSpec:
     modcod: ModCod
     information_rate_bps: float
@@ -290,6 +312,7 @@ class CarrierSpec:
     implementation_loss_db: float = 0.0
     system_margin_db: float = 0.0
     spreading_gain_db: float = 0.0
+    carrier_in_carrier: CarrierInCarrierSpec | None = None
 
     def __post_init__(self) -> None:
         validate_positive_finite(
@@ -307,12 +330,17 @@ class CarrierSpec:
 
     @classmethod
     def from_symbol_rate(
-        cls, modcod: ModCod, symbol_rate_sps: float, overhead_pct: float = 0.0, **kwargs: float
+        cls,
+        modcod: ModCod,
+        symbol_rate_sps: float,
+        overhead_pct: float = 0.0,
+        carrier_in_carrier: CarrierInCarrierSpec | None = None,
+        **kwargs: float,
     ) -> "CarrierSpec":
         """A carrier given by its symbol rate: info·(1 + overhead) = Rs·η."""
         validate_positive_finite(symbol_rate_sps=symbol_rate_sps)
         information_rate = symbol_rate_sps * modcod.spectral_efficiency / (1 + overhead_pct / 100)
-        return cls(modcod, information_rate, overhead_pct, **kwargs)
+        return cls(modcod, information_rate, overhead_pct, carrier_in_carrier=carrier_in_carrier, **kwargs)
 
     @classmethod
     def from_occupied_bandwidth(
@@ -321,12 +349,18 @@ class CarrierSpec:
         occupied_bandwidth_hz: float,
         roll_off: float = 0.20,
         overhead_pct: float = 0.0,
+        carrier_in_carrier: CarrierInCarrierSpec | None = None,
         **kwargs: float,
     ) -> "CarrierSpec":
         """A carrier given by the bandwidth it occupies: Rs = B/(1 + roll-off)."""
         validate_positive_finite(occupied_bandwidth_hz=occupied_bandwidth_hz)
         return cls.from_symbol_rate(
-            modcod, occupied_bandwidth_hz / (1 + roll_off), overhead_pct, roll_off=roll_off, **kwargs
+            modcod,
+            occupied_bandwidth_hz / (1 + roll_off),
+            overhead_pct,
+            roll_off=roll_off,
+            carrier_in_carrier=carrier_in_carrier,
+            **kwargs,
         )
 
     @property
@@ -491,6 +525,8 @@ class EndToEndCase:
     net_es_over_nio_db: float
     required_es_over_nio_db: float
     excess_margin_db: float
+    cnc_level_ratio_db: float | None = None  # r на входе демодулятора; None — CnC выключен
+    cnc_degradation_db: float | None = None  # Δ(r), прибавленная к требуемому Es/N0; None — CnC выключен
 
 
 @dataclass(frozen=True)
@@ -602,9 +638,15 @@ class BudgetResult:
     space_segment: SpaceSegment
     # Sizing found no uplink power that reaches the required Es/No at this availability (the result shows the best effort)
     sizing_unreachable: bool = False
+    # CnC включён, но параметры линии вне лимитов CDM-760 (пусто — CnC не задан или поддерживается)
+    cnc_unsupported_reasons: tuple[str, ...] = ()
 
     def case(self, name: str) -> CaseResult:
         return next(c for c in self.cases if c.name == name)
+
+    @property
+    def cnc_supported(self) -> bool:
+        return not self.cnc_unsupported_reasons
 
     @property
     def worst_excess_margin_db(self) -> float:
@@ -617,13 +659,13 @@ class BudgetResult:
 
     @property
     def bandwidth_margin_db(self) -> float:
-        """The worst margin, or −inf when the carrier is wider than the transponder."""
-        return self.worst_excess_margin_db if self.space_segment.fits_bandwidth else -math.inf
+        """The worst margin, or −inf when the carrier is wider than the transponder or CnC is unsupported."""
+        return self.worst_excess_margin_db if self.space_segment.fits_bandwidth and self.cnc_supported else -math.inf
 
     @property
     def feasible_margin_db(self) -> float:
-        """The worst margin, or −inf when the carrier does not fit into the transponder (the link is impossible)."""
-        return self.worst_excess_margin_db if self.fits_transponder else -math.inf
+        """The worst margin, or −inf when the carrier does not fit into the transponder or CnC is unsupported."""
+        return self.worst_excess_margin_db if self.fits_transponder and self.cnc_supported else -math.inf
 
 
 # --- the budget ----------------------------------------------------------------------------
@@ -776,6 +818,35 @@ class CarrierBudget:
     def _fspl(self, site: StationSite, geometry: LinkGeometry) -> float:
         return calculate_fspl(site.frequency.ghz, geometry.slant_range.km)
 
+    def _cnc_loop_delay_ms(self, cnc: CarrierInCarrierSpec) -> float:
+        """Loop-back delay of the own carrier through a non-processing satellite, ms."""
+        if cnc.loop_delay_ms is not None:
+            return cnc.loop_delay_ms
+        path_km = self.uplink_geometry.slant_range.km + self.downlink_geometry.slant_range.km
+        return path_km / LIGHT_SPEED_KM_S * 1000.0
+
+    def _demodulator_level_dbw(self, eirp_down_dbw: float, att_down: Attenuation) -> float:
+        """Carrier power at the demodulator input (after antenna gain, coupling, pointing and downlink path losses), dBW."""
+        site = self.downlink.site
+        return (
+            eirp_down_dbw
+            - site.mispoint_loss_db
+            - self._fspl(site, self.downlink_geometry)
+            - att_down.total_db
+            - site.other_losses_db
+            + site.gain_dbi
+            - site.coupling_loss_db
+        )
+
+    def _cnc_level_ratio_db(self, eirp_down_dbw: float, att_down: Attenuation) -> float:
+        """r = foreign carrier level − own loop-back carrier level at the demodulator input, dB."""
+        cnc = self.carrier.carrier_in_carrier
+        assert cnc is not None
+        other_eirp = eirp_down_dbw if cnc.other_downlink_eirp_dbw is None else cnc.other_downlink_eirp_dbw
+        own_level = self._demodulator_level_dbw(eirp_down_dbw, att_down)
+        other_level = self._demodulator_level_dbw(other_eirp, att_down)
+        return other_level - own_level
+
     # --- static quantities -----------------------------------------------------------
 
     def planned_load_eirp_dbw(self) -> float:
@@ -854,6 +925,19 @@ class CarrierBudget:
             for name, (att_up, att_down) in situations.items()
         )
         clear = cases[0]
+        cnc_reasons: list[str] = []
+        if self.carrier.carrier_in_carrier is not None:
+            cnc = self.carrier.carrier_in_carrier
+            other_rs = cnc.other_symbol_rate_sps if cnc.other_symbol_rate_sps is not None else self.carrier.symbol_rate_sps
+            delay_ms = self._cnc_loop_delay_ms(cnc)
+            for case in cases:
+                r = case.end_to_end.cnc_level_ratio_db
+                assert r is not None
+                for reason in cnc_support_reasons(
+                    self.carrier.modcod.modulation, r, self.carrier.symbol_rate_sps, other_rs, delay_ms
+                ):
+                    if reason not in cnc_reasons:
+                        cnc_reasons.append(reason)
         return BudgetResult(
             uplink_unavailability_pct=p_up,
             downlink_unavailability_pct=p_down,
@@ -868,6 +952,7 @@ class CarrierBudget:
             cases=cases,
             station_power=self._station_power(eirp_up_dbw),
             space_segment=self._space_segment(clear, point[0]),
+            cnc_unsupported_reasons=tuple(cnc_reasons),
         )
 
     def split_bounds(self) -> tuple[float, float]:
@@ -975,6 +1060,16 @@ class CarrierBudget:
         c_i_total = total_interference.total_db
         c_ni_total = combine_cn_db(c_n_total, c_i_total)
         net = c_ni_total - carrier.implementation_loss_db - carrier.system_margin_db
+        required_es_n0 = carrier.required_es_n0_db
+        cnc_ratio: float | None = None
+        cnc_delta: float | None = None
+        if carrier.carrier_in_carrier is not None:
+            cnc_ratio = self._cnc_level_ratio_db(eirp_pc, att_down)
+            try:
+                cnc_delta = cnc_degradation_db(carrier.modcod.modulation, cnc_ratio)
+            except ValueError:
+                cnc_delta = 0.0  # модуляции нет в таблице CDM-760 — это отмечено в cnc_unsupported_reasons и validity
+            required_es_n0 += cnc_delta
 
         # --- EIRP density ---
         density = EirpDensity(
@@ -1038,8 +1133,10 @@ class CarrierBudget:
                 implementation_loss_db=carrier.implementation_loss_db,
                 system_margin_db=carrier.system_margin_db,
                 net_es_over_nio_db=net,
-                required_es_over_nio_db=carrier.required_es_n0_db,
-                excess_margin_db=net - carrier.required_es_n0_db,
+                required_es_over_nio_db=required_es_n0,
+                excess_margin_db=net - required_es_n0,
+                cnc_level_ratio_db=cnc_ratio,
+                cnc_degradation_db=cnc_delta,
             ),
             eirp_density=density,
         )

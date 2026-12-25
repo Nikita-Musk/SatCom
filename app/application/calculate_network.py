@@ -536,6 +536,10 @@ class CalculateNetwork:
             from app.application.calculate_star import _StarCalculation
 
             calculation = _StarCalculation(self._use_case, request)
+        elif request.topology == "cnc":
+            from app.application.calculate_cnc import _CncCalculation
+
+            calculation = _CncCalculation(self._use_case, request)
         elif request.topology == "mesh":
             from app.application.calculate_mesh import _MeshCalculation
 

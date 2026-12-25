@@ -62,6 +62,7 @@ from app.domain.carrier_budget import (
     BudgetPropagation,
     BudgetResult,
     CarrierBudget,
+    CarrierInCarrierSpec,
     CarrierSpec,
     DownlinkCase,
     DownlinkSpec,
@@ -695,13 +696,26 @@ class CalculateCarrierBudget:
             "system_margin_db": auto.pick("carrier.system_margin_db", c.system_margin_db, TYPICAL_SYSTEM_MARGIN_DB, "дБ"),
             "spreading_gain_db": auto.pick("carrier.spreading_gain_db", c.spreading_gain_db, 0.0, "дБ", record=False),
         }
+        cnc = (
+            CarrierInCarrierSpec(
+                other_downlink_eirp_dbw=c.cnc_other_downlink_eirp_dbw,
+                other_symbol_rate_sps=None if c.cnc_other_symbol_rate_msps is None else c.cnc_other_symbol_rate_msps * 1e6,
+                loop_delay_ms=c.cnc_loop_delay_ms,
+            )
+            if c.carrier_in_carrier
+            else None
+        )
         if c.symbol_rate_msps is not None:
-            return CarrierSpec.from_symbol_rate(modcod, c.symbol_rate_msps * 1e6, overhead, roll_off=roll_off, **options)
+            return CarrierSpec.from_symbol_rate(
+                modcod, c.symbol_rate_msps * 1e6, overhead, roll_off=roll_off, carrier_in_carrier=cnc, **options
+            )
         if c.occupied_bandwidth_mhz is not None:
-            return CarrierSpec.from_occupied_bandwidth(modcod, c.occupied_bandwidth_mhz * 1e6, roll_off, overhead, **options)
+            return CarrierSpec.from_occupied_bandwidth(
+                modcod, c.occupied_bandwidth_mhz * 1e6, roll_off, overhead, carrier_in_carrier=cnc, **options
+            )
         # Скорость не задана только когда её ищут (solve_for): берётся любое значение для сборки модели
         rate_mbps = c.information_rate_mbps if c.information_rate_mbps is not None else 1.0
-        return CarrierSpec(modcod, rate_mbps * 1e6, overhead, roll_off, **options)
+        return CarrierSpec(modcod, rate_mbps * 1e6, overhead, roll_off, carrier_in_carrier=cnc, **options)
 
     def _build(
         self, request: BudgetRequest
@@ -857,6 +871,8 @@ class CalculateCarrierBudget:
             net_es_over_nio_db=_r(e.net_es_over_nio_db),
             required_es_over_nio_db=_r(e.required_es_over_nio_db),
             excess_margin_db=_r(e.excess_margin_db),
+            cnc_level_ratio_db=None if e.cnc_level_ratio_db is None else _r(e.cnc_level_ratio_db),
+            cnc_degradation_db=None if e.cnc_degradation_db is None else _r(e.cnc_degradation_db),
         )
 
     @staticmethod
@@ -928,8 +944,10 @@ class CalculateCarrierBudget:
                 antenna_noise_k=_r(result.antenna_noise_k),
                 spectral_efficiency=_r(carrier.modcod.spectral_efficiency, 6),
                 fec_rate_effective=_r(carrier.fec_rate_effective, 4),
-                required_es_n0_db=_r(carrier.required_es_n0_db),
-                required_eb_n0_db=_r(carrier.modcod.required_eb_n0_db),
+                required_es_n0_db=_r(result.case("Clear").end_to_end.required_es_over_nio_db),
+                required_eb_n0_db=_r(
+                    result.case("Clear").end_to_end.required_es_over_nio_db - 10 * math.log10(carrier.modcod.spectral_efficiency)
+                ),
                 uplink_availability_pct=_r(100 - result.uplink_unavailability_pct, 4),
                 downlink_availability_pct=_r(100 - result.downlink_unavailability_pct, 4),
             ),
@@ -958,5 +976,5 @@ class CalculateCarrierBudget:
             ],
             station_power=self._station_power(result.station_power),
             space_segment=self._space_segment(result.space_segment),
-            link_works=result.worst_excess_margin_db >= -0.005 and result.fits_transponder,
+            link_works=result.worst_excess_margin_db >= -0.005 and result.fits_transponder and result.cnc_supported,
         )

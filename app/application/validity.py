@@ -12,6 +12,14 @@ from typing import Literal
 
 from app.application.auto_inputs import Assumption
 from app.calculations.cn import combine_cn_db
+from app.calculations.cnc import (
+    CNC_BASE_DEGRADATION_DB,
+    CNC_MAX_DELAY_MS,
+    CNC_MAX_LEVEL_RATIO_DB,
+    CNC_MAX_SYMBOL_RATE_RATIO,
+    CNC_MIN_DELAY_MS,
+    CNC_SLOPE_DB_PER_DB,
+)
 from app.calculations.constants import C_OVER_IM_BY_IBO, C_OVER_IM_KU_BY_IBO, C_OVER_IM_MEASURED, GROUND_NOISE_AT_ZERO_EFFICIENCY_K
 from app.calculations.multi_carrier import c_over_im_at_ibo_db
 from app.calculations.station_typical import measured_hpa_output_backoff_db
@@ -152,10 +160,50 @@ def _typical_asi_note(budget: CarrierBudget, keys: dict[str, Assumption]) -> Val
     )
 
 
+def _cnc_notes(budget: CarrierBudget, result: BudgetResult) -> list[ValidityNote]:
+    cnc = budget.carrier.carrier_in_carrier
+    assert cnc is not None
+    modulation = budget.carrier.modcod.modulation
+    base = CNC_BASE_DEGRADATION_DB.get(modulation)
+    clear = result.case("Clear").end_to_end
+    level_text = (
+        f"в ясную погоду r = {clear.cnc_level_ratio_db:+.2f} дБ, деградация {clear.cnc_degradation_db:.2f} дБ"
+        if clear.cnc_level_ratio_db is not None and clear.cnc_degradation_db is not None
+        else ""
+    )
+    notes = [
+        ValidityNote(
+            "carrier.cnc",
+            "info",
+            f"CnC (несущая в несущей, CDM-760): помеха — собственная несущая через loop-back не обрабатывающего спутника, "
+            f"станция принимает её для подавления. Модем компенсирует её с остаточной деградацией Es/N0 "
+            f"Δ(r) = Δ0 + {CNC_SLOPE_DB_PER_DB:g}·max(0, r) дБ, а не как обычная помеха C/I"
+            + (f" (Δ0 = {base:g} дБ для {modulation}; {level_text}). " if base is not None else ". ")
+            + "Δ0 — даташит CDM-760 при r = 0 дБ (деградация прибавляется к требуемому Es/N0 несущей — порогу ModCod или модема); "
+            f"наклон {CNC_SLOPE_DB_PER_DB:g} дБ/дБ для r > 0 взят из даташита CDM-625A (+0.3 дБ при +10 дБ) и принят для CDM-760 "
+            "как допущение — данных зависимости внутри ±7 дБ у CDM-760 нет; при r < 0 принято постоянное Δ0 (данных тоже нет).",
+        )
+    ]
+    if not result.cnc_supported:
+        notes.insert(
+            0,
+            ValidityNote(
+                "carrier.cnc_unsupported",
+                "warning",
+                f"CnC не поддерживается: {'; '.join(result.cnc_unsupported_reasons)}. "
+                f"Линия с CnC в таких условиях невозможна (CDM-760: r в пределах ±{CNC_MAX_LEVEL_RATIO_DB:g} дБ, отношение "
+                f"символьных скоростей не более {CNC_MAX_SYMBOL_RATE_RATIO:g}:1, задержка loop-back {CNC_MIN_DELAY_MS:g}–{CNC_MAX_DELAY_MS:g} мс).",
+            ),
+        )
+    return notes
+
+
 def validity_notes(budget: CarrierBudget, result: BudgetResult, assumptions: tuple[Assumption, ...]) -> list[ValidityNote]:
     """The notes about the limits of the result, most important first."""
     notes: list[ValidityNote] = []
     keys = {a.key: a for a in assumptions}
+    if budget.carrier.carrier_in_carrier is not None:
+        notes.extend(_cnc_notes(budget, result))
     asi_note = _typical_asi_note(budget, keys)
     if asi_note is not None:
         notes.append(asi_note)
