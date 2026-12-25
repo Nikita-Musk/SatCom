@@ -161,5 +161,9 @@ cython_debug/
 .idea/
 .env/
 .vscode/
-.link_test.py
-.data/ 
+data/
+
+# Kimi Code
+.kimi/
+.kimi-code/
+AGENTS.md
