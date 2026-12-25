@@ -19,9 +19,10 @@ from app.schemas.budget import (
     ValidityNoteDto,
 )
 
-Topology = Literal["point_to_point", "star"]
+Topology = Literal["point_to_point", "star", "mesh"]
 Task = Literal["rates_given", "fill_transponder"]
 OutboundMode = Literal["CCM", "ACM"]
+MeshMode = Literal["one_hop", "via_hub"]
 
 
 class NetworkStationParams(BaseModel):
@@ -127,7 +128,15 @@ class NetworkRequest(BaseModel):
         ),
     )
     satellite: SatelliteBudgetParams
-    hub: str | None = Field(None, description="Name of the HUB station; required for the star topology")
+    hub: str | None = Field(None, description="Name of the HUB station; required for the star topology and for the mesh via the HUB")
+    mesh_mode: MeshMode = Field(
+        "one_hop",
+        description=(
+            "The mesh topology only. one_hop: every remote i → remote j pair is a direct budget. via_hub: every pair is relayed by the "
+            "HUB as two independent hops (remote → HUB, HUB → remote): the noise does not accumulate, the pair margin is the worst "
+            "of the hops, the availability is their product, the delay is the sum of the earth–satellite paths"
+        ),
+    )
     free_bandwidth_mhz: float | None = Field(
         None,
         gt=0,
@@ -176,8 +185,8 @@ class NetworkRequest(BaseModel):
     @model_validator(mode="after")
     def _consistent_star(self) -> "NetworkRequest":
         if self.topology != "star":
-            if self.hub is not None:
-                raise ValueError("The hub is used only by the star topology")
+            if self.hub is not None and not (self.topology == "mesh" and self.mesh_mode == "via_hub"):
+                raise ValueError("The hub is used only by the star topology and by the mesh via the HUB")
             return self
         if self.hub is None or self.hub not in {station.name for station in self.stations}:
             raise ValueError("The star topology needs the name of an existing hub station")
@@ -198,6 +207,27 @@ class NetworkRequest(BaseModel):
         carrier = outbound[0].carrier
         if outbound[0].mode == "ACM" and carrier.symbol_rate_msps is None and carrier.occupied_bandwidth_mhz is None:
             raise ValueError("The ACM outbound needs a symbol rate or an occupied bandwidth")
+        return self
+
+    @model_validator(mode="after")
+    def _consistent_mesh(self) -> "NetworkRequest":
+        if self.topology != "mesh":
+            if self.mesh_mode != "one_hop":
+                raise ValueError("mesh_mode is used only by the mesh topology")
+            return self
+        if any(link.mode != "CCM" for link in self.links):
+            raise ValueError("ACM is available only for the star outbound")
+        if self.mesh_mode == "one_hop":
+            if self.hub is not None:
+                raise ValueError("The one-hop mesh has no HUB; the hub is the relay of the via_hub mode")
+            return self
+        if self.hub is None or self.hub not in {station.name for station in self.stations}:
+            raise ValueError("The mesh via the HUB needs the name of an existing hub station")
+        if self.task == "fill_transponder":
+            raise ValueError("The task fill_transponder is not available for the mesh via the HUB yet")
+        for link in self.links:
+            if link.source == self.hub or link.destination == self.hub:
+                raise ValueError("In the mesh via the HUB the links are the remote → remote pairs; the HUB is the relay, given by `hub`")
         return self
 
 
@@ -285,6 +315,29 @@ class StarAcm(BaseModel):
     symbol_rate_msps: float
 
 
+class MeshPair(BaseModel):
+    """One communicating pair of the mesh: the worst of its hops, their combined availability and delay."""
+
+    source: str
+    destination: str
+    direction: str = Field(description="'A → B' (the hops show the way through the HUB)")
+    hops: list[str] = Field(description="The budgeted directions of the pair, e.g. ['A → HUB', 'HUB → B'] for the via_hub mode")
+    margin_db: float = Field(description="The worst excess margin of the hops, dB")
+    availability_pct: float = Field(description="The product of the hop availabilities, %")
+    delay_ms: float = Field(description="The sum of the earth–satellite paths of the hops (the real geometry), ms")
+    information_rate_mbps: float = Field(description="The smaller information rate of the hops")
+    link_works: bool = Field(description="Every hop of the pair closes")
+
+
+class MeshSummary(BaseModel):
+    """The mesh: one entry per communicating pair, the worst pair and the number of simultaneous carriers."""
+
+    mode: MeshMode
+    pairs: list[MeshPair]
+    worst_pair: str = Field(description="The direction of the pair with the least margin")
+    simultaneous_carriers: int = Field(description="K: the carriers the loading of the transponder is counted with")
+
+
 class NetworkResponse(BaseModel):
     topology: Topology
     task: Task
@@ -293,6 +346,7 @@ class NetworkResponse(BaseModel):
     buc: BucSummary
     links: list[BudgetResponse] = Field(description="The full budget of every carrier, in the order of the rows")
     acm: StarAcm | None = Field(None, description="Per-remote ModCods and throughput of the star ACM outbound")
+    mesh: MeshSummary | None = Field(None, description="The mesh: one entry per communicating pair (margin, availability, delay, rate), the worst pair")
     notes: list[str] = Field(default_factory=list, description="What the program decided (ModCods, operating point, scaling of the rates)")
     validity: list[ValidityNoteDto] = Field(default_factory=list)
     network_works: bool = Field(description="Every direction closes and the carriers fit into the transponder")
